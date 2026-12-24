@@ -151,4 +151,21 @@ contextBridge.exposeInMainWorld('desktop', {
     ok: boolean
     items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
   }> => ipcRenderer.invoke('templates:delete-category', opts),
+  getAppVersion: (): Promise<string> => ipcRenderer.invoke('updater:get-version'),
+  checkForUpdates: (): Promise<{ ok: boolean; dev?: boolean; version?: string; error?: string }> =>
+    ipcRenderer.invoke('updater:check'),
+  downloadUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('updater:download'),
+  installUpdate: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('updater:install'),
+  onUpdaterStatus: (
+    cb: (data: {
+      state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
+      version?: string
+      percent?: number
+      message?: string
+    }) => void,
+  ): (() => void) => {
+    const handler = (_ev: unknown, data: Parameters<typeof cb>[0]) => cb(data)
+    ipcRenderer.on('updater:status', handler)
+    return () => ipcRenderer.removeListener('updater:status', handler)
+  },
 })

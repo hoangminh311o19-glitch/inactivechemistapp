@@ -1,4 +1,5 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { autoUpdater } from 'electron-updater'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -927,7 +928,102 @@ app.whenReady().then(() => {
     },
   )
 
+  // ==================== TỰ ĐỘNG CẬP NHẬT (GITHUB RELEASES + DELTA BLOCKMAP) ====================
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.allowDowngrade = false
+
+  let manualUpdateCheck = false
+  const sendUpdaterStatus = (payload: {
+    state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
+    version?: string
+    percent?: number
+    message?: string
+  }) => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      if (!w.isDestroyed()) {
+        w.webContents.send('updater:status', payload)
+      }
+    }
+  }
+
+  autoUpdater.on('checking-for-update', () => {
+    if (manualUpdateCheck) sendUpdaterStatus({ state: 'checking' })
+  })
+  autoUpdater.on('update-available', (info) => {
+    sendUpdaterStatus({ state: 'available', version: info.version })
+  })
+  autoUpdater.on('update-not-available', () => {
+    if (manualUpdateCheck) sendUpdaterStatus({ state: 'not-available', version: app.getVersion() })
+    manualUpdateCheck = false
+  })
+  autoUpdater.on('download-progress', (p) => {
+    sendUpdaterStatus({ state: 'downloading', percent: Math.round(p.percent) })
+  })
+  autoUpdater.on('update-downloaded', (info) => {
+    sendUpdaterStatus({ state: 'downloaded', version: info.version, percent: 100 })
+  })
+  autoUpdater.on('error', (err) => {
+    // Khi chạy offline hoặc kiểm tra ngầm lúc khởi động -> im lặng tuyệt đối không làm phiền người dùng
+    if (manualUpdateCheck) {
+      sendUpdaterStatus({
+        state: 'error',
+        message: err instanceof Error ? err.message : String(err),
+      })
+    }
+    manualUpdateCheck = false
+  })
+
+  ipcMain.handle('updater:get-version', () => app.getVersion())
+
+  ipcMain.handle('updater:check', async () => {
+    if (!app.isPackaged) {
+      sendUpdaterStatus({
+        state: 'not-available',
+        version: app.getVersion(),
+        message: 'Đang chạy ở chế độ phát triển (dev).',
+      })
+      return { ok: true, dev: true, version: app.getVersion() }
+    }
+    manualUpdateCheck = true
+    try {
+      await autoUpdater.checkForUpdates()
+      return { ok: true }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      sendUpdaterStatus({ state: 'error', message: msg })
+      manualUpdateCheck = false
+      return { ok: false, error: msg }
+    }
+  })
+
+  ipcMain.handle('updater:download', async () => {
+    if (!app.isPackaged) return { ok: false, error: 'Chỉ hỗ trợ trên bản đóng gói.' }
+    try {
+      sendUpdaterStatus({ state: 'downloading', percent: 0 })
+      await autoUpdater.downloadUpdate()
+      return { ok: true }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      sendUpdaterStatus({ state: 'error', message: msg })
+      return { ok: false, error: msg }
+    }
+  })
+
+  ipcMain.handle('updater:install', () => {
+    // Tắt app và tự nâng cấp đè trực tiếp vào đúng thư mục cài cũ rồi mở lại app
+    autoUpdater.quitAndInstall(false, true)
+    return { ok: true }
+  })
+
   createWindow()
+  // Kiểm tra cập nhật ngầm sau khi khởi động 6 giây (chỉ trên bản đã đóng gói, im lặng nếu máy offline)
+  if (app.isPackaged) {
+    setTimeout(() => {
+      manualUpdateCheck = false
+      void autoUpdater.checkForUpdates().catch(() => {})
+    }, 6000)
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

@@ -77,6 +77,29 @@ export default function Sidebar() {
   const [answersCopied, setAnswersCopied] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
+  const [appVersion, setAppVersion] = useState('1.2.4')
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
+  const [updateState, setUpdateState] = useState<{
+    state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
+    version?: string
+    percent?: number
+    message?: string
+  }>({ state: 'idle' })
+
+  useEffect(() => {
+    if (window.desktop?.getAppVersion) {
+      void window.desktop.getAppVersion().then((v) => {
+        if (v) setAppVersion(v)
+      })
+    }
+    if (!window.desktop?.onUpdaterStatus) return
+    return window.desktop.onUpdaterStatus((data) => {
+      setUpdateState(data)
+      if (data.state === 'available' || data.state === 'downloaded') {
+        setUpdateBannerDismissed(false)
+      }
+    })
+  }, [])
 
   // Modal tùy chọn Import PDF (Full Resolution, tự nhận diện PDF thường vs đề thi, thêm khoảng trắng + bóc đáp án)
   const [importPdfDialog, setImportPdfDialog] = useState<{
@@ -1447,8 +1470,71 @@ export default function Sidebar() {
               </div>
             )}
 
+            {/* Tự động cập nhật phần mềm qua GitHub Releases */}
+            <div className="mt-3 rounded-lg border border-[#3E4A44] bg-[#232B27] p-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-medium text-[#F5F3EE]">
+                    Phiên bản hiện tại: <span className="font-mono text-[#C8925A]">v{appVersion}</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#B9C0BC]">
+                    {updateState.state === 'checking' && 'Đang kiểm tra bản cập nhật mới...'}
+                    {updateState.state === 'not-available' && 'Bạn đang dùng phiên bản mới nhất.'}
+                    {updateState.state === 'available' && (
+                      <span className="text-[#4E9A6F]">Có bản cập nhật mới v{updateState.version}!</span>
+                    )}
+                    {updateState.state === 'downloading' &&
+                      `Đang tải bản cập nhật (${updateState.percent ?? 0}%)...`}
+                    {updateState.state === 'downloaded' && (
+                      <span className="text-[#4E9A6F]">
+                        Đã tải xong v{updateState.version} — sẵn sàng cài đặt!
+                      </span>
+                    )}
+                    {updateState.state === 'error' && (
+                      <span className="text-[#E07A70]">Không kiểm tra được (máy offline hoặc chưa có bản Release).</span>
+                    )}
+                    {updateState.state === 'idle' && 'Tự động tải gói vá nhỏ (.blockmap) không cần gỡ bản cũ.'}
+                  </div>
+                </div>
+                {updateState.state === 'available' ? (
+                  <button
+                    type="button"
+                    onClick={() => void window.desktop?.downloadUpdate?.()}
+                    className="shrink-0 rounded-md bg-[#4E9A6F] px-2.5 py-1.5 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#3f825c]"
+                  >
+                    Tải về ngay
+                  </button>
+                ) : updateState.state === 'downloaded' ? (
+                  <button
+                    type="button"
+                    onClick={() => void window.desktop?.installUpdate?.()}
+                    className="shrink-0 rounded-md bg-[#B83227] px-2.5 py-1.5 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#99261D]"
+                  >
+                    Cài &amp; Mở lại
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={updateState.state === 'checking' || updateState.state === 'downloading'}
+                    onClick={() => void window.desktop?.checkForUpdates?.()}
+                    className="shrink-0 rounded-md border border-[#3E4A44] px-2.5 py-1.5 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#3E4A44] disabled:opacity-50"
+                  >
+                    Kiểm tra cập nhật
+                  </button>
+                )}
+              </div>
+              {updateState.state === 'downloading' && (
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#1A201D]">
+                  <div
+                    className="h-full bg-[#4E9A6F] transition-all"
+                    style={{ width: `${Math.max(4, updateState.percent ?? 0)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+
             <div className="mt-4 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#B9C0BC]">Inactive Chemist v1.0.7</span>
+              <span className="text-[11px] text-[#B9C0BC]">Inactive Chemist v{appVersion}</span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => void handleCheckBackend()}
@@ -1587,6 +1673,61 @@ export default function Sidebar() {
             </div>
         </DraggableModal>
       )}
+
+      {/* Banner thông báo cập nhật gọn góc dưới phải khi phát hiện bản mới trên GitHub Releases */}
+      {!updateBannerDismissed &&
+        (updateState.state === 'available' ||
+          updateState.state === 'downloading' ||
+          updateState.state === 'downloaded') && (
+          <div className="fixed right-4 bottom-4 z-[80] w-72 rounded-xl border border-[#C8925A]/70 bg-[#2D3732] p-3 text-xs text-[#F5F3EE] shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-semibold text-[#C8925A]">
+                {updateState.state === 'downloaded'
+                  ? `Sẵn sàng nâng cấp v${updateState.version}`
+                  : updateState.state === 'downloading'
+                    ? `Đang tải bản cập nhật (${updateState.percent ?? 0}%)`
+                    : `Có bản mới: v${updateState.version}`}
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpdateBannerDismissed(true)}
+                className="text-[#B9C0BC] hover:text-[#F5F3EE]"
+                title="Ẩn thông báo"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            {updateState.state === 'downloading' ? (
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#232B27]">
+                <div
+                  className="h-full bg-[#4E9A6F] transition-all"
+                  style={{ width: `${Math.max(4, updateState.percent ?? 0)}%` }}
+                />
+              </div>
+            ) : (
+              <div className="mt-2 flex items-center justify-end gap-2">
+                {updateState.state === 'available' && (
+                  <button
+                    type="button"
+                    onClick={() => void window.desktop?.downloadUpdate?.()}
+                    className="rounded-md bg-[#4E9A6F] px-3 py-1 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#3f825c]"
+                  >
+                    Tải bản cập nhật
+                  </button>
+                )}
+                {updateState.state === 'downloaded' && (
+                  <button
+                    type="button"
+                    onClick={() => void window.desktop?.installUpdate?.()}
+                    className="rounded-md bg-[#B83227] px-3 py-1 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#99261D]"
+                  >
+                    Nâng cấp &amp; Khởi động lại
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
     </aside>
   )
 }

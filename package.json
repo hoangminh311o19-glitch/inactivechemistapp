@@ -2,7 +2,7 @@
   "name": "inactive-chemist",
   "productName": "Inactive Chemist",
   "private": true,
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Inactive Chemist — Ứng dụng Desktop dạy Hóa học (offline)",
   "author": "Inactive Chemist",
   "main": "dist-electron/main.js",
@@ -74,11 +74,22 @@
       "icon": "build/icon.ico",
       "artifactName": "Inactive Chemist Setup ${version}.${ext}"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "hoangminh311o19-glitch",
+        "repo": "inactivechemistapp",
+        "releaseType": "release"
+      }
+    ],
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowElevation": true,
       "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true,
+      "include": "build/installer.nsh",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Inactive Chemist",
@@ -88,6 +99,7 @@
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
+    "electron-updater": "^6.8.11",
     "katex": "^0.19.1",
     "lucide-react": "^1.96.0",
     "pdfjs-dist": "^6.5.438",

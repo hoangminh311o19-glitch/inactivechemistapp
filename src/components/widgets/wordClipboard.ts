@@ -156,6 +156,18 @@ declare global {
         ok: boolean
         items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
       }>
+      getAppVersion?: () => Promise<string>
+      checkForUpdates?: () => Promise<{ ok: boolean; dev?: boolean; version?: string; error?: string }>
+      downloadUpdate?: () => Promise<{ ok: boolean; error?: string }>
+      installUpdate?: () => Promise<{ ok: boolean }>
+      onUpdaterStatus?: (
+        cb: (data: {
+          state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
+          version?: string
+          percent?: number
+          message?: string
+        }) => void,
+      ) => () => void
     }
   }
 }
