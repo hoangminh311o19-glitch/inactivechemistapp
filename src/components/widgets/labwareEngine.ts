@@ -4,6 +4,7 @@
  */
 
 import { EXTRA_LABWARE_DEFS, renderExtraLabwareBody } from './labwareExtra'
+import { renderReShikiFullBody, RESHIKI_FULL_DEFS } from './labwareReShikiFull'
 
 export type LabwareCategory = 'glassware' | 'gasline' | 'measuring' | 'heating' | 'electro'
 
@@ -254,6 +255,7 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     defaultState: { itemId: 'electrode', liquidLevel: 0, liquidColor: '#bae6fd', electrodeLabel: 'Cu' },
   },
   ...EXTRA_LABWARE_DEFS,
+  ...RESHIKI_FULL_DEFS,
 ]
 
 export function getLabwareDef(itemId: string): LabwareDef | undefined {
@@ -597,15 +599,18 @@ export function renderLabwareSvg(
     }
 
     default: {
+      const helpers = {
+        clipId,
+        stroke,
+        glassFill,
+        innerBg: dark ? '#1f2d28' : '#ffffff',
+        renderClippedLiquid,
+        renderStopper,
+      }
       body =
-        renderExtraLabwareBody(def.id, state, {
-          clipId,
-          stroke,
-          glassFill,
-          innerBg: dark ? '#1f2d28' : '#ffffff',
-          renderClippedLiquid,
-          renderStopper,
-        }) ?? ''
+        renderExtraLabwareBody(def.id, state, helpers) ??
+        renderReShikiFullBody(def.id, state, helpers) ??
+        ''
       break
     }
   }
