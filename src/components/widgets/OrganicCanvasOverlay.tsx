@@ -57,6 +57,7 @@ import {
   mergeAtomPair,
   nextBondAngle,
   snapAnglePoint,
+  sproutSubstituent,
   straightenTripleBond,
   transformAtoms,
   type BondType,
@@ -66,6 +67,7 @@ import {
   type OrgGraph,
   type OrgReactionArrow,
   type OrgRenderOptions,
+  type SubstituentKind,
 } from './organicGraph'
 
 type Tool =
@@ -150,6 +152,19 @@ const BOND_HOTKEY: Record<string, BondType> = {
   '3': 'triple',
   w: 'wedge',
   d: 'dash',
+}
+
+/** Phím số / chữ gắn nhanh nhánh & vòng thế khi đang hover lên một NGUYÊN TỬ (atom). */
+const ATOM_SPROUT_HOTKEY: Record<string, SubstituentKind> = {
+  '1': 'methyl',
+  '2': 'acetyl',
+  '3': 'ethyl',
+  '4': 'ring4',
+  '5': 'ring5',
+  '6': 'ring6',
+  '7': 'phenyl',
+  r: 'phenyl',
+  '9': 'carboxyl',
 }
 
 const EMPTY_SAVED: SavedOrganicItem[] = []
@@ -547,6 +562,27 @@ export default function OrganicCanvasOverlay() {
         setTool({ kind: 'chain' })
         return
       }
+      // Ngữ cảnh 1: đang hover lên một NGUYÊN TỬ + bấm phím số / R -> mọc nhánh / nhóm thế trực tiếp (giữ nguyên tool chuột)
+      if (hoverAtomId && k in ATOM_SPROUT_HOTKEY) {
+        e.preventDefault()
+        commit(sproutSubstituent(graph, hoverAtomId, ATOM_SPROUT_HOTKEY[k]))
+        return
+      }
+
+      // Ngữ cảnh 2: đang hover lên một LIÊN KẾT + bấm 1/2/3/W/D -> đổi bậc liên kết ngay (giữ nguyên tool chuột)
+      if (hoverBondId && k in BOND_HOTKEY) {
+        e.preventDefault()
+        const nextType = BOND_HOTKEY[k]
+        let nextGraph: OrgGraph = {
+          ...graph,
+          bonds: graph.bonds.map((b) => (b.id === hoverBondId ? { ...b, type: nextType } : b)),
+        }
+        if (nextType === 'triple') nextGraph = straightenTripleBond(nextGraph, hoverBondId)
+        commit(nextGraph)
+        return
+      }
+
+      // Ngữ cảnh 3: KHÔNG hover đỉnh/cạnh -> đổi công cụ vòng / liên kết như bình thường
       if (k === '4' || k === '5' || k === '6') {
         e.preventDefault()
         setTool({ kind: 'ring', sides: Number(k) })
@@ -560,17 +596,7 @@ export default function OrganicCanvasOverlay() {
 
       if (k in BOND_HOTKEY) {
         e.preventDefault()
-        const nextType = BOND_HOTKEY[k]
-        if (hoverBondId) {
-          let nextGraph: OrgGraph = {
-            ...graph,
-            bonds: graph.bonds.map((b) => (b.id === hoverBondId ? { ...b, type: nextType } : b)),
-          }
-          if (nextType === 'triple') nextGraph = straightenTripleBond(nextGraph, hoverBondId)
-          commit(nextGraph)
-        } else {
-          setTool({ kind: 'bond', type: nextType })
-        }
+        setTool({ kind: 'bond', type: BOND_HOTKEY[k] })
         return
       }
 
@@ -1674,9 +1700,10 @@ export default function OrganicCanvasOverlay() {
               </button>
             </div>
             <div className="space-y-1 font-mono text-[11px] text-slate-600">
-              <div><strong>Đỉnh:</strong> C (ẩn) · O (OH↔O) · N (NH₂↔N) · H, F, L(Cl), B(Br), I, S, P, A(COOH), M(CH₃) · +/- · . (•/:)</div>
-              <div><strong>Liên kết:</strong> 1, 2, 3, W (nêm), D (đứt), K (mạch zigzag)</div>
-              <div><strong>Vòng:</strong> 4, 5, 6, R/7 (Benzen · click liên kết để ghép chung cạnh)</div>
+              <div><strong>Hover Đỉnh (đổi nhãn):</strong> C (ẩn) · O (OH↔O) · N (NH₂↔N) · H, F, L(Cl), B(Br), I, S, P, A(COOH), M(CH₃) · +/- · . (•/:)</div>
+              <div><strong>Hover Đỉnh (mọc nhánh):</strong> 1 (-C) · 2 (-COCH₃) · 3 (-Et) · 4/5/6 (vòng 4/5/6) · 7/R (-Ph) · 9 (-COOH)</div>
+              <div><strong>Hover Cạnh:</strong> 1 (đơn) · 2 (đôi) · 3 (ba, duỗi 180°) · W (nêm) · D (đứt)</div>
+              <div><strong>Không hover (đổi tool):</strong> 1/2/3/W/D (liên kết) · K (mạch zigzag) · 4/5/6/R/7 (vòng · click cạnh ghép chung cạnh)</div>
               <div><strong>Chỉnh sửa:</strong> Space / V (chọn/kéo · double-click chọn cả phân tử · kéo đỉnh trùng đỉnh để gộp) · Ctrl+A/C/V/D · E (tẩy) · Del · Ctrl+Z/Y · Ctrl+Enter/Esc (chốt xuống bảng)</div>
             </div>
           </div>

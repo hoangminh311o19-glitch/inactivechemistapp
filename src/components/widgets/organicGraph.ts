@@ -452,6 +452,99 @@ export function deleteAtom(graph: OrgGraph, atomId: string): OrgGraph {
   }
 }
 
+export type SubstituentKind =
+  | 'methyl'
+  | 'acetyl'
+  | 'ethyl'
+  | 'ring4'
+  | 'ring5'
+  | 'ring6'
+  | 'phenyl'
+  | 'carboxyl'
+
+/**
+ * Học từ ReShiki (`hotkeys.rs`): khi hover đỉnh và bấm phím số (1, 2, 3, 4, 5, 6, 7/R, 9),
+ * tự động mọc nhánh/nhóm thế thật (atoms & bonds) theo hướng thoáng nhất 120°, không đè liên kết cũ.
+ */
+export function sproutSubstituent(graph: OrgGraph, atomId: string, kind: SubstituentKind): OrgGraph {
+  const atom = graph.atoms.find((a) => a.id === atomId)
+  if (!atom) return graph
+
+  const baseAng = nextBondAngle(graph, atom)
+  const nextAtoms = [...graph.atoms]
+  let next: OrgGraph = { ...graph, atoms: nextAtoms, bonds: [...graph.bonds] }
+
+  const addPt = (x: number, y: number, label = '', snap = true): string => {
+    const rx = Math.round(x)
+    const ry = Math.round(y)
+    if (snap) {
+      const hit = nextAtoms.find((a) => a.id !== atomId && dist(a.x, a.y, rx, ry) < 10)
+      if (hit) return hit.id
+    }
+    const id = uid()
+    nextAtoms.push({ id, x: rx, y: ry, label })
+    return id
+  }
+
+  const c1x = atom.x + Math.cos(baseAng) * BOND_LEN
+  const c1y = atom.y + Math.sin(baseAng) * BOND_LEN
+
+  if (kind === 'methyl') {
+    const c1 = addPt(c1x, c1y, '')
+    return addOrUpdateBond(next, atomId, c1, 'single')
+  }
+
+  if (kind === 'ethyl') {
+    const c1 = addPt(c1x, c1y, '', false)
+    next = addOrUpdateBond(next, atomId, c1, 'single')
+    // Chọn hướng bẻ +60° hay -60° sao cho xa các nguyên tử có sẵn hơn
+    const pPlus = { x: c1x + Math.cos(baseAng + Math.PI / 3) * BOND_LEN, y: c1y + Math.sin(baseAng + Math.PI / 3) * BOND_LEN }
+    const pMinus = { x: c1x + Math.cos(baseAng - Math.PI / 3) * BOND_LEN, y: c1y + Math.sin(baseAng - Math.PI / 3) * BOND_LEN }
+    const minD = (p: { x: number; y: number }) =>
+      Math.min(...graph.atoms.map((a) => dist(a.x, a.y, p.x, p.y)))
+    const chosen = minD(pPlus) >= minD(pMinus) ? pPlus : pMinus
+    const c2 = addPt(chosen.x, chosen.y, '')
+    return addOrUpdateBond(next, c1, c2, 'single')
+  }
+
+  if (kind === 'acetyl' || kind === 'carboxyl') {
+    const c1 = addPt(c1x, c1y, '', false)
+    next = addOrUpdateBond(next, atomId, c1, 'single')
+    const oAng = baseAng - Math.PI / 3
+    const rAng = baseAng + Math.PI / 3
+    const oId = addPt(c1x + Math.cos(oAng) * BOND_LEN, c1y + Math.sin(oAng) * BOND_LEN, 'O', false)
+    const rId = addPt(
+      c1x + Math.cos(rAng) * BOND_LEN,
+      c1y + Math.sin(rAng) * BOND_LEN,
+      kind === 'carboxyl' ? 'OH' : '',
+      false,
+    )
+    next = addOrUpdateBond(next, c1, oId, 'double')
+    return addOrUpdateBond(next, c1, rId, 'single')
+  }
+
+  // Vòng thế (ring4, ring5, ring6, phenyl) nối qua 1 liên kết đơn hướng thẳng ra ngoài theo baseAng
+  const sides = kind === 'ring4' ? 4 : kind === 'ring5' ? 5 : 6
+  const aromatic = kind === 'phenyl'
+  const r = BOND_LEN / (2 * Math.sin(Math.PI / sides))
+  const rcx = c1x + Math.cos(baseAng) * r
+  const rcy = c1y + Math.sin(baseAng) * r
+  const startAng = baseAng + Math.PI
+
+  const ringIds: string[] = []
+  for (let k = 0; k < sides; k++) {
+    const ang = startAng + (k * 2 * Math.PI) / sides
+    ringIds.push(addPt(rcx + Math.cos(ang) * r, rcy + Math.sin(ang) * r, '', false))
+  }
+  next = addOrUpdateBond(next, atomId, ringIds[0], 'single')
+  for (let i = 0; i < sides; i++) {
+    const u = ringIds[i]
+    const v = ringIds[(i + 1) % sides]
+    next = addOrUpdateBond(next, u, v, aromatic && i % 2 === 0 ? 'double' : 'single')
+  }
+  return next
+}
+
 /** Nhân đôi nhóm nguyên tử chọn (hoặc toàn bộ phân tử) dịch chuyển (dx, dy) — dùng cho Ctrl+C / Ctrl+V / Ctrl+D. */
 export function duplicateAtoms(
   graph: OrgGraph,
