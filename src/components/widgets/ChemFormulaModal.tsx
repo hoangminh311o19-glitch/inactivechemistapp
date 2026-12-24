@@ -122,7 +122,7 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
                 disabled={!unicode}
                 className="flex items-center gap-1.5 rounded-md border border-slate-300 px-4 py-2 text-sm hover:bg-slate-100 disabled:opacity-50"
               >
-                {copied ? <Check size={16} className="text-emerald-600" /> : <Clipboard size={16} />} Copy
+                {copied ? <Check size={16} className="text-emerald-600" /> : <Clipboard size={16} />} Sao chép
               </button>
               <button
                 onClick={insertUnicode}

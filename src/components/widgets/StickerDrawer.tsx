@@ -16,13 +16,13 @@ export default function StickerDrawer() {
 
   return (
     <aside
-      className={`fixed bottom-20 right-3 top-14 z-50 flex w-64 flex-col rounded-xl border border-slate-200 bg-white/95 shadow-2xl backdrop-blur transition-transform duration-200 ${
+      className={`fixed bottom-20 right-3 top-14 z-50 flex w-64 flex-col rounded-xl border border-[#3E4A44] bg-[#2D3732]/95 text-[#F5F3EE] shadow-2xl backdrop-blur transition-transform duration-200 ${
         open ? 'translate-x-0' : 'pointer-events-none translate-x-[110%]'
       }`}
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
-        <span className="text-sm font-semibold text-slate-700">Sticker hóa học</span>
-        <button onClick={closeWidget} className="rounded p-1 hover:bg-slate-100" title="Đóng">
+      <div className="flex items-center justify-between border-b border-[#3E4A44] px-3 py-2">
+        <span className="text-sm font-semibold text-[#F5F3EE]">Nhãn dán hóa học</span>
+        <button onClick={closeWidget} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]" title="Đóng (Esc)">
           <X size={16} />
         </button>
       </div>
@@ -32,16 +32,16 @@ export default function StickerDrawer() {
             key={s.id}
             title={s.label}
             onClick={() => insertImage(stickerDataUrl(s, inkColor()), 'image/svg+xml', INSERT_SIZE, INSERT_SIZE)}
-            className={`flex aspect-square items-center justify-center rounded-lg border border-slate-200 p-1 hover:border-indigo-500 ${
-              background === 'chalkboard' ? 'bg-[#1f2d28]' : 'bg-white'
+            className={`flex aspect-square items-center justify-center rounded-lg border border-[#3E4A44] p-1 transition hover:border-[#C8925A] ${
+              background === 'chalkboard' ? 'bg-[#232B27]' : 'bg-[#F5F3EE]'
             }`}
           >
             <img src={stickerDataUrl(s, color)} alt={s.label} className="h-full w-full" draggable={false} />
           </button>
         ))}
       </div>
-      <p className="border-t border-slate-200 px-3 py-1.5 text-[11px] text-slate-500">
-        Bấm vào sticker để chèn vào giữa bảng.
+      <p className="border-t border-[#3E4A44] px-3 py-1.5 text-[11px] text-[#B9C0BC]">
+        Bấm vào nhãn dán để chèn vào giữa bảng.
       </p>
     </aside>
   )

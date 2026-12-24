@@ -83,7 +83,7 @@ export default function PeriodicTableModal() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKey}
-              placeholder="Ký hiệu, số hiệu hoặc tên (vd: Fe, 26, sắt)"
+              placeholder="Ký hiệu, số hiệu hoặc tên IUPAC (vd: Fe, 26, Iron)"
               className="w-80 rounded-md border border-slate-300 py-2 pl-8 pr-3 text-sm outline-none focus:border-indigo-500"
             />
           </div>
@@ -113,7 +113,10 @@ export default function PeriodicTableModal() {
                 </div>
                 <div className="min-w-0 flex-1 text-sm text-slate-700">
                   <div className="text-lg font-semibold">
-                    {selected.nameVi} <span className="font-normal text-slate-500">({selected.name})</span>
+                    {selected.name}{' '}
+                    {selected.nameVi && selected.nameVi.toLowerCase() !== selected.name.toLowerCase() && (
+                      <span className="font-normal text-slate-500">({selected.nameVi})</span>
+                    )}
                   </div>
                   <div>{CATEGORY_STYLE[selected.category].label}</div>
                   <div>
@@ -128,7 +131,7 @@ export default function PeriodicTableModal() {
                       className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 hover:bg-slate-100"
                     >
                       {copied ? <Check size={15} className="text-emerald-600" /> : <Clipboard size={15} />}
-                      Copy ({elementLabel(selected)})
+                      Sao chép ({elementLabel(selected)})
                     </button>
                     <button
                       onClick={insert}
@@ -147,7 +150,7 @@ export default function PeriodicTableModal() {
                 <button
                   key={e.z}
                   onClick={() => setSelected(e)}
-                  title={`${e.nameVi} (${e.name})`}
+                  title={`${e.name}${e.nameVi && e.nameVi.toLowerCase() !== e.name.toLowerCase() ? ` (${e.nameVi})` : ''}`}
                   style={{ gridRow: e.row, gridColumn: e.col }}
                   className={`flex aspect-square flex-col items-center justify-center rounded text-center leading-none transition ${
                     CATEGORY_STYLE[e.category].cls

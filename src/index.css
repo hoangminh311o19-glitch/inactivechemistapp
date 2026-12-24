@@ -1,9 +1,44 @@
 @import 'tailwindcss';
 
-/* Để màu nền (trắng / bảng đen) do wrapper điều khiển, Excalidraw trong suốt */
+:root {
+  --lab-bg: #232B27;
+  --lab-panel: #2D3732;
+  --lab-border: #3E4A44;
+  --lab-ink: #F5F3EE;
+  --lab-muted: #B9C0BC;
+  --lab-accent: #B83227;
+  --lab-accent-hover: #99261D;
+  --lab-accent-active: #7F1F18;
+  --lab-wood: #C8925A;
+  --lab-ok: #4E9A6F;
+}
+
+/* Để màu nền (trắng / bảng đen #232B27) do wrapper điều khiển, Excalidraw trong suốt */
 .chem-canvas .excalidraw,
 .chem-canvas .excalidraw .excalidraw-container {
   background: transparent !important;
+}
+
+/* Ẩn các công cụ hình học 2, 3, 4, 5, 6 (Vuông, Thoi, Tròn, Mũi tên, Đường thẳng) khỏi bảng viết tự do */
+.chem-canvas label.ToolIcon:has([data-testid='toolbar-rectangle']),
+.chem-canvas label.ToolIcon:has([data-testid='toolbar-diamond']),
+.chem-canvas label.ToolIcon:has([data-testid='toolbar-ellipse']),
+.chem-canvas label.ToolIcon:has([data-testid='toolbar-arrow']),
+.chem-canvas label.ToolIcon:has([data-testid='toolbar-line']),
+.chem-canvas [data-testid='toolbar-rectangle'],
+.chem-canvas [data-testid='toolbar-diamond'],
+.chem-canvas [data-testid='toolbar-ellipse'],
+.chem-canvas [data-testid='toolbar-arrow'],
+.chem-canvas [data-testid='toolbar-line'] {
+  display: none !important;
+}
+
+/* Ẩn nút "More tools" mặc định (Frame tool, Web Embed, Mermaid) và vạch ngăn đứng trước nó */
+.chem-canvas .App-toolbar__extra-tools-trigger,
+.chem-canvas .App-toolbar__divider:has(+ .App-toolbar__extra-tools-trigger),
+.chem-canvas .App-toolbar__divider:has(+ div > .App-toolbar__extra-tools-trigger),
+.chem-canvas .App-toolbar__divider:last-of-type {
+  display: none !important;
 }
 
 html,
@@ -12,4 +47,25 @@ body,
   height: 100%;
   margin: 0;
   overflow: hidden;
+  background-color: var(--lab-bg);
+  color: var(--lab-ink);
+}
+
+/* Thanh cuộn mảnh hợp nền bảng đen */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--lab-border);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--lab-wood);
 }

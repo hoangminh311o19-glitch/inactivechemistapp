@@ -2,23 +2,20 @@ import { Atom, FlaskConical, Shapes, Sigma, Subscript } from 'lucide-react'
 import { useAppStore, type WidgetId } from '../../store/useAppStore'
 
 const ITEMS: { id: WidgetId; icon: typeof Atom; label: string; hint: string }[] = [
-  { id: 'periodic', icon: Atom, label: 'Bảng tuần hoàn', hint: 'Bảng tuần hoàn (Ctrl + P)' },
-  { id: 'formula', icon: Sigma, label: 'Công thức', hint: 'Chèn công thức KaTeX \\ce{}' },
-  { id: 'subscript', icon: Subscript, label: 'Gõ nhanh', hint: 'Gõ nhanh H2SO4 → H₂SO₄' },
-  { id: 'labware', icon: FlaskConical, label: 'Dụng cụ', hint: 'Thư viện dụng cụ ReShiki (chỉnh mực nước) & Template ChemDraw (.ctp)' },
-  { id: 'stickers', icon: Shapes, label: 'Sticker', hint: 'Sticker dụng cụ hóa học' },
+  { id: 'periodic', icon: Atom, label: 'Bảng tuần hoàn', hint: 'Bảng tuần hoàn nguyên tố (Ctrl + P)' },
+  { id: 'formula', icon: Sigma, label: 'Công thức', hint: 'Chèn công thức hóa học KaTeX \\ce{}' },
+  { id: 'subscript', icon: Subscript, label: 'Gõ nhanh', hint: 'Gõ nhanh chỉ số H2SO4 → H₂SO₄' },
+  { id: 'labware', icon: FlaskConical, label: 'Dụng cụ', hint: 'Thư viện dụng cụ ReShiki (chỉnh mực nước) & Mẫu ChemDraw (.ctp)' },
+  { id: 'stickers', icon: Shapes, label: 'Nhãn dán', hint: 'Nhãn dán dụng cụ hóa học' },
 ]
 
-/** Cụm nút mở widget, dùng chung cho TopToolbar (light) và FloatingDock (dark). */
+/** Cụm nút mở widget theo theme Inactive Chemist Chalkboard Lab. */
 export default function WidgetButtons({ variant }: { variant: 'light' | 'dark' }) {
   const widget = useAppStore((s) => s.widget)
   const toggleWidget = useAppStore((s) => s.toggleWidget)
 
-  const base =
-    variant === 'dark'
-      ? 'text-white hover:bg-white/20'
-      : 'text-slate-700 hover:bg-slate-100'
-  const active = variant === 'dark' ? 'bg-white/25' : 'bg-indigo-100 text-indigo-700'
+  const base = 'text-[#F5F3EE] hover:bg-[#3E4A44]'
+  const active = 'bg-[#B83227] text-[#F5F3EE] hover:bg-[#99261D]'
 
   return (
     <div className="flex items-center gap-0.5">
@@ -27,12 +24,12 @@ export default function WidgetButtons({ variant }: { variant: 'light' | 'dark' }
           key={id}
           onClick={() => toggleWidget(id)}
           title={hint}
-          className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition ${base} ${
-            widget === id ? active : ''
+          className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition ${
+            widget === id ? active : base
           }`}
         >
           <Icon size={18} />
-          {variant === 'light' && <span className="hidden xl:inline">{label}</span>}
+          {variant === 'dark' && <span className="hidden xl:inline">{label}</span>}
         </button>
       ))}
     </div>

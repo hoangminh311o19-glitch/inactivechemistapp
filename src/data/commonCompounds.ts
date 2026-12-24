@@ -147,7 +147,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   /* ==================== 1. HIĐROCACBON (THPT) ==================== */
   {
     id: 'methane',
-    commonName: 'Metan (Methane)',
+    commonName: 'Methane',
     iupac: 'Methane',
     formula: 'CH4',
     mw: 16.04,
@@ -157,7 +157,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'ethane',
-    commonName: 'Etan (Ethane)',
+    commonName: 'Ethane',
     iupac: 'Ethane',
     formula: 'C2H6',
     mw: 30.07,
@@ -168,7 +168,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'propane',
-    commonName: 'Propan (Propane)',
+    commonName: 'Propane',
     iupac: 'Propane',
     formula: 'C3H8',
     mw: 44.1,
@@ -178,7 +178,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'butane',
-    commonName: 'Butan (n-Butane)',
+    commonName: 'Butane',
     iupac: 'Butane',
     formula: 'C4H10',
     mw: 58.12,
@@ -188,7 +188,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'isobutane',
-    commonName: 'Isobutan (Isobutane)',
+    commonName: 'Isobutane',
     iupac: '2-Methylpropane',
     formula: 'C4H10',
     mw: 58.12,
@@ -201,7 +201,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'pentane',
-    commonName: 'Pentan (Pentane)',
+    commonName: 'Pentane',
     iupac: 'Pentane',
     formula: 'C5H12',
     mw: 72.15,
@@ -211,7 +211,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'hexane',
-    commonName: 'Hexan (Hexane)',
+    commonName: 'Hexane',
     iupac: 'Hexane',
     formula: 'C6H14',
     mw: 86.18,
@@ -221,7 +221,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'ethylene',
-    commonName: 'Etilen (Ethylene)',
+    commonName: 'Ethylene',
     iupac: 'Ethene',
     formula: 'C2H4',
     mw: 28.05,
@@ -232,7 +232,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'propene',
-    commonName: 'Propen (Propylene)',
+    commonName: 'Propene (Propylene)',
     iupac: 'Propene',
     formula: 'C3H6',
     mw: 42.08,
@@ -242,7 +242,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'butadiene',
-    commonName: 'Buta-1,3-đien (1,3-Butadiene)',
+    commonName: 'Buta-1,3-diene',
     iupac: 'Buta-1,3-diene',
     formula: 'C4H6',
     mw: 54.09,
@@ -252,7 +252,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'isoprene',
-    commonName: 'Isopren (Isoprene)',
+    commonName: 'Isoprene',
     iupac: '2-Methylbuta-1,3-diene',
     formula: 'C5H8',
     mw: 68.12,
@@ -263,7 +263,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'acetylene',
-    commonName: 'Axetilen (Acetylene)',
+    commonName: 'Acetylene',
     iupac: 'Ethyne',
     formula: 'C2H2',
     mw: 26.04,
@@ -274,7 +274,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'cyclopropane',
-    commonName: 'Xiclopropan (Cyclopropane)',
+    commonName: 'Cyclopropane',
     iupac: 'Cyclopropane',
     formula: 'C3H6',
     mw: 42.08,
@@ -284,7 +284,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'cyclopentane',
-    commonName: 'Xiclopentan (Cyclopentane)',
+    commonName: 'Cyclopentane',
     iupac: 'Cyclopentane',
     formula: 'C5H10',
     mw: 70.13,
@@ -294,7 +294,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'cyclohexane',
-    commonName: 'Xiclohexan (Cyclohexane)',
+    commonName: 'Cyclohexane',
     iupac: 'Cyclohexane',
     formula: 'C6H12',
     mw: 84.16,
@@ -304,7 +304,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'cyclohexene',
-    commonName: 'Xiclohexen (Cyclohexene)',
+    commonName: 'Cyclohexene',
     iupac: 'Cyclohexene',
     formula: 'C6H10',
     mw: 82.14,
@@ -315,7 +315,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'benzene',
-    commonName: 'Benzen (Benzene)',
+    commonName: 'Benzene',
     iupac: 'Benzene',
     formula: 'C6H6',
     mw: 78.11,
@@ -325,7 +325,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'toluene',
-    commonName: 'Toluen (Toluene)',
+    commonName: 'Toluene',
     iupac: 'Methylbenzene',
     formula: 'C7H8',
     mw: 92.14,
@@ -336,7 +336,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'p-xylene',
-    commonName: 'p-Xilen (p-Xylene)',
+    commonName: 'p-Xylene',
     iupac: '1,4-Dimethylbenzene',
     formula: 'C8H10',
     mw: 106.17,
@@ -348,7 +348,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'styrene',
-    commonName: 'Stiren (Styrene)',
+    commonName: 'Styrene',
     iupac: 'Ethenylbenzene',
     formula: 'C8H8',
     mw: 104.15,
@@ -360,7 +360,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'cumene',
-    commonName: 'Cumen (Cumene)',
+    commonName: 'Cumene',
     iupac: 'Isopropylbenzene',
     formula: 'C9H12',
     mw: 120.19,
@@ -373,7 +373,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'naphthalene',
-    commonName: 'Naphtalen (Naphthalene)',
+    commonName: 'Naphthalene',
     iupac: 'Naphthalene',
     formula: 'C10H8',
     mw: 128.17,
@@ -389,7 +389,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   /* ==================== 2. DẪN XUẤT HALOGEN & ANCOL & PHENOL ==================== */
   {
     id: 'chloroform',
-    commonName: 'Clorofom (Chloroform)',
+    commonName: 'Chloroform',
     iupac: 'Trichloromethane',
     formula: 'CHCl3',
     mw: 119.38,
@@ -402,7 +402,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'vinyl-chloride',
-    commonName: 'Vinyl clorua (Vinyl chloride)',
+    commonName: 'Vinyl chloride',
     iupac: 'Chloroethene',
     formula: 'C2H3Cl',
     mw: 62.5,
@@ -412,7 +412,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'methanol',
-    commonName: 'Metanol (Methanol)',
+    commonName: 'Methanol',
     iupac: 'Methanol',
     aliases: ['ancol metylic', 'con cong nghiep'],
     formula: 'CH4O',
@@ -424,7 +424,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'ethanol',
-    commonName: 'Etanol (Ethanol)',
+    commonName: 'Ethanol',
     iupac: 'Ethanol',
     aliases: ['ancol etylic', 'ruou etylic'],
     formula: 'C2H6O',
@@ -445,7 +445,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'isopropanol',
-    commonName: 'Isopropanol (Isopropyl alcohol)',
+    commonName: 'Isopropyl alcohol (Propan-2-ol)',
     iupac: 'Propan-2-ol',
     formula: 'C3H8O',
     mw: 60.1,
@@ -456,7 +456,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'ethylene-glycol',
-    commonName: 'Etilen glicol (Ethylene glycol)',
+    commonName: 'Ethylene glycol',
     iupac: 'Ethane-1,2-diol',
     formula: 'C2H6O2',
     mw: 62.07,
@@ -466,7 +466,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'glycerol',
-    commonName: 'Glixerol (Glycerol)',
+    commonName: 'Glycerol',
     iupac: 'Propane-1,2,3-triol',
     aliases: ['glixerin', 'glycerin'],
     formula: 'C3H8O3',
@@ -478,7 +478,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'benzyl-alcohol',
-    commonName: 'Ancol benzylic (Benzyl alcohol)',
+    commonName: 'Benzyl alcohol',
     iupac: 'Phenylmethanol',
     formula: 'C7H8O',
     mw: 108.14,
@@ -501,7 +501,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'picric-acid',
-    commonName: 'Axit picric (Picric acid)',
+    commonName: 'Picric acid',
     iupac: '2,4,6-Trinitrophenol',
     formula: 'C6H3N3O7',
     mw: 229.1,
@@ -515,7 +515,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'menthol',
-    commonName: 'Menthol (Tinh dầu bạc hà)',
+    commonName: 'Menthol',
     iupac: '5-Methyl-2-(propan-2-yl)cyclohexan-1-ol',
     aliases: ['bac ha'],
     formula: 'C10H20O',
@@ -533,7 +533,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   /* ==================== 3. ANĐEHIT - XETON - AXIT CACBOXYLIC - ESTE ==================== */
   {
     id: 'formaldehyde',
-    commonName: 'Fomanđehit (Formaldehyde)',
+    commonName: 'Formaldehyde',
     iupac: 'Methanal',
     aliases: ['fomon', 'formalin'],
     formula: 'CH2O',
@@ -547,7 +547,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'acetaldehyde',
-    commonName: 'Axetanđehit (Acetaldehyde)',
+    commonName: 'Acetaldehyde',
     iupac: 'Ethanal',
     formula: 'C2H4O',
     mw: 44.05,
@@ -560,7 +560,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'benzaldehyde',
-    commonName: 'Benzanđehit (Benzaldehyde)',
+    commonName: 'Benzaldehyde',
     iupac: 'Benzaldehyde',
     formula: 'C7H6O',
     mw: 106.12,
@@ -571,7 +571,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'acetone',
-    commonName: 'Axeton (Acetone)',
+    commonName: 'Acetone',
     iupac: 'Propan-2-one',
     formula: 'C3H6O',
     mw: 58.08,
@@ -582,7 +582,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'formic-acid',
-    commonName: 'Axit fomic (Formic acid)',
+    commonName: 'Formic acid',
     iupac: 'Methanoic acid',
     formula: 'CH2O2',
     mw: 46.03,
@@ -595,7 +595,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'acetic-acid',
-    commonName: 'Axit axetic (Acetic acid)',
+    commonName: 'Acetic acid',
     iupac: 'Ethanoic acid',
     aliases: ['giam an'],
     formula: 'C2H4O2',
@@ -609,7 +609,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'propionic-acid',
-    commonName: 'Axit propionic (Propionic acid)',
+    commonName: 'Propionic acid',
     iupac: 'Propanoic acid',
     formula: 'C3H6O2',
     mw: 74.08,
@@ -621,7 +621,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'acrylic-acid',
-    commonName: 'Axit acrylic (Acrylic acid)',
+    commonName: 'Acrylic acid',
     iupac: 'Prop-2-enoic acid',
     formula: 'C3H4O2',
     mw: 72.06,
@@ -633,7 +633,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'oxalic-acid',
-    commonName: 'Axit oxalic (Oxalic acid)',
+    commonName: 'Oxalic acid',
     iupac: 'Ethanedioic acid',
     formula: 'C2H2O4',
     mw: 90.03,
@@ -649,7 +649,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'lactic-acid',
-    commonName: 'Axit lactic (Lactic acid)',
+    commonName: 'Lactic acid',
     iupac: '2-Hydroxypropanoic acid',
     formula: 'C3H6O3',
     mw: 90.08,
@@ -662,7 +662,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'citric-acid',
-    commonName: 'Axit xitric (Citric acid)',
+    commonName: 'Citric acid',
     iupac: '2-Hydroxypropane-1,2,3-tricarboxylic acid',
     aliases: ['axit chanh'],
     formula: 'C6H8O7',
@@ -675,7 +675,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'benzoic-acid',
-    commonName: 'Axit benzoic (Benzoic acid)',
+    commonName: 'Benzoic acid',
     iupac: 'Benzoic acid',
     formula: 'C7H6O2',
     mw: 122.12,
@@ -686,7 +686,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'salicylic-acid',
-    commonName: 'Axit salixylic (Salicylic acid)',
+    commonName: 'Salicylic acid',
     iupac: '2-Hydroxybenzoic acid',
     formula: 'C7H6O3',
     mw: 138.12,
@@ -698,7 +698,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'terephthalic-acid',
-    commonName: 'Axit terephtalic (Terephthalic acid)',
+    commonName: 'Terephthalic acid',
     iupac: 'Benzene-1,4-dicarboxylic acid',
     formula: 'C8H6O4',
     mw: 166.13,
@@ -710,7 +710,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'ethyl-acetate',
-    commonName: 'Etyl axetat (Ethyl acetate)',
+    commonName: 'Ethyl acetate',
     iupac: 'Ethyl ethanoate',
     formula: 'C4H8O2',
     mw: 88.11,
@@ -721,7 +721,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'methyl-methacrylate',
-    commonName: 'Metyl metacrylat (Methyl methacrylate)',
+    commonName: 'Methyl methacrylate',
     iupac: 'Methyl 2-methylprop-2-enoate',
     aliases: ['thuy tinh huu co', 'pmma'],
     formula: 'C5H8O2',
@@ -734,7 +734,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'methyl-salicylate',
-    commonName: 'Metyl salixylat (Dầu gió)',
+    commonName: 'Methyl salicylate',
     iupac: 'Methyl 2-hydroxybenzoate',
     aliases: ['dau gio'],
     formula: 'C8H8O3',
@@ -750,7 +750,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'palmitic-acid',
-    commonName: 'Axit panmitic (Palmitic acid)',
+    commonName: 'Palmitic acid',
     iupac: 'Hexadecanoic acid',
     formula: 'C16H32O2',
     mw: 256.42,
@@ -758,7 +758,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'stearic-acid',
-    commonName: 'Axit stearic (Stearic acid)',
+    commonName: 'Stearic acid',
     iupac: 'Octadecanoic acid',
     formula: 'C18H36O2',
     mw: 284.48,
@@ -766,7 +766,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'oleic-acid',
-    commonName: 'Axit oleic (Oleic acid)',
+    commonName: 'Oleic acid',
     iupac: '(9Z)-Octadec-9-enoic acid',
     formula: 'C18H34O2',
     mw: 282.46,
@@ -776,7 +776,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   /* ==================== 4. CACBOHIĐRAT ==================== */
   {
     id: 'glucose',
-    commonName: 'Glucozơ (Glucose)',
+    commonName: 'Glucose',
     iupac: '(2R,3S,4R,5R)-2,3,4,5,6-Pentahydroxyhexanal',
     aliases: ['gluco', 'duong nho'],
     formula: 'C6H12O6',
@@ -794,7 +794,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'fructose',
-    commonName: 'Fructozơ (Fructose)',
+    commonName: 'Fructose',
     iupac: '(3S,4R,5R)-1,3,4,5,6-Pentahydroxyhexan-2-one',
     aliases: ['duong mat ong'],
     formula: 'C6H12O6',
@@ -812,7 +812,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'sorbitol',
-    commonName: 'Sobitol (Sorbitol)',
+    commonName: 'Sorbitol',
     iupac: 'Hexane-1,2,3,4,5,6-hexol',
     formula: 'C6H14O6',
     mw: 182.17,
@@ -828,7 +828,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   /* ==================== 5. AMIN - AMINO AXIT - HỢP CHẤT NITƠ ==================== */
   {
     id: 'methylamine',
-    commonName: 'Metylamin (Methylamine)',
+    commonName: 'Methylamine',
     iupac: 'Methanamine',
     formula: 'CH5N',
     mw: 31.06,
@@ -839,7 +839,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'ethylamine',
-    commonName: 'Etylamin (Ethylamine)',
+    commonName: 'Ethylamine',
     iupac: 'Ethanamine',
     formula: 'C2H7N',
     mw: 45.08,
@@ -849,7 +849,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'aniline',
-    commonName: 'Anilin (Aniline)',
+    commonName: 'Aniline',
     iupac: 'Benzenamine',
     formula: 'C6H7N',
     mw: 93.13,
@@ -860,7 +860,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'nitrobenzene',
-    commonName: 'Nitrobenzen (Nitrobenzene)',
+    commonName: 'Nitrobenzene',
     iupac: 'Nitrobenzene',
     formula: 'C6H5NO2',
     mw: 123.11,
@@ -871,7 +871,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'tnt',
-    commonName: 'TNT (Thuốc nổ TNT)',
+    commonName: 'TNT (2,4,6-Trinitrotoluene)',
     iupac: '2-Methyl-1,3,5-trinitrobenzene',
     aliases: ['trinitrotoluen'],
     formula: 'C7H5N3O6',
@@ -886,7 +886,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'urea',
-    commonName: 'Urê (Urea)',
+    commonName: 'Urea',
     iupac: 'Carbonyl diamide',
     aliases: ['phan dam ure'],
     formula: 'CH4N2O',
@@ -900,7 +900,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'glycine',
-    commonName: 'Glyxin (Glycine)',
+    commonName: 'Glycine',
     iupac: '2-Aminoethanoic acid',
     aliases: ['gly'],
     formula: 'C2H5NO2',
@@ -913,7 +913,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'alanine',
-    commonName: 'Alanin (Alanine)',
+    commonName: 'Alanine',
     iupac: '2-Aminopropanoic acid',
     aliases: ['ala'],
     formula: 'C3H7NO2',
@@ -927,7 +927,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'valine',
-    commonName: 'Valin (Valine)',
+    commonName: 'Valine',
     iupac: '2-Amino-3-methylbutanoic acid',
     aliases: ['val'],
     formula: 'C5H11NO2',
@@ -942,7 +942,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'glutamic-acid',
-    commonName: 'Axit glutamic (Glutamic acid)',
+    commonName: 'Glutamic acid',
     iupac: '2-Aminopentanedioic acid',
     aliases: ['glu', 'bot ngot', 'mi chinh'],
     formula: 'C5H9NO4',
@@ -954,7 +954,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'lysine',
-    commonName: 'Lysin (Lysine)',
+    commonName: 'Lysine',
     iupac: '2,6-Diaminohexanoic acid',
     aliases: ['lys'],
     formula: 'C6H14N2O2',
@@ -966,7 +966,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'phenylalanine',
-    commonName: 'Phenylalanin (Phenylalanine)',
+    commonName: 'Phenylalanine',
     iupac: '2-Amino-3-phenylpropanoic acid',
     aliases: ['phe'],
     formula: 'C9H11NO2',
@@ -983,7 +983,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   /* ==================== 6. DƯỢC PHẨM & HỢP CHẤT ĐỜI SỐNG NỔI BẬT ==================== */
   {
     id: 'aspirin',
-    commonName: 'Aspirin (Axit axetylsalixylic)',
+    commonName: 'Aspirin (Acetylsalicylic acid)',
     iupac: '2-Acetoxybenzoic acid',
     aliases: ['thuoc giam dau'],
     formula: 'C9H8O4',
@@ -1015,7 +1015,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'vitamin-c',
-    commonName: 'Vitamin C (Axit ascobic)',
+    commonName: 'Vitamin C (Ascorbic acid)',
     iupac: '(5R)-5-[(1S)-1,2-Dihydroxyethyl]-3,4-dihydroxyfuran-2(5H)-one',
     aliases: ['ascorbic acid', 'axit ascorbic'],
     formula: 'C6H8O6',
@@ -1036,7 +1036,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'caffeine',
-    commonName: 'Cafein (Caffeine)',
+    commonName: 'Caffeine',
     iupac: '1,3,7-Trimethylpurine-2,6-dione',
     aliases: ['ca phe', 'coffee'],
     formula: 'C8H10N4O2',
@@ -1073,7 +1073,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'vanillin',
-    commonName: 'Vanilin (Hương vani)',
+    commonName: 'Vanillin',
     iupac: '4-Hydroxy-3-methoxybenzaldehyde',
     aliases: ['vani'],
     formula: 'C8H8O3',
@@ -1088,7 +1088,7 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
   {
     id: 'pyridine',
-    commonName: 'Piriđin (Pyridine)',
+    commonName: 'Pyridine',
     iupac: 'Pyridine',
     formula: 'C5H5N',
     mw: 79.1,

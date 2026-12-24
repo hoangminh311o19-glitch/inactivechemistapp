@@ -39,29 +39,35 @@ export interface LabwareDef {
 
 export const LABWARE_CATEGORIES: { id: 'all' | LabwareCategory; label: string }[] = [
   { id: 'all', label: 'Tất cả' },
-  { id: 'glassware', label: 'Glassware (Thủy tinh)' },
-  { id: 'gasline', label: 'Gas line (Dẫn khí)' },
+  { id: 'glassware', label: 'Dụng cụ thủy tinh' },
+  { id: 'gasline', label: 'Hệ thống dẫn khí' },
   { id: 'measuring', label: 'Đo lường & Chiết' },
   { id: 'heating', label: 'Gia nhiệt & Giá đỡ' },
   { id: 'electro', label: 'Điện hóa' },
 ]
 
 export const SOLUTION_COLORS: { name: string; color: string }[] = [
-  { name: 'Nước / Trong suốt', color: '#bae6fd' },
-  { name: 'CuSO₄ (xanh lam)', color: '#38bdf8' },
-  { name: 'FeCl₃ (vàng nâu)', color: '#f59e0b' },
-  { name: 'Phenolphthalein (hồng)', color: '#f472b6' },
-  { name: 'KMnO₄ (tím)', color: '#a855f7' },
-  { name: 'FeSO₄ (xanh lục)', color: '#4ade80' },
-  { name: 'Chỉ thị đỏ', color: '#ef4444' },
-  { name: 'Kết tủa trắng', color: '#e2e8f0' },
+  { name: 'Chỉ thị đỏ / Br₂', color: '#ef4444' },
+  { name: 'Cam (K₂Cr₂O₇)', color: '#f97316' },
+  { name: 'Vàng (FeCl₃ / S)', color: '#eab308' },
+  { name: 'Xanh lá (FeSO₄)', color: '#22c55e' },
+  { name: 'Xanh ngọc (Cyan)', color: '#06b6d4' },
+  { name: 'Xanh dương (CuSO₄)', color: '#3b82f6' },
+  { name: 'Xanh tím (Indigo)', color: '#6366f1' },
+  { name: 'Tím (KMnO₄)', color: '#a855f7' },
+  { name: 'Hồng (Phenolphthalein)', color: '#ec4899' },
+  { name: 'Nâu đỏ (Fe(OH)₃)', color: '#92400e' },
+  { name: 'Đen (CuO / MnO₂)', color: '#18181b' },
+  { name: 'Trắng (Kết tủa BaSO₄)', color: '#ffffff' },
+  { name: 'Xám đậm', color: '#52525b' },
+  { name: 'Xám nhạt / Nước', color: '#d4d4d8' },
 ]
 
 export const ELECTRODE_PRESETS: { label: 'Cu' | 'Zn' | 'Pt' | 'C'; fill: string; name: string }[] = [
-  { label: 'Cu', fill: '#d97706', name: 'Đồng (Cu)' },
-  { label: 'Zn', fill: '#94a3b8', name: 'Kẽm (Zn)' },
-  { label: 'Pt', fill: '#cbd5e1', name: 'Platin (Pt)' },
-  { label: 'C', fill: '#334155', name: 'Than chì (C)' },
+  { label: 'Cu', fill: '#d97706', name: 'Copper (Cu)' },
+  { label: 'Zn', fill: '#94a3b8', name: 'Zinc (Zn)' },
+  { label: 'Pt', fill: '#cbd5e1', name: 'Platinum (Pt)' },
+  { label: 'C', fill: '#334155', name: 'Carbon / Graphite (C)' },
 ]
 
 export const BUILTIN_LABWARE: LabwareDef[] = [

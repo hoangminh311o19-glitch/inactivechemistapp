@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Inactive Chemist</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #232b27;
+        color: #f5f3ee;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        user-select: none;
+      }
+      .card {
+        width: 100%;
+        height: 100%;
+        border: 1px solid #3e4a44;
+        border-radius: 16px;
+        background: radial-gradient(circle at 50% 25%, #2d3732 0%, #232b27 72%);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 24px;
+      }
+      .avatar {
+        width: 92px;
+        height: 92px;
+        border-radius: 50%;
+        border: 2.5px solid #c8925a;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        object-fit: cover;
+        background: #2d3732;
+      }
+      .title {
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        color: #f5f3ee;
+      }
+      .subtitle {
+        font-size: 12px;
+        color: #b9c0bc;
+        margin-top: -6px;
+      }
+      .bar-track {
+        width: 210px;
+        height: 4px;
+        border-radius: 999px;
+        background: #3e4a44;
+        overflow: hidden;
+        margin-top: 4px;
+      }
+      .bar-fill {
+        width: 42%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #b83227, #c8925a);
+        animation: slide 1.15s ease-in-out infinite;
+      }
+      @keyframes slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(260%);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img class="avatar" src="../build/icon.png" alt="Inactive Chemist" />
+      <div class="title">Inactive Chemist</div>
+      <div class="subtitle">v1.0.2 · Đang khởi tạo phòng thí nghiệm...</div>
+      <div class="bar-track">
+        <div class="bar-fill"></div>
+      </div>
+    </div>
+  </body>
+</html>

@@ -1,10 +1,11 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { useAppStore } from '../../store/useAppStore'
-import ChemFormulaModal from './ChemFormulaModal'
 import LabwareInspector from './LabwareInspector'
-import LabwareLibrary from './LabwareLibrary'
-import PeriodicTableModal from './PeriodicTableModal'
-import StickerDrawer from './StickerDrawer'
+
+const PeriodicTableModal = lazy(() => import('./PeriodicTableModal'))
+const ChemFormulaModal = lazy(() => import('./ChemFormulaModal'))
+const StickerDrawer = lazy(() => import('./StickerDrawer'))
+const LabwareLibrary = lazy(() => import('./LabwareLibrary'))
 
 /** Render các widget đang mở + phím tắt toàn cục (Ctrl+P, Alt+O, Esc). Gắn một lần ở App. */
 export default function WidgetHost() {
@@ -30,12 +31,14 @@ export default function WidgetHost() {
 
   return (
     <>
-      {widget === 'periodic' && <PeriodicTableModal />}
-      {(widget === 'formula' || widget === 'subscript') && (
-        <ChemFormulaModal initialTab={widget === 'subscript' ? 'unicode' : 'katex'} />
-      )}
-      <StickerDrawer />
-      <LabwareLibrary />
+      <Suspense fallback={null}>
+        {widget === 'periodic' && <PeriodicTableModal />}
+        {(widget === 'formula' || widget === 'subscript') && (
+          <ChemFormulaModal initialTab={widget === 'subscript' ? 'unicode' : 'katex'} />
+        )}
+        {widget === 'stickers' && <StickerDrawer />}
+        {widget === 'labware' && <LabwareLibrary />}
+      </Suspense>
       <LabwareInspector />
     </>
   )

@@ -7,6 +7,95 @@ export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
 /** Widget đang mở (chỉ UI, không lưu). 'subscript' = tab gõ nhanh của ChemFormulaModal. */
 export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'stickers' | 'labware'
+export type AppAction = 'import-pdf' | 'ocr-word' | 'overwrite-pdf' | 'export-pdf' | 'settings'
+
+export interface PenPreset {
+  id: string
+  name: string
+  kind: 'pen' | 'highlighter'
+  color: string
+  strokeWidth: number
+  opacity: number
+  strokeStyle: 'solid' | 'dashed' | 'dotted'
+  autoInk?: boolean
+  isCustom?: boolean
+}
+
+export const DEFAULT_PEN_PRESETS: PenPreset[] = [
+  {
+    id: 'pen-ink',
+    name: 'Bút mực chính',
+    kind: 'pen',
+    color: '#18181b',
+    strokeWidth: 2,
+    opacity: 100,
+    strokeStyle: 'solid',
+    autoInk: true,
+  },
+  {
+    id: 'pen-red',
+    name: 'Bút đỏ nhấn',
+    kind: 'pen',
+    color: '#B83227',
+    strokeWidth: 2,
+    opacity: 100,
+    strokeStyle: 'solid',
+  },
+  {
+    id: 'pen-blue',
+    name: 'Bút xanh dương',
+    kind: 'pen',
+    color: '#1D4ED8',
+    strokeWidth: 2,
+    opacity: 100,
+    strokeStyle: 'solid',
+  },
+  {
+    id: 'pen-green',
+    name: 'Bút xanh lá',
+    kind: 'pen',
+    color: '#15803D',
+    strokeWidth: 2,
+    opacity: 100,
+    strokeStyle: 'solid',
+  },
+  {
+    id: 'hl-yellow',
+    name: 'Dạ quang vàng',
+    kind: 'highlighter',
+    color: '#facc15',
+    strokeWidth: 6,
+    opacity: 45,
+    strokeStyle: 'solid',
+  },
+  {
+    id: 'hl-green',
+    name: 'Dạ quang xanh neon',
+    kind: 'highlighter',
+    color: '#4ade80',
+    strokeWidth: 6,
+    opacity: 45,
+    strokeStyle: 'solid',
+  },
+  {
+    id: 'hl-pink',
+    name: 'Dạ quang hồng',
+    kind: 'highlighter',
+    color: '#f472b6',
+    strokeWidth: 6,
+    opacity: 45,
+    strokeStyle: 'solid',
+  },
+  {
+    id: 'hl-orange',
+    name: 'Dạ quang cam',
+    kind: 'highlighter',
+    color: '#fb923c',
+    strokeWidth: 6,
+    opacity: 45,
+    strokeStyle: 'solid',
+  },
+]
 
 /** Scene Excalidraw lưu dạng JSON thô (elements + files). */
 export interface PageScene {
@@ -21,12 +110,29 @@ export interface SavedOrganicItem {
   createdAt: number
 }
 
+export interface SourcePdfPageMeta {
+  pageIndex: number
+  elementId: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface Page {
   id: string
   title: string
   scene: PageScene
   /** Lịch sử đồ thị hữu cơ đã chèn lên trang (lưu để có thể mở sửa lại trực tiếp) */
   organicGraphs?: SavedOrganicItem[]
+  /** Đường dẫn file PDF gốc (nếu trang được import từ PDF) */
+  sourcePdfPath?: string
+  /** True nếu import PDF có chèn khoảng trắng giữa các câu; false nếu giữ nguyên bản trang gốc */
+  hasWhiteMargin?: boolean
+  /** Tọa độ từng trang PDF gốc trên scene Excalidraw (dùng để lưu đè nét vẽ đúng tọa độ lên PDF gốc) */
+  sourcePdfPages?: SourcePdfPageMeta[]
+  /** Cờ kích hoạt tự động căn giữa viewport vào trang 1 ngay khi vừa import PDF */
+  needsAutoCenter?: boolean
 }
 
 export interface Notebook {
@@ -41,6 +147,7 @@ export interface Notebook {
 interface AppState {
   mode: Mode
   background: Background
+  customBoardBg: string | null
   showFrame169: boolean
   notebooks: Notebook[]
   activeNotebookId: string
@@ -49,16 +156,29 @@ interface AppState {
   currentPageId: string
   widget: WidgetId | null
   selectedLabware: { elementId: string; state: LabwareState } | null
+  pendingAction: { type: AppAction; ts: number } | null
+  activeBoardTool: string
+  penPresets: PenPreset[]
+  activePenId: string
   geminiApiKey: string
   geminiModel: string
 
   toggleWidget: (id: WidgetId) => void
   closeWidget: () => void
   setSelectedLabware: (sel: { elementId: string; state: LabwareState } | null) => void
+  triggerAppAction: (type: AppAction) => void
+  clearAppAction: () => void
+  setActiveBoardTool: (tool: string) => void
+  setActivePenId: (id: string) => void
+  addPenPreset: (pen: Omit<PenPreset, 'id'>) => string
+  updatePenPreset: (id: string, patch: Partial<PenPreset>) => void
+  deletePenPreset: (id: string) => void
+  resetPenPresets: () => void
   setMode: (mode: Mode) => void
   toggleMode: () => void
   setBackground: (bg: Background) => void
   toggleBackground: () => void
+  setCustomBoardBg: (hex: string | null) => void
   toggleFrame169: () => void
   setGeminiApiKey: (key: string) => void
   setGeminiModel: (model: string) => void
@@ -75,6 +195,7 @@ interface AppState {
     items: {
       title: string
       kind?: 'header' | 'section' | 'question' | 'page'
+      pageNumber?: number
       dataURL: string
       width: number
       height: number
@@ -83,7 +204,9 @@ interface AppState {
       y?: number
     }[],
     pageTitle?: string,
+    pdfMeta?: { sourcePdfPath?: string; hasWhiteMargin: boolean },
   ) => void
+  clearAutoCenter: (pageId: string) => void
   selectPage: (id: string) => void
   renamePage: (id: string, title: string) => void
   deletePage: (id: string) => void
@@ -139,6 +262,7 @@ export const useAppStore = create<AppState>()(
     (set, get) => ({
       mode: 'prep',
       background: 'white',
+      customBoardBg: null,
       showFrame169: false,
       notebooks: [initialNotebook],
       activeNotebookId: initialNotebook.id,
@@ -146,17 +270,49 @@ export const useAppStore = create<AppState>()(
       currentPageId: initialNotebook.pages[0].id,
       widget: null,
       selectedLabware: null,
+      pendingAction: null,
+      activeBoardTool: 'selection',
+      penPresets: DEFAULT_PEN_PRESETS,
+      activePenId: DEFAULT_PEN_PRESETS[0].id,
       geminiApiKey: '',
       geminiModel: 'gemini-4-carbon',
 
       toggleWidget: (id) => set({ widget: get().widget === id ? null : id }),
       closeWidget: () => set({ widget: null }),
       setSelectedLabware: (selectedLabware) => set({ selectedLabware }),
+      triggerAppAction: (type) => set({ pendingAction: { type, ts: Date.now() } }),
+      clearAppAction: () => set({ pendingAction: null }),
+      setActiveBoardTool: (activeBoardTool) => set({ activeBoardTool }),
+      setActivePenId: (activePenId) => set({ activePenId }),
+      addPenPreset: (pen) => {
+        const id = `pen-${crypto.randomUUID().slice(0, 8)}`
+        const created: PenPreset = { ...pen, id, isCustom: true }
+        set({ penPresets: [...get().penPresets, created], activePenId: id })
+        return id
+      },
+      updatePenPreset: (id, patch) => {
+        set({
+          penPresets: get().penPresets.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        })
+      },
+      deletePenPreset: (id) => {
+        const cur = get().penPresets
+        if (cur.length <= 1) return
+        const next = cur.filter((p) => p.id !== id)
+        set({
+          penPresets: next,
+          activePenId: get().activePenId === id ? next[0].id : get().activePenId,
+        })
+      },
+      resetPenPresets: () => {
+        set({ penPresets: DEFAULT_PEN_PRESETS, activePenId: DEFAULT_PEN_PRESETS[0].id })
+      },
       setMode: (mode) => set({ mode }),
       toggleMode: () => set({ mode: get().mode === 'prep' ? 'teach' : 'prep' }),
-      setBackground: (background) => set({ background }),
+      setBackground: (background) => set({ background, customBoardBg: null }),
       toggleBackground: () =>
-        set({ background: get().background === 'white' ? 'chalkboard' : 'white' }),
+        set({ background: get().background === 'white' ? 'chalkboard' : 'white', customBoardBg: null }),
+      setCustomBoardBg: (customBoardBg) => set({ customBoardBg }),
       toggleFrame169: () => set({ showFrame169: !get().showFrame169 }),
       setGeminiApiKey: (geminiApiKey) => set({ geminiApiKey }),
       setGeminiModel: (geminiModel) => set({ geminiModel }),
@@ -213,27 +369,36 @@ export const useAppStore = create<AppState>()(
         set(syncFromNotebooks(nextList, activeNotebookId))
       },
 
-      addImportedPages: (items, pageTitle) => {
+      addImportedPages: (items, pageTitle, pdfMeta) => {
         if (items.length === 0) return
         const { notebooks, activeNotebookId } = get()
         const now = Date.now()
         const TARGET_W = 860
-        const QUESTION_GAP = 140
-        const HEADER_GAP = 20
+        const hasWhiteMargin = pdfMeta ? pdfMeta.hasWhiteMargin : true
+        const QUESTION_GAP = hasWhiteMargin ? 140 : 12
+        const HEADER_GAP = hasWhiteMargin ? 20 : 12
         const elements: unknown[] = []
         const files: Record<string, unknown> = {}
+        const sourcePdfPages: SourcePdfPageMeta[] = []
         let cursorY = 0
 
-        for (const item of items) {
+        // Tính chiều rộng chuẩn lớn nhất để căn trục thẳng hàng tất cả các trang/khối theo tâm chung
+        const widths = items.map((item) => item.displayWidth ?? (item.width > TARGET_W ? TARGET_W : item.width))
+        const maxW = Math.max(...widths, 1)
+
+        for (let idx = 0; idx < items.length; idx++) {
+          const item = items[idx]
           const fileId = crypto.randomUUID()
-          const w = item.displayWidth ?? (item.width > TARGET_W ? TARGET_W : item.width)
+          const elementId = crypto.randomUUID()
+          const w = widths[idx]
           const h = Math.max(1, Math.round(item.height * (item.width > 0 ? w / item.width : 1)))
+          const x = Math.round((maxW - w) / 2)
           // Không bao giờ để 2 ảnh chồng lấn nhau: y luôn >= cursorY (đáy ảnh trước + khoảng cách)
-          const y = typeof item.y === 'number' ? Math.max(cursorY, item.y) : cursorY
+          const y = hasWhiteMargin && typeof item.y === 'number' ? Math.max(cursorY, item.y) : cursorY
           elements.push({
-            id: crypto.randomUUID(),
+            id: elementId,
             type: 'image',
-            x: 0,
+            x,
             y,
             width: w,
             height: h,
@@ -266,6 +431,16 @@ export const useAppStore = create<AppState>()(
             mimeType: 'image/png',
             created: now,
           }
+          if (!hasWhiteMargin && pdfMeta?.sourcePdfPath) {
+            sourcePdfPages.push({
+              pageIndex: Math.max(0, (item.pageNumber ?? idx + 1) - 1),
+              elementId,
+              x,
+              y,
+              width: w,
+              height: h,
+            })
+          }
           const gapAfter = item.kind === 'header' || item.kind === 'section' ? HEADER_GAP : QUESTION_GAP
           cursorY = y + h + gapAfter
         }
@@ -274,12 +449,28 @@ export const useAppStore = create<AppState>()(
           id: crypto.randomUUID(),
           title: pageTitle?.trim() || 'Đề PDF',
           scene: { elements, files },
+          sourcePdfPath: pdfMeta?.sourcePdfPath,
+          hasWhiteMargin,
+          sourcePdfPages: sourcePdfPages.length > 0 ? sourcePdfPages : undefined,
+          needsAutoCenter: true,
         }
 
         const nextList = notebooks.map((nb) => {
           if (nb.id !== activeNotebookId) return nb
           const nextPages = [...nb.pages, singlePage]
           return { ...nb, pages: nextPages, activePageIndex: nextPages.length - 1, updatedAt: now }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
+
+      clearAutoCenter: (pageId) => {
+        const { notebooks, activeNotebookId } = get()
+        const nextList = notebooks.map((nb) => {
+          if (!nb.pages.some((p) => p.id === pageId)) return nb
+          return {
+            ...nb,
+            pages: nb.pages.map((p) => (p.id === pageId ? { ...p, needsAutoCenter: false } : p)),
+          }
         })
         set(syncFromNotebooks(nextList, activeNotebookId))
       },
@@ -380,6 +571,8 @@ export const useAppStore = create<AppState>()(
         notebooks: s.notebooks,
         activeNotebookId: s.activeNotebookId,
         background: s.background,
+        penPresets: s.penPresets,
+        activePenId: s.activePenId,
         geminiApiKey: s.geminiApiKey,
         geminiModel: s.geminiModel,
       }),
@@ -399,10 +592,19 @@ export const useAppStore = create<AppState>()(
           activeNotebookId = migrated.id
         }
 
+        const penPresets =
+          Array.isArray(p.penPresets) && p.penPresets.length > 0 ? p.penPresets : DEFAULT_PEN_PRESETS
+        const activePenId =
+          typeof p.activePenId === 'string' && penPresets.some((x) => x.id === p.activePenId)
+            ? p.activePenId
+            : penPresets[0].id
+
         const synced = syncFromNotebooks(notebooks, activeNotebookId)
         return {
           ...current,
           background: p.background ?? current.background,
+          penPresets,
+          activePenId,
           geminiApiKey: typeof p.geminiApiKey === 'string' ? p.geminiApiKey : current.geminiApiKey,
           geminiModel: typeof p.geminiModel === 'string' && p.geminiModel.trim() ? p.geminiModel : 'gemini-4-carbon',
           ...synced,

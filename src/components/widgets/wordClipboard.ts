@@ -65,6 +65,14 @@ declare global {
         outputPath?: string
         pageCount?: number
       }>
+      overwritePdf?: (opts: {
+        sourcePdfPath: string
+        overlays: { pageIndex: number; dataURL: string }[]
+      }) => Promise<{
+        ok?: boolean
+        outputPath?: string
+        updatedPages?: number
+      }>
       pickOcrFiles?: () => Promise<{
         canceled?: boolean
         files: { filePath: string; fileName: string; isPdf: boolean; thumbnailDataURL?: string }[]

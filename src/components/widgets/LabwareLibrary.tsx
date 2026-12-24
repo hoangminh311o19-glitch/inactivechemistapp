@@ -38,8 +38,6 @@ interface ImportedLabwareItem {
 export default function LabwareLibrary() {
   const open = useAppStore((s) => s.widget === 'labware')
   const closeWidget = useAppStore((s) => s.closeWidget)
-  const background = useAppStore((s) => s.background)
-  const dark = background === 'chalkboard'
 
   const [tab, setTab] = useState<'reshiki' | 'chemdraw'>('reshiki')
   const [search, setSearch] = useState('')
@@ -213,32 +211,28 @@ export default function LabwareLibrary() {
   const renderChemDrawCard = (it: ImportedLabwareItem) => (
     <div
       key={it.id}
-      className={`group relative flex flex-col items-center rounded-xl border p-2 text-center transition ${
-        dark
-          ? 'border-slate-700 bg-slate-800/70 hover:border-indigo-400'
-          : 'border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/30'
-      }`}
+      className="group relative flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A]"
     >
       <button
         onClick={() => insertImage(it.dataURL, it.mimeType, it.width || 160, it.height || 160)}
         title={`Click để chèn "${it.name}" lên bảng`}
         className="flex w-full flex-col items-center"
       >
-        <div className="flex h-20 w-full items-center justify-center rounded-lg bg-white p-1">
+        <div className="flex h-20 w-full items-center justify-center rounded-lg bg-[#F5F3EE] p-1">
           <img src={it.dataURL} alt={it.name} className="max-h-full max-w-full object-contain" />
         </div>
-        <span className="mt-1.5 line-clamp-1 text-[11px] font-medium">{it.name}</span>
+        <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{it.name}</span>
       </button>
 
       {/* Thanh nút nhỏ khi di chuột: Chuyển mục / Đổi tên / Xóa */}
-      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md bg-white/95 p-0.5 opacity-0 shadow-sm ring-1 ring-slate-200 transition group-hover:opacity-100">
+      <div className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md bg-[#2D3732]/95 p-0.5 opacity-0 shadow-sm ring-1 ring-[#3E4A44] transition group-hover:opacity-100">
         <button
           type="button"
           onClick={() =>
             setEditingItem({ id: it.id, name: it.name, category: it.category, newCategory: '' })
           }
           title="Đổi tên / Chuyển sang mục khác"
-          className="rounded p-1 text-slate-500 hover:bg-indigo-50 hover:text-indigo-600"
+          className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#C8925A]"
         >
           <FolderInput size={11} />
         </button>
@@ -246,7 +240,7 @@ export default function LabwareLibrary() {
           type="button"
           onClick={() => void handleDelete('chemdraw', it.id)}
           title="Xóa hình này"
-          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+          className="rounded p-1 text-[#B9C0BC] hover:bg-[#B83227]/30 hover:text-[#F5F3EE]"
         >
           <Trash2 size={11} />
         </button>
@@ -255,30 +249,24 @@ export default function LabwareLibrary() {
   )
 
   return (
-    <aside
-      className={`fixed top-14 right-3 bottom-16 z-40 flex w-84 flex-col rounded-2xl border shadow-2xl ${
-        dark
-          ? 'border-slate-700 bg-slate-900/95 text-slate-100'
-          : 'border-slate-200 bg-white/95 text-slate-800'
-      } backdrop-blur`}
-    >
+    <aside className="fixed top-14 right-3 bottom-16 z-40 flex w-84 flex-col rounded-2xl border border-[#3E4A44] bg-[#2D3732]/95 text-[#F5F3EE] shadow-2xl backdrop-blur">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-200/70 px-3.5 py-2.5 dark:border-slate-700">
+      <div className="flex items-center justify-between border-b border-[#3E4A44] px-3.5 py-2.5">
         <span className="flex items-center gap-2 text-sm font-semibold">
-          <FlaskConical size={16} className="text-indigo-500" />
-          Thư viện Dụng cụ &amp; Template
+          <FlaskConical size={16} className="text-[#C8925A]" />
+          Thư viện Dụng cụ &amp; Mẫu ChemDraw
         </span>
         <button
           onClick={closeWidget}
           title="Đóng (Esc)"
-          className="rounded-md p-1 opacity-70 hover:bg-slate-200/60 hover:opacity-100"
+          className="rounded-md p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
         >
           <X size={16} />
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-2 gap-1 border-b border-slate-200/70 p-2 text-xs">
+      <div className="grid grid-cols-2 gap-1 border-b border-[#3E4A44] p-2 text-xs">
         <button
           onClick={() => {
             setTab('reshiki')
@@ -286,10 +274,8 @@ export default function LabwareLibrary() {
           }}
           className={`rounded-lg py-1.5 font-medium transition ${
             tab === 'reshiki'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : dark
-                ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              ? 'bg-[#B83227] text-[#F5F3EE] shadow-sm'
+              : 'bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
           }`}
         >
           Dụng cụ ReShiki ({BUILTIN_LABWARE.length + reshikiImported.length})
@@ -301,27 +287,23 @@ export default function LabwareLibrary() {
           }}
           className={`rounded-lg py-1.5 font-medium transition ${
             tab === 'chemdraw'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : dark
-                ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+              ? 'bg-[#B83227] text-[#F5F3EE] shadow-sm'
+              : 'bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
           }`}
         >
-          Template ChemDraw ({chemdrawItems.length})
+          Mẫu ChemDraw ({chemdrawItems.length})
         </button>
       </div>
 
       {/* Search + Import button */}
-      <div className="space-y-2 border-b border-slate-200/70 px-3 py-2">
+      <div className="space-y-2 border-b border-[#3E4A44] px-3 py-2">
         <div className="relative">
-          <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" />
+          <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#B9C0BC]" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={tab === 'reshiki' ? 'Tìm cốc, bình cầu, buret, phễu chiết...' : 'Tìm tên hình hoặc tên mục .ctp...'}
-            className={`w-full rounded-lg border py-1.5 pr-2.5 pl-8 text-xs outline-none focus:border-indigo-500 ${
-              dark ? 'border-slate-700 bg-slate-800 text-slate-100' : 'border-slate-300 bg-white text-slate-800'
-            }`}
+            className="w-full rounded-lg border border-[#3E4A44] bg-[#232B27] py-1.5 pr-2.5 pl-8 text-xs text-[#F5F3EE] placeholder:text-[#B9C0BC]/70 outline-none focus:border-[#C8925A]"
           />
         </div>
 
@@ -329,26 +311,26 @@ export default function LabwareLibrary() {
           <button
             onClick={() => void handleImportReshikiFolder()}
             disabled={busy}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#B83227] px-2.5 py-1.5 text-xs font-medium text-[#F5F3EE] transition hover:bg-[#99261D] active:bg-[#7F1F18] disabled:opacity-50"
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <FolderUp size={14} />}
-            Import thư mục ReShiki (.svg / .png)
+            Nhập thư mục ReShiki (.svg / .png)
           </button>
         ) : (
           <button
             onClick={() => void handleImportChemDraw()}
             disabled={busy}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-300 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#B83227] px-2.5 py-1.5 text-xs font-medium text-[#F5F3EE] transition hover:bg-[#99261D] active:bg-[#7F1F18] disabled:opacity-50"
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
-            Import Template ChemDraw (.ctp / .cdx / .svg)
+            Nhập mẫu ChemDraw (.ctp / .cdx / .svg)
           </button>
         )}
 
         {notice && (
-          <div className="flex items-center justify-between rounded-md bg-emerald-50 px-2 py-1 text-[11px] text-emerald-700">
+          <div className="flex items-center justify-between rounded-md border border-[#4E9A6F]/50 bg-[#4E9A6F]/20 px-2 py-1 text-[11px] text-[#F5F3EE]">
             <span className="truncate">{notice}</span>
-            <button onClick={() => setNotice(null)} className="ml-1 opacity-60 hover:opacity-100">
+            <button onClick={() => setNotice(null)} className="ml-1 opacity-70 hover:opacity-100">
               <X size={11} />
             </button>
           </div>
@@ -356,7 +338,7 @@ export default function LabwareLibrary() {
       </div>
 
       {/* Category pills */}
-      <div className="flex flex-wrap gap-1 border-b border-slate-200/70 px-3 py-1.5">
+      <div className="flex flex-wrap gap-1 border-b border-[#3E4A44] px-3 py-1.5">
         {tab === 'reshiki' ? (
           <>
             {LABWARE_CATEGORIES.map((c) => (
@@ -365,10 +347,8 @@ export default function LabwareLibrary() {
                 onClick={() => setCat(c.id)}
                 className={`rounded-full px-2 py-0.5 text-[11px] transition ${
                   cat === c.id
-                    ? 'bg-indigo-600 font-medium text-white'
-                    : dark
-                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-[#B83227] font-medium text-[#F5F3EE]'
+                    : 'bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
                 }`}
               >
                 {c.label}
@@ -380,10 +360,8 @@ export default function LabwareLibrary() {
                 onClick={() => setCat(ec)}
                 className={`rounded-full px-2 py-0.5 text-[11px] transition ${
                   cat === ec
-                    ? 'bg-indigo-600 font-medium text-white'
-                    : dark
-                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-[#B83227] font-medium text-[#F5F3EE]'
+                    : 'bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
                 }`}
               >
                 {ec}
@@ -396,10 +374,8 @@ export default function LabwareLibrary() {
               onClick={() => setCat('all')}
               className={`rounded-full px-2 py-0.5 text-[11px] transition ${
                 cat === 'all'
-                  ? 'bg-indigo-600 font-medium text-white'
-                  : dark
-                    ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  ? 'bg-[#B83227] font-medium text-[#F5F3EE]'
+                  : 'bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
               }`}
             >
               Tất cả ({chemdrawItems.length})
@@ -410,10 +386,8 @@ export default function LabwareLibrary() {
                 onClick={() => setCat(cc)}
                 className={`rounded-full px-2 py-0.5 text-[11px] transition ${
                   cat === cc
-                    ? 'bg-indigo-600 font-medium text-white'
-                    : dark
-                      ? 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    ? 'bg-[#B83227] font-medium text-[#F5F3EE]'
+                    : 'bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
                 }`}
               >
                 {cc} ({count})
@@ -432,18 +406,14 @@ export default function LabwareLibrary() {
                 key={def.id}
                 onClick={() => insertLabwareImage({ ...def.defaultState })}
                 title={`${def.name} (${def.enName}) — Click để chèn, chọn trên bảng để chỉnh mực nước`}
-                className={`group flex flex-col items-center rounded-xl border p-2 text-center transition ${
-                  dark
-                    ? 'border-slate-700 bg-slate-800/70 hover:border-indigo-400 hover:bg-slate-800'
-                    : 'border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/40'
-                }`}
+                className="group flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A] hover:bg-[#232B27]/80"
               >
-                <div className="flex h-20 w-full items-center justify-center rounded-lg bg-white/90 p-1">
+                <div className="flex h-20 w-full items-center justify-center rounded-lg bg-[#F5F3EE] p-1">
                   <img src={preview} alt={def.name} className="max-h-full max-w-full object-contain" />
                 </div>
-                <span className="mt-1.5 line-clamp-1 text-[11px] font-medium">{def.name}</span>
+                <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{def.name}</span>
                 {def.supportsLiquid && (
-                  <span className="text-[10px] text-indigo-500">Chỉnh mực nước động</span>
+                  <span className="text-[10px] text-[#C8925A]">Chỉnh mực nước động</span>
                 )}
               </button>
             ))}
@@ -451,26 +421,22 @@ export default function LabwareLibrary() {
             {filteredReshikiImported.map((it) => (
               <div
                 key={it.id}
-                className={`group relative flex flex-col items-center rounded-xl border p-2 text-center transition ${
-                  dark
-                    ? 'border-slate-700 bg-slate-800/70 hover:border-indigo-400'
-                    : 'border-slate-200 bg-white hover:border-indigo-400'
-                }`}
+                className="group relative flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A]"
               >
                 <button
                   onClick={() => insertImage(it.dataURL, it.mimeType, it.width || 150, it.height || 150)}
                   className="flex w-full flex-col items-center"
                 >
-                  <div className="flex h-20 w-full items-center justify-center rounded-lg bg-white p-1">
+                  <div className="flex h-20 w-full items-center justify-center rounded-lg bg-[#F5F3EE] p-1">
                     <img src={it.dataURL} alt={it.name} className="max-h-full max-w-full object-contain" />
                   </div>
-                  <span className="mt-1.5 line-clamp-1 text-[11px] font-medium">{it.name}</span>
-                  <span className="text-[10px] text-slate-400">{it.category}</span>
+                  <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{it.name}</span>
+                  <span className="text-[10px] text-[#B9C0BC]">{it.category}</span>
                 </button>
                 <button
                   onClick={() => void handleDelete('reshiki', it.id)}
                   title="Xóa khỏi thư viện"
-                  className="absolute top-1.5 right-1.5 rounded bg-white/90 p-1 text-slate-400 opacity-0 shadow-sm hover:text-red-600 group-hover:opacity-100"
+                  className="absolute top-1.5 right-1.5 rounded bg-[#2D3732]/90 p-1 text-[#B9C0BC] opacity-0 shadow-sm hover:text-[#B83227] group-hover:opacity-100"
                 >
                   <Trash2 size={11} />
                 </button>
@@ -478,12 +444,12 @@ export default function LabwareLibrary() {
             ))}
           </div>
         ) : filteredChemdraw.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center px-4 text-center text-xs text-slate-400">
+          <div className="flex h-48 flex-col items-center justify-center px-4 text-center text-xs text-[#B9C0BC]">
             <FileUp size={26} className="mb-2 opacity-50" />
             <p>Chưa có Template ChemDraw nào.</p>
             <p className="mt-1 text-[11px]">
-              Mỗi file <code>.ctp</code> / <code>.cdx</code> / <code>.cdxml</code> khi import sẽ tự động tách thành
-              một mục riêng kèm từng hình độc lập.
+              Mỗi file <code className="text-[#C8925A]">.ctp</code> / <code className="text-[#C8925A]">.cdx</code> /{' '}
+              <code className="text-[#C8925A]">.cdxml</code> khi import sẽ tự động tách thành một mục riêng kèm từng hình độc lập.
             </p>
           </div>
         ) : cat === 'all' ? (
@@ -493,11 +459,7 @@ export default function LabwareLibrary() {
               const collapsed = Boolean(collapsedCats[groupName])
               return (
                 <section key={groupName} className="space-y-1.5">
-                  <div
-                    className={`flex items-center justify-between gap-1 rounded-lg px-2 py-1 text-xs ${
-                      dark ? 'bg-slate-800 text-slate-200' : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
+                  <div className="flex items-center justify-between gap-1 rounded-lg border border-[#3E4A44] bg-[#232B27] px-2 py-1 text-xs text-[#F5F3EE]">
                     {renamingCat === groupName ? (
                       <input
                         autoFocus
@@ -508,7 +470,7 @@ export default function LabwareLibrary() {
                           else if (e.key === 'Escape') setRenamingCat(null)
                         }}
                         onBlur={() => void handleRenameCategory(groupName)}
-                        className="w-full rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-xs text-slate-800 outline-none"
+                        className="w-full rounded border border-[#C8925A] bg-[#2D3732] px-1.5 py-0.5 text-xs text-[#F5F3EE] outline-none"
                       />
                     ) : (
                       <>
@@ -519,9 +481,9 @@ export default function LabwareLibrary() {
                           }
                           className="flex min-w-0 flex-1 items-center gap-1 text-left font-semibold"
                         >
-                          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                          {collapsed ? <ChevronRight size={14} className="text-[#C8925A]" /> : <ChevronDown size={14} className="text-[#C8925A]" />}
                           <span className="truncate">{groupName}</span>
-                          <span className="shrink-0 font-normal opacity-65">({groupItems.length})</span>
+                          <span className="shrink-0 font-normal text-[#B9C0BC]">({groupItems.length})</span>
                         </button>
                         <div className="flex shrink-0 items-center gap-0.5">
                           <button
@@ -532,7 +494,7 @@ export default function LabwareLibrary() {
                               setConfirmDeleteCat(null)
                             }}
                             title="Đổi tên mục"
-                            className="rounded p-1 opacity-70 hover:bg-white/70 hover:text-indigo-600 hover:opacity-100"
+                            className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#C8925A]"
                           >
                             <Pencil size={11} />
                           </button>
@@ -542,7 +504,7 @@ export default function LabwareLibrary() {
                               setConfirmDeleteCat((prev) => (prev === groupName ? null : groupName))
                             }
                             title="Xóa cả mục này"
-                            className="rounded p-1 opacity-70 hover:bg-red-100 hover:text-red-600 hover:opacity-100"
+                            className="rounded p-1 text-[#B9C0BC] hover:bg-[#B83227]/30 hover:text-[#F5F3EE]"
                           >
                             <Trash2 size={11} />
                           </button>
@@ -552,7 +514,7 @@ export default function LabwareLibrary() {
                   </div>
 
                   {confirmDeleteCat === groupName && (
-                    <div className="flex items-center justify-between gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700">
+                    <div className="flex items-center justify-between gap-1 rounded-md border border-[#B83227]/60 bg-[#B83227]/20 px-2 py-1 text-[11px] text-[#F5F3EE]">
                       <span className="truncate">
                         Xóa cả mục "{groupName}" ({groupItems.length} hình)?
                       </span>
@@ -560,14 +522,14 @@ export default function LabwareLibrary() {
                         <button
                           type="button"
                           onClick={() => void handleDeleteCategory(groupName)}
-                          className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-red-700"
+                          className="rounded bg-[#B83227] px-1.5 py-0.5 text-[10px] font-medium text-[#F5F3EE] hover:bg-[#99261D]"
                         >
                           Xóa
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteCat(null)}
-                          className="rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600"
+                          className="rounded border border-[#3E4A44] bg-[#232B27] px-1.5 py-0.5 text-[10px] text-[#B9C0BC]"
                         >
                           Hủy
                         </button>
@@ -582,7 +544,7 @@ export default function LabwareLibrary() {
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center justify-between rounded-lg bg-slate-100 px-2 py-1 text-xs text-slate-700">
+            <div className="flex items-center justify-between rounded-lg border border-[#3E4A44] bg-[#232B27] px-2 py-1 text-xs text-[#F5F3EE]">
               {renamingCat === cat ? (
                 <input
                   autoFocus
@@ -593,7 +555,7 @@ export default function LabwareLibrary() {
                     else if (e.key === 'Escape') setRenamingCat(null)
                   }}
                   onBlur={() => void handleRenameCategory(cat)}
-                  className="w-full rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-xs outline-none"
+                  className="w-full rounded border border-[#C8925A] bg-[#2D3732] px-1.5 py-0.5 text-xs text-[#F5F3EE] outline-none"
                 />
               ) : (
                 <>
@@ -608,7 +570,7 @@ export default function LabwareLibrary() {
                         setCatDraft(cat)
                       }}
                       title="Đổi tên mục"
-                      className="rounded p-1 hover:bg-white hover:text-indigo-600"
+                      className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#C8925A]"
                     >
                       <Pencil size={11} />
                     </button>
@@ -616,7 +578,7 @@ export default function LabwareLibrary() {
                       type="button"
                       onClick={() => setConfirmDeleteCat((prev) => (prev === cat ? null : cat))}
                       title="Xóa cả mục"
-                      className="rounded p-1 hover:bg-red-100 hover:text-red-600"
+                      className="rounded p-1 text-[#B9C0BC] hover:bg-[#B83227]/30 hover:text-[#F5F3EE]"
                     >
                       <Trash2 size={11} />
                     </button>
@@ -625,20 +587,20 @@ export default function LabwareLibrary() {
               )}
             </div>
             {confirmDeleteCat === cat && (
-              <div className="flex items-center justify-between gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700">
+              <div className="flex items-center justify-between gap-1 rounded-md border border-[#B83227]/60 bg-[#B83227]/20 px-2 py-1 text-[11px] text-[#F5F3EE]">
                 <span className="truncate">Xóa cả mục "{cat}"?</span>
                 <div className="flex shrink-0 gap-1">
                   <button
                     type="button"
                     onClick={() => void handleDeleteCategory(cat)}
-                    className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-medium text-white"
+                    className="rounded bg-[#B83227] px-1.5 py-0.5 text-[10px] font-medium text-[#F5F3EE]"
                   >
                     Xóa
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDeleteCat(null)}
-                    className="rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600"
+                    className="rounded border border-[#3E4A44] bg-[#232B27] px-1.5 py-0.5 text-[10px] text-[#B9C0BC]"
                   >
                     Hủy
                   </button>
@@ -652,33 +614,33 @@ export default function LabwareLibrary() {
 
       {/* Modal nhỏ: Đổi tên hình & Chuyển sang mục khác */}
       {editingItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-xs rounded-xl border border-slate-200 bg-white p-3.5 text-slate-800 shadow-2xl">
-            <div className="mb-2.5 flex items-center justify-between border-b border-slate-100 pb-1.5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-xs rounded-xl border border-[#3E4A44] bg-[#2D3732] p-3.5 text-[#F5F3EE] shadow-2xl">
+            <div className="mb-2.5 flex items-center justify-between border-b border-[#3E4A44] pb-1.5">
               <span className="text-xs font-semibold">Đổi tên / Chuyển mục hình</span>
-              <button onClick={() => setEditingItem(null)} className="rounded p-0.5 hover:bg-slate-100">
+              <button onClick={() => setEditingItem(null)} className="rounded p-0.5 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
                 <X size={14} />
               </button>
             </div>
 
             <div className="space-y-2.5 text-xs">
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">Tên hình:</label>
+                <label className="mb-1 block text-[11px] font-medium text-[#B9C0BC]">Tên hình:</label>
                 <input
                   value={editingItem.name}
                   onChange={(e) => setEditingItem((prev) => (prev ? { ...prev, name: e.target.value } : null))}
-                  className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs outline-none focus:border-indigo-500"
+                  className="w-full rounded-md border border-[#3E4A44] bg-[#232B27] px-2 py-1 text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">Chọn mục có sẵn:</label>
+                <label className="mb-1 block text-[11px] font-medium text-[#B9C0BC]">Chọn mục có sẵn:</label>
                 <select
                   value={editingItem.category}
                   onChange={(e) =>
                     setEditingItem((prev) => (prev ? { ...prev, category: e.target.value, newCategory: '' } : null))
                   }
-                  className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs outline-none focus:border-indigo-500"
+                  className="w-full rounded-md border border-[#3E4A44] bg-[#232B27] px-2 py-1 text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
                 >
                   {chemdrawCategoryCounts.map(([cc]) => (
                     <option key={cc} value={cc}>
@@ -689,7 +651,7 @@ export default function LabwareLibrary() {
               </div>
 
               <div>
-                <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                <label className="mb-1 block text-[11px] font-medium text-[#B9C0BC]">
                   Hoặc tạo mục mới (để trống nếu dùng mục trên):
                 </label>
                 <input
@@ -698,23 +660,23 @@ export default function LabwareLibrary() {
                     setEditingItem((prev) => (prev ? { ...prev, newCategory: e.target.value } : null))
                   }
                   placeholder="Ví dụ: Dụng cụ điện phân, Vòng thơm..."
-                  className="w-full rounded-md border border-slate-300 px-2 py-1 text-xs outline-none focus:border-indigo-500"
+                  className="w-full rounded-md border border-[#3E4A44] bg-[#232B27] px-2 py-1 text-xs text-[#F5F3EE] placeholder:text-[#B9C0BC]/60 outline-none focus:border-[#C8925A]"
                 />
               </div>
             </div>
 
-            <div className="mt-3.5 flex justify-end gap-1.5 border-t border-slate-100 pt-2">
+            <div className="mt-3.5 flex justify-end gap-1.5 border-t border-[#3E4A44] pt-2">
               <button
                 type="button"
                 onClick={() => setEditingItem(null)}
-                className="rounded-md border border-slate-300 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-100"
+                className="rounded-md border border-[#3E4A44] px-2.5 py-1 text-xs text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
               >
                 Hủy
               </button>
               <button
                 type="button"
                 onClick={() => void handleSaveItemEdit()}
-                className="rounded-md bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                className="rounded-md bg-[#B83227] px-3 py-1 text-xs font-medium text-[#F5F3EE] hover:bg-[#99261D]"
               >
                 Lưu
               </button>
@@ -723,7 +685,7 @@ export default function LabwareLibrary() {
         </div>
       )}
 
-      <div className="border-t border-slate-200/70 px-3 py-1.5 text-[10px] text-slate-400">
+      <div className="border-t border-[#3E4A44] px-3 py-1.5 text-[10px] text-[#B9C0BC]">
         {tab === 'reshiki'
           ? 'Mẹo: Chọn dụng cụ ReShiki trên bảng để chỉnh Mực nước / Màu / Sủi bọt / Ngọn lửa.'
           : 'Mẹo: Di chuột lên hình để chuyển mục, đổi tên hoặc xóa. Click tiêu đề mục để thu gọn.'}

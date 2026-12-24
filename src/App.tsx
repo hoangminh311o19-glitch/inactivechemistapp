@@ -1,12 +1,14 @@
-﻿import { useEffect } from 'react'
+﻿import { lazy, Suspense, useEffect } from 'react'
 import DrawingCanvas from './components/canvas/DrawingCanvas'
+import PenGallery from './components/canvas/PenGallery'
 import Sidebar from './components/prep-mode/Sidebar'
 import TopToolbar from './components/prep-mode/TopToolbar'
 import FloatingDock from './components/teach-mode/FloatingDock'
 import FrameOverlay from './components/teach-mode/FrameOverlay'
-import OrganicCanvasOverlay from './components/widgets/OrganicCanvasOverlay'
 import WidgetHost from './components/widgets/WidgetHost'
 import { useAppStore } from './store/useAppStore'
+
+const OrganicCanvasOverlay = lazy(() => import('./components/widgets/OrganicCanvasOverlay'))
 
 export default function App() {
   const mode = useAppStore((s) => s.mode)
@@ -31,13 +33,18 @@ export default function App() {
 
   // Canvas luôn nằm cùng vị trí trong cây React => đổi mode không làm mất nét vẽ đang dở.
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-[#232B27] text-[#F5F3EE]">
       {!teach && <TopToolbar />}
       <div className="flex min-h-0 flex-1">
         {!teach && <Sidebar />}
         <main className="relative min-w-0 flex-1">
           <DrawingCanvas key={currentPageId} pageId={currentPageId} />
-          {organicOpen && <OrganicCanvasOverlay />}
+          {!organicOpen && <PenGallery />}
+          {organicOpen && (
+            <Suspense fallback={null}>
+              <OrganicCanvasOverlay />
+            </Suspense>
+          )}
           {teach && showFrame169 && <FrameOverlay />}
           {teach && <FloatingDock />}
         </main>

@@ -55,6 +55,14 @@ contextBridge.exposeInMainWorld('desktop', {
     outputPath?: string
     pageCount?: number
   }> => ipcRenderer.invoke('backend:export-pdf', opts),
+  overwritePdf: (opts: {
+    sourcePdfPath: string
+    overlays: { pageIndex: number; dataURL: string }[]
+  }): Promise<{
+    ok?: boolean
+    outputPath?: string
+    updatedPages?: number
+  }> => ipcRenderer.invoke('backend:overwrite-pdf', opts),
   pickOcrFiles: (): Promise<{
     canceled?: boolean
     files: { filePath: string; fileName: string; isPdf: boolean; thumbnailDataURL?: string }[]

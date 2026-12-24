@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
+  Circle,
   Copy,
+  Diamond,
   Eraser,
   Expand,
   FileCode2,
   FileImage,
+  FlaskConical,
   FlipHorizontal2,
   FlipVertical2,
   Hash,
   HelpCircle,
   History,
+  Minus,
   Move,
   PenLine,
   Redo2,
@@ -19,12 +24,13 @@ import {
   Scissors,
   Search,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Undo2,
   X,
 } from 'lucide-react'
-import { getViewport, inkColor, insertImageAt, insertText, type BoardViewport } from '../canvas/boardApi'
+import { activateBoardTool, getViewport, inkColor, insertImageAt, insertText, type BoardToolType, type BoardViewport } from '../canvas/boardApi'
 import { findCompoundsByFormula, searchCompounds, type CompoundEntry } from '../../data/commonCompounds'
 import { useAppStore, type SavedOrganicItem } from '../../store/useAppStore'
 import { toUnicodeFormula } from './chemText'
@@ -113,7 +119,7 @@ const BOND_TOOLS: { type: BondType; label: string; glyph: string; key: string }[
   { type: 'triple', label: 'Liên kết ba (3)', glyph: '≡', key: '3' },
   { type: 'wedge', label: 'Nêm đặc (W)', glyph: '▶', key: 'W' },
   { type: 'dash', label: 'Nêm đứt (D)', glyph: '┆', key: 'D' },
-  { type: 'hbond', label: 'Liên kết hiđro (nét chấm)', glyph: '⋯', key: '' },
+  { type: 'hbond', label: 'Liên kết Hydrogen (nét chấm)', glyph: '⋯', key: '' },
   { type: 'partial', label: 'Liên kết bán phần / TS (nét đứt)', glyph: '---', key: '' },
 ]
 
@@ -126,7 +132,7 @@ const RING_TOOLS: {
   glyph: string
   key: string
 }[] = [
-  { sides: 6, aromatic: true, label: 'Vòng benzen (R / 7 · click liên kết để ghép chung cạnh)', glyph: '⌬', key: 'R' },
+  { sides: 6, aromatic: true, label: 'Vòng Benzene (R / 7 · click liên kết để ghép chung cạnh)', glyph: '⌬', key: 'R' },
   { sides: 6, label: 'Cyclohexane (6 · click liên kết để ghép chung cạnh)', glyph: '⬡', key: '6' },
   { sides: 6, chair: true, label: 'Vòng ghế Cyclohexane', glyph: 'Ghế', key: '' },
   { sides: 6, haworth: 6, label: 'Vòng Haworth 6 cạnh (Glucozơ)', glyph: 'H6', key: '' },
@@ -2385,6 +2391,46 @@ export default function OrganicCanvasOverlay() {
             isDark ? 'border-slate-700 bg-slate-800 text-slate-100 placeholder:text-slate-400' : 'border-slate-300 bg-white text-slate-800'
           }`}
         />
+
+        <div className={sepH} />
+
+        {/* Nhóm 6: Hình học & Khung (2-6 chuyển từ Excalidraw sang) + Thư viện Dụng cụ */}
+        <div className="text-center text-[9px] font-semibold uppercase tracking-wide opacity-60">Khung (2–6)</div>
+        <div className="grid grid-cols-2 gap-1">
+          {(
+            [
+              { type: 'rectangle', label: 'Hình chữ nhật / Khung (2)', icon: <Square size={12} />, key: '2' },
+              { type: 'diamond', label: 'Hình thoi (3)', icon: <Diamond size={12} />, key: '3' },
+              { type: 'ellipse', label: 'Hình tròn / Elip (4)', icon: <Circle size={12} />, key: '4' },
+              { type: 'arrow', label: 'Mũi tên sơ đồ (5)', icon: <ArrowRight size={12} />, key: '5' },
+              { type: 'line', label: 'Đường thẳng (6)', icon: <Minus size={12} />, key: '6' },
+            ] as { type: BoardToolType; label: string; icon: React.ReactNode; key: string }[]
+          ).map((sh) => (
+            <button
+              key={sh.type}
+              title={`${sh.label} — Vẽ trực tiếp trên bảng Excalidraw`}
+              onClick={() => {
+                if (hasContent) handleCommitToBoard()
+                else closeWidget()
+                activateBoardTool(sh.type)
+              }}
+              className={toolBtn(false)}
+            >
+              {sh.icon}
+              <span className="ml-0.5 text-[8px] opacity-60">{sh.key}</span>
+            </button>
+          ))}
+          <button
+            title="Mở Thư viện Dụng cụ ReShiki & Template ChemDraw"
+            onClick={() => {
+              if (hasContent) handleCommitToBoard()
+              useAppStore.getState().toggleWidget('labware')
+            }}
+            className={toolBtn(false)}
+          >
+            <FlaskConical size={12} />
+          </button>
+        </div>
       </div>
 
       {/* 3. Thanh trạng thái mỏng phía dưới (Status Bar — tự nâng lên khi ở Teach Mode) */}

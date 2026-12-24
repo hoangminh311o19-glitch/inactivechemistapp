@@ -59,7 +59,7 @@ export const STICKERS: Sticker[] = [
   },
   {
     id: 'benzene',
-    label: 'Vòng benzen',
+    label: 'Vòng Benzene',
     body: () => `<path d="M50 14L81 32V68L50 86L19 68V32Z"/><circle cx="50" cy="50" r="20"/>`,
   },
   {

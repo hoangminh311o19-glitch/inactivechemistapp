@@ -22,7 +22,7 @@ import {
 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
 import type { ExtractedAnswers } from '../widgets/wordClipboard'
-import { renderPageToPngDataUrl } from './exportPagePng'
+import { renderPageToPngDataUrl, renderPdfAnnotationOverlays } from './exportPagePng'
 
 export default function Sidebar() {
   const notebooks = useAppStore((s) => s.notebooks)
@@ -42,6 +42,8 @@ export default function Sidebar() {
   const addImportedPages = useAppStore((s) => s.addImportedPages)
   const setGeminiApiKey = useAppStore((s) => s.setGeminiApiKey)
   const setGeminiModel = useAppStore((s) => s.setGeminiModel)
+  const pendingAction = useAppStore((s) => s.pendingAction)
+  const clearAppAction = useAppStore((s) => s.clearAppAction)
 
   const activeNotebook = notebooks.find((nb) => nb.id === activeNotebookId) ?? notebooks[0]
   const [editingNotebook, setEditingNotebook] = useState(false)
@@ -82,6 +84,21 @@ export default function Sidebar() {
       setOcrProgress(data)
     })
   }, [])
+
+  // Lắng nghe các lệnh gọi từ <MainMenu> tùy biến của Excalidraw
+  useEffect(() => {
+    if (!pendingAction) return
+    const actionType = pendingAction.type
+    clearAppAction()
+    if (actionType === 'import-pdf') void handleImportPdf()
+    else if (actionType === 'ocr-word') void handleOcrToWord()
+    else if (actionType === 'overwrite-pdf') void handleOverwriteOriginalPdf()
+    else if (actionType === 'export-pdf') openExportPdfModal()
+    else if (actionType === 'settings') {
+      setShowSettings(true)
+      void handleCheckBackend()
+    }
+  }, [pendingAction]) // eslint-disable-line react-hooks/exhaustive-deps
   const [exportPdfDialog, setExportPdfDialog] = useState<{
     scope: 'current' | 'all' | 'custom'
     selectedIds: string[]
@@ -149,8 +166,14 @@ export default function Sidebar() {
       const pdfTitle = res.fileName?.trim() || opts.fileName || 'Đề PDF'
       // Luôn ưu tiên đưa toàn bộ nội dung đề thi lên 1 trang canvas duy nhất trước
       if (imported.length > 0) {
-        addImportedPages(imported, pdfTitle)
-        const modeNote = gapPx > 0 ? `${imported.length} khối giãn ${gapPx}px` : `${imported.length} trang gốc ghép khít`
+        addImportedPages(imported, pdfTitle, {
+          sourcePdfPath: opts.filePath,
+          hasWhiteMargin: gapPx > 0,
+        })
+        const modeNote =
+          gapPx > 0
+            ? `${imported.length} khối giãn ${gapPx}px`
+            : `${imported.length} trang gốc nguyên bản (có thể Lưu đè vào PDF gốc)`
         setStatusMsg({
           kind: 'ok',
           text: res.warning
@@ -182,6 +205,35 @@ export default function Sidebar() {
       fileName: curPage ? `${nbName} - ${curPage.title}` : nbName,
       pageMode: 'fit',
     })
+  }
+
+  const handleOverwriteOriginalPdf = async () => {
+    const curPage = pages.find((p) => p.id === currentPageId)
+    if (!curPage?.sourcePdfPath || !window.desktop?.overwritePdf) return
+    setExportPdfDialog(null)
+    setBusy('export-pdf')
+    setStatusMsg(null)
+    try {
+      const overlays = await renderPdfAnnotationOverlays(curPage)
+      if (overlays.length === 0) {
+        setStatusMsg({ kind: 'err', text: 'Chưa có nét vẽ hoặc ghi chú mới nào để lưu vào file PDF gốc.' })
+        return
+      }
+      const res = await window.desktop.overwritePdf({
+        sourcePdfPath: curPage.sourcePdfPath,
+        overlays,
+      })
+      setStatusMsg({
+        kind: 'ok',
+        text: `Đã lưu đè thành công vào file PDF gốc (${res.updatedPages ?? overlays.length} trang).`,
+        filePath: res.outputPath ?? curPage.sourcePdfPath,
+        openLabel: 'Mở file PDF',
+      })
+    } catch (err) {
+      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(null)
+    }
   }
 
   const handleConfirmExportPdf = async () => {
@@ -385,12 +437,35 @@ export default function Sidebar() {
   }
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
+    <aside className="flex w-64 shrink-0 flex-col border-r border-[#3E4A44] bg-[#2D3732] text-[#F5F3EE]">
+      {/* Góc thương hiệu Inactive Chemist */}
+      <div className="flex items-center gap-2.5 border-b border-[#3E4A44] bg-[#232B27]/60 px-3 py-2.5">
+        <img
+          src="./brand-cat.png"
+          alt="Inactive Chemist"
+          className="h-9 w-9 shrink-0 rounded-full border-2 border-[#C8925A] object-cover shadow-sm"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-bold tracking-tight text-[#F5F3EE]">Inactive Chemist</div>
+          <div className="truncate text-[10px] text-[#C8925A]">Chalkboard Chemistry Lab</div>
+        </div>
+        <button
+          onClick={() => {
+            setShowSettings(true)
+            void handleCheckBackend()
+          }}
+          title="Cài đặt Model Gemini & Python Backend"
+          className="rounded-lg p-1.5 text-[#B9C0BC] transition hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
+        >
+          <Settings size={15} />
+        </button>
+      </div>
+
       {/* Khu vực quản lý nhiều Notebook (Sổ tay) */}
-      <div className="border-b border-slate-200 px-3 py-2.5">
+      <div className="border-b border-[#3E4A44] px-3 py-2.5">
         <div className="mb-1.5 flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            <BookOpen size={13} /> Sổ tay ({notebooks.length})
+          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#B9C0BC]">
+            <BookOpen size={13} className="text-[#C8925A]" /> Sổ tay ({notebooks.length})
           </span>
           <div className="flex items-center gap-0.5">
             <button
@@ -399,7 +474,7 @@ export default function Sidebar() {
                 setConfirmDeleteNb(false)
               }}
               title="Tạo sổ tay mới"
-              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-indigo-700"
+              className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
             >
               <Plus size={14} />
             </button>
@@ -410,14 +485,14 @@ export default function Sidebar() {
                 setConfirmDeleteNb(false)
               }}
               title="Đổi tên sổ tay"
-              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+              className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
             >
               <Pencil size={13} />
             </button>
             <button
               onClick={() => setConfirmDeleteNb((v) => !v)}
               title={notebooks.length <= 1 ? 'Làm mới sổ tay hiện tại' : 'Xóa sổ tay đang mở'}
-              className="rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-600"
+              className="rounded p-1 text-[#B9C0BC] hover:bg-[#B83227]/30 hover:text-[#F5F3EE]"
             >
               <Trash2 size={13} />
             </button>
@@ -425,19 +500,9 @@ export default function Sidebar() {
               onClick={openExportPdfModal}
               disabled={busy !== null}
               title="Xuất trang hiện tại hoặc sổ tay ra file PDF"
-              className="rounded p-1 text-slate-500 hover:bg-indigo-100 hover:text-indigo-700 disabled:opacity-50"
+              className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#C8925A] disabled:opacity-50"
             >
               {busy === 'export-pdf' ? <Loader2 size={13} className="animate-spin" /> : <FileDown size={13} />}
-            </button>
-            <button
-              onClick={() => {
-                setShowSettings(true)
-                void handleCheckBackend()
-              }}
-              title="Cài đặt Gemini API Key & kiểm tra Python backend"
-              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
-            >
-              <Settings size={14} />
             </button>
           </div>
         </div>
@@ -460,7 +525,7 @@ export default function Sidebar() {
                 if (activeNotebook && notebookDraft.trim()) renameNotebook(activeNotebook.id, notebookDraft)
                 setEditingNotebook(false)
               }}
-              className="w-full rounded border border-indigo-400 bg-white px-2 py-1 text-xs outline-none"
+              className="w-full rounded border border-[#C8925A] bg-[#232B27] px-2 py-1 text-xs text-[#F5F3EE] outline-none"
             />
           </div>
         ) : (
@@ -470,7 +535,7 @@ export default function Sidebar() {
               selectNotebook(e.target.value)
               setConfirmDeleteNb(false)
             }}
-            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+            className="w-full rounded-md border border-[#3E4A44] bg-[#232B27] px-2 py-1.5 text-xs font-medium text-[#F5F3EE] outline-none focus:border-[#C8925A]"
           >
             {notebooks.map((nb) => (
               <option key={nb.id} value={nb.id}>
@@ -481,7 +546,7 @@ export default function Sidebar() {
         )}
 
         {confirmDeleteNb && activeNotebook && (
-          <div className="mt-1.5 flex items-center justify-between gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700">
+          <div className="mt-1.5 flex items-center justify-between gap-1 rounded border border-[#B83227]/60 bg-[#B83227]/20 px-2 py-1 text-[11px] text-[#F5F3EE]">
             <span className="truncate">
               {notebooks.length <= 1 ? 'Xóa sạch sổ tay?' : `Xóa "${activeNotebook.name}"?`}
             </span>
@@ -491,13 +556,13 @@ export default function Sidebar() {
                   deleteNotebook(activeNotebook.id)
                   setConfirmDeleteNb(false)
                 }}
-                className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-red-700"
+                className="rounded bg-[#B83227] px-1.5 py-0.5 text-[10px] font-medium text-[#F5F3EE] hover:bg-[#99261D]"
               >
                 Xóa
               </button>
               <button
                 onClick={() => setConfirmDeleteNb(false)}
-                className="rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-100"
+                className="rounded border border-[#3E4A44] bg-[#232B27] px-1.5 py-0.5 text-[10px] text-[#B9C0BC] hover:text-[#F5F3EE]"
               >
                 Hủy
               </button>
@@ -506,7 +571,7 @@ export default function Sidebar() {
         )}
       </div>
 
-      <div className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+      <div className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-[#B9C0BC]">
         Trang / Bài học ({pages.length})
       </div>
 
@@ -530,7 +595,7 @@ export default function Sidebar() {
                   if (pageDraft.trim()) renamePage(p.id, pageDraft)
                   setEditingPageId(null)
                 }}
-                className="w-full rounded border border-indigo-400 bg-white px-2.5 py-1.5 text-sm outline-none"
+                className="w-full rounded border border-[#C8925A] bg-[#232B27] px-2.5 py-1.5 text-sm text-[#F5F3EE] outline-none"
               />
             ) : (
               <>
@@ -541,13 +606,13 @@ export default function Sidebar() {
                     setPageDraft(p.title)
                   }}
                   title="Click để mở · Double-click để đổi tên trang"
-                  className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
+                  className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition ${
                     p.id === currentPageId
-                      ? 'bg-indigo-100 font-medium text-indigo-700'
-                      : 'text-slate-700 hover:bg-slate-200'
+                      ? 'bg-[#3E4A44] font-medium text-[#F5F3EE] ring-1 ring-[#C8925A]/50'
+                      : 'text-[#B9C0BC] hover:bg-[#3E4A44]/60 hover:text-[#F5F3EE]'
                   }`}
                 >
-                  <FileText size={15} className="shrink-0" />
+                  <FileText size={15} className={`shrink-0 ${p.id === currentPageId ? 'text-[#C8925A]' : ''}`} />
                   <span className="truncate">{p.title}</span>
                 </button>
                 <button
@@ -556,7 +621,7 @@ export default function Sidebar() {
                     deletePage(p.id)
                   }}
                   title={pages.length <= 1 ? 'Làm trắng trang hiện tại' : `Xóa ${p.title}`}
-                  className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-red-100 hover:text-red-600 group-hover:opacity-100"
+                  className="rounded p-1 text-[#B9C0BC] opacity-0 transition hover:bg-[#B83227]/30 hover:text-[#F5F3EE] group-hover:opacity-100"
                 >
                   <Trash2 size={13} />
                 </button>
@@ -568,22 +633,22 @@ export default function Sidebar() {
 
       {statusMsg && (
         <div
-          className={`mx-3 mb-2 rounded-md border px-2.5 py-2 text-[11px] ${
+          className={`mx-3 mb-2 rounded-lg border px-2.5 py-2 text-[11px] ${
             statusMsg.kind === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-red-200 bg-red-50 text-red-700'
+              ? 'border-[#4E9A6F]/50 bg-[#4E9A6F]/15 text-[#F5F3EE]'
+              : 'border-[#B83227]/60 bg-[#B83227]/20 text-[#F5F3EE]'
           }`}
         >
           <div className="flex items-start justify-between gap-1">
             <span>{statusMsg.text}</span>
-            <button onClick={() => setStatusMsg(null)} className="shrink-0 opacity-60 hover:opacity-100">
+            <button onClick={() => setStatusMsg(null)} className="shrink-0 opacity-70 hover:opacity-100">
               <X size={12} />
             </button>
           </div>
           {statusMsg.filePath && (
             <button
               onClick={() => void window.desktop?.openFile?.(statusMsg.filePath!)}
-              className="mt-1.5 inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-700"
+              className="mt-1.5 inline-flex items-center gap-1 rounded bg-[#4E9A6F] px-2 py-0.5 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#41825d]"
             >
               <ExternalLink size={11} /> {statusMsg.openLabel ?? 'Mở file Word'}
             </button>
@@ -591,27 +656,27 @@ export default function Sidebar() {
         </div>
       )}
 
-      <div className="space-y-2 border-t border-slate-200 p-3">
+      <div className="space-y-2 border-t border-[#3E4A44] p-3">
         <button
           onClick={addPage}
-          className="flex w-full items-center justify-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] px-3 py-2 text-sm font-medium text-[#F5F3EE] transition hover:border-[#C8925A] hover:bg-[#3E4A44]"
         >
-          <Plus size={16} /> Thêm trang mới
+          <Plus size={16} className="text-[#C8925A]" /> Thêm trang mới
         </button>
         <button
           onClick={() => void handleImportPdf()}
           disabled={busy !== null}
           title="Cắt từng câu hỏi từ PDF bằng PyMuPDF + chừa khoảng trắng giảng bài"
-          className="flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] px-3 py-2 text-sm font-medium text-[#F5F3EE] transition hover:border-[#C8925A] hover:bg-[#3E4A44] disabled:opacity-50"
         >
-          {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}
+          {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} className="text-[#C8925A]" />}
           Import PDF
         </button>
         <button
           onClick={() => void handleOcrToWord()}
           disabled={busy !== null}
           title="OCR 1 file PDF hoặc nhiều ảnh sang 1 file Word (.docx) chuẩn Times New Roman 12pt + OMML"
-          className="flex w-full items-center justify-center gap-2 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#B83227] px-3 py-2 text-sm font-medium text-[#F5F3EE] shadow-sm transition hover:bg-[#99261D] active:bg-[#7F1F18] disabled:opacity-50"
         >
           {busy === 'ocr' ? <Loader2 size={16} className="animate-spin" /> : <ScanText size={16} />}
           {busy === 'ocr' && ocrProgress
@@ -622,7 +687,7 @@ export default function Sidebar() {
           onClick={() => void handleExtractAnswers()}
           disabled={busy !== null}
           title="Bóc tách bảng đáp án (A/B/C/D, Đúng/Sai a-b-c-d, Trả lời ngắn)"
-          className="flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#3E4A44] bg-transparent px-3 py-1.5 text-xs font-medium text-[#B9C0BC] transition hover:bg-[#3E4A44] hover:text-[#F5F3EE] disabled:opacity-50"
         >
           {busy === 'ans' ? <Loader2 size={14} className="animate-spin" /> : <ListChecks size={14} />}
           Bóc tách đáp án
@@ -631,38 +696,38 @@ export default function Sidebar() {
 
       {/* Modal sắp xếp nhiều ảnh trước khi OCR gộp vào 1 file Word (.docx) */}
       {ocrQueue && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
-            <div className="mb-2.5 flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <ScanText size={16} className="text-indigo-600" /> Sắp xếp ảnh OCR ({ocrQueue.length} file)
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
+            <div className="mb-2.5 flex items-center justify-between border-b border-[#3E4A44] pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
+                <ScanText size={16} className="text-[#C8925A]" /> Sắp xếp ảnh OCR ({ocrQueue.length} file)
               </span>
-              <button onClick={() => setOcrQueue(null)} className="rounded p-1 hover:bg-slate-100">
+              <button onClick={() => setOcrQueue(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
                 <X size={16} />
               </button>
             </div>
 
-            <p className="mb-2 text-[11px] text-slate-500">
-              Các ảnh sẽ được OCR tuần tự theo thứ tự từ trên xuống dưới và gộp chung vào <strong>1 file Word (.docx)</strong> duy nhất.
+            <p className="mb-2 text-[11px] text-[#B9C0BC]">
+              Các ảnh sẽ được OCR tuần tự theo thứ tự từ trên xuống dưới và gộp chung vào <strong className="text-[#F5F3EE]">1 file Word (.docx)</strong> duy nhất.
             </p>
 
             <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
               {ocrQueue.map((item, idx) => (
                 <div
                   key={`${item.filePath}_${idx}`}
-                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1.5"
+                  className="flex items-center gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] p-1.5"
                 >
-                  <span className="w-5 text-center font-mono text-[11px] font-semibold text-slate-500">
+                  <span className="w-5 text-center font-mono text-[11px] font-semibold text-[#C8925A]">
                     {idx + 1}
                   </span>
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded border border-slate-200 bg-white">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded border border-[#3E4A44] bg-white">
                     {item.thumbnailDataURL ? (
                       <img src={item.thumbnailDataURL} alt={item.fileName} className="h-full w-full object-cover" />
                     ) : (
                       <ImageIcon size={16} className="text-slate-400" />
                     )}
                   </div>
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700" title={item.fileName}>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-[#F5F3EE]" title={item.fileName}>
                     {item.fileName}
                   </span>
                   <div className="flex shrink-0 items-center gap-0.5">
@@ -671,7 +736,7 @@ export default function Sidebar() {
                       disabled={idx === 0}
                       onClick={() => moveOcrItem(idx, -1)}
                       title="Đưa lên"
-                      className="rounded p-1 text-slate-500 hover:bg-white hover:text-indigo-600 disabled:opacity-30"
+                      className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE] disabled:opacity-30"
                     >
                       <ArrowUp size={13} />
                     </button>
@@ -680,7 +745,7 @@ export default function Sidebar() {
                       disabled={idx === ocrQueue.length - 1}
                       onClick={() => moveOcrItem(idx, 1)}
                       title="Đưa xuống"
-                      className="rounded p-1 text-slate-500 hover:bg-white hover:text-indigo-600 disabled:opacity-30"
+                      className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE] disabled:opacity-30"
                     >
                       <ArrowDown size={13} />
                     </button>
@@ -693,7 +758,7 @@ export default function Sidebar() {
                         })
                       }
                       title="Xóa khỏi danh sách"
-                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      className="rounded p-1 text-[#B9C0BC] hover:bg-[#B83227]/30 hover:text-[#F5F3EE]"
                     >
                       <Trash2 size={13} />
                     </button>
@@ -702,11 +767,11 @@ export default function Sidebar() {
               ))}
             </div>
 
-            <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#3E4A44] pt-2.5">
               <button
                 type="button"
                 onClick={() => void handleAddMoreOcrFiles()}
-                className="flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="flex items-center gap-1 rounded-md border border-[#3E4A44] bg-[#232B27] px-2.5 py-1.5 text-xs font-medium text-[#F5F3EE] hover:bg-[#3E4A44]"
               >
                 <Plus size={13} /> Thêm ảnh
               </button>
@@ -714,7 +779,7 @@ export default function Sidebar() {
                 <button
                   type="button"
                   onClick={() => setOcrQueue(null)}
-                  className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  className="rounded-md border border-[#3E4A44] px-3 py-1.5 text-xs font-medium text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
                 >
                   Hủy
                 </button>
@@ -722,7 +787,7 @@ export default function Sidebar() {
                   type="button"
                   onClick={() => void runOcrFiles(ocrQueue.map((i) => i.filePath))}
                   disabled={ocrQueue.length === 0}
-                  className="rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="rounded-md bg-[#B83227] px-3.5 py-1.5 text-xs font-medium text-[#F5F3EE] hover:bg-[#99261D] active:bg-[#7F1F18] disabled:opacity-50"
                 >
                   Bắt đầu OCR ({ocrQueue.length} ảnh)
                 </button>
@@ -734,22 +799,22 @@ export default function Sidebar() {
 
       {/* Modal tùy chọn Import PDF */}
       {importPdfDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <FileUp size={16} className="text-indigo-600" /> Tùy chọn Import PDF
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-[#3E4A44] pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
+                <FileUp size={16} className="text-[#C8925A]" /> Tùy chọn Nhập PDF
               </span>
-              <button onClick={() => setImportPdfDialog(null)} className="rounded p-1 hover:bg-slate-100">
+              <button onClick={() => setImportPdfDialog(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
                 <X size={16} />
               </button>
             </div>
 
-            <div className="mb-3 truncate rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700">
-              File: <strong>{importPdfDialog.fileName}.pdf</strong>
+            <div className="mb-3 truncate rounded-md border border-[#3E4A44] bg-[#232B27] px-2.5 py-1.5 text-xs text-[#B9C0BC]">
+              File: <strong className="text-[#F5F3EE]">{importPdfDialog.fileName}.pdf</strong>
             </div>
 
-            <div className="space-y-3 text-xs text-slate-700">
+            <div className="space-y-3 text-xs text-[#F5F3EE]">
               <label className="flex cursor-pointer items-start gap-2">
                 <input
                   type="checkbox"
@@ -757,19 +822,19 @@ export default function Sidebar() {
                   onChange={(e) =>
                     setImportPdfDialog((prev) => (prev ? { ...prev, addQuestionGaps: e.target.checked } : null))
                   }
-                  className="mt-0.5 h-3.5 w-3.5 accent-indigo-600"
+                  className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
                 />
                 <span>
-                  <strong className="block text-slate-800">Tự động thêm khoảng trắng giữa các câu hỏi</strong>
-                  <span className="text-[11px] text-slate-500">
+                  <strong className="block text-[#F5F3EE]">Tự động thêm khoảng trắng giữa các câu hỏi</strong>
+                  <span className="text-[11px] text-[#B9C0BC]">
                     Cắt theo từng câu để chừa khoảng trống viết lời giải tay. Tắt để ghép khít nguyên trang gốc.
                   </span>
                 </span>
               </label>
 
               {importPdfDialog.addQuestionGaps && (
-                <div className="ml-5 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
-                  <span className="text-[11px] text-slate-600">Khoảng trắng (px):</span>
+                <div className="ml-5 flex items-center gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] px-2.5 py-2">
+                  <span className="text-[11px] text-[#B9C0BC]">Khoảng trắng (px):</span>
                   <div className="flex items-center gap-1">
                     {[100, 140, 200].map((v) => (
                       <button
@@ -780,8 +845,8 @@ export default function Sidebar() {
                         }
                         className={`rounded px-2 py-0.5 text-[11px] font-medium ${
                           importPdfDialog.questionGapPx === v
-                            ? 'bg-indigo-600 text-white'
-                            : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                            ? 'bg-[#B83227] text-[#F5F3EE]'
+                            : 'border border-[#3E4A44] bg-[#2D3732] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
                         }`}
                       >
                         {v}
@@ -799,7 +864,7 @@ export default function Sidebar() {
                         prev ? { ...prev, questionGapPx: Math.max(0, Number(e.target.value) || 0) } : null,
                       )
                     }
-                    className="ml-auto w-16 rounded border border-slate-300 bg-white px-2 py-0.5 text-right text-xs outline-none focus:border-indigo-500"
+                    className="ml-auto w-16 rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
                   />
                 </div>
               )}
@@ -811,11 +876,11 @@ export default function Sidebar() {
                   onChange={(e) =>
                     setImportPdfDialog((prev) => (prev ? { ...prev, extractAnswers: e.target.checked } : null))
                   }
-                  className="mt-0.5 h-3.5 w-3.5 accent-indigo-600"
+                  className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
                 />
                 <span>
-                  <strong className="block text-slate-800">Tự động bóc tách &amp; hỏi xuất đáp án (.docx)</strong>
-                  <span className="text-[11px] text-slate-500">
+                  <strong className="block text-[#F5F3EE]">Tự động bóc tách &amp; hỏi xuất đáp án (.docx)</strong>
+                  <span className="text-[11px] text-[#B9C0BC]">
                     {importPdfDialog.extractAnswers
                       ? 'Nếu đề có bảng đáp án sẽ hỏi xác nhận trước khi xuất file Word riêng.'
                       : 'Tắt bước gọi Gemini — import siêu nhanh và 100% offline.'}
@@ -824,18 +889,18 @@ export default function Sidebar() {
               </label>
             </div>
 
-            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-2.5">
+            <div className="mt-4 flex justify-end gap-2 border-t border-[#3E4A44] pt-2.5">
               <button
                 onClick={() => setImportPdfDialog(null)}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="rounded-md border border-[#3E4A44] px-3 py-1.5 text-xs font-medium text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
               >
                 Hủy
               </button>
               <button
                 onClick={() => void runImportPdf(importPdfDialog)}
-                className="rounded-md bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                className="rounded-md bg-[#B83227] px-4 py-1.5 text-xs font-medium text-[#F5F3EE] hover:bg-[#99261D] active:bg-[#7F1F18]"
               >
-                Bắt đầu Import
+                Bắt đầu nhập PDF
               </button>
             </div>
           </div>
@@ -844,20 +909,47 @@ export default function Sidebar() {
 
       {/* Modal Xuất 1 / nhiều / toàn bộ trang Notebook sang PDF */}
       {exportPdfDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <FileDown size={16} className="text-indigo-600" /> Xuất Notebook sang PDF
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-[#3E4A44] pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
+                <FileDown size={16} className="text-[#C8925A]" /> Xuất Sổ tay sang PDF
               </span>
-              <button onClick={() => setExportPdfDialog(null)} className="rounded p-1 hover:bg-slate-100">
+              <button onClick={() => setExportPdfDialog(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
                 <X size={16} />
               </button>
             </div>
 
-            <div className="space-y-3 overflow-y-auto text-xs text-slate-700">
+            <div className="space-y-3 overflow-y-auto text-xs text-[#F5F3EE]">
+              {(() => {
+                const curPage = pages.find((p) => p.id === currentPageId)
+                const canOverwrite = Boolean(
+                  curPage?.sourcePdfPath &&
+                    curPage.hasWhiteMargin === false &&
+                    (curPage.sourcePdfPages?.length ?? 0) > 0,
+                )
+                if (!canOverwrite) return null
+                return (
+                  <div className="rounded-lg border border-[#C8925A]/60 bg-[#232B27] p-2.5">
+                    <div className="mb-1 text-[11px] font-semibold text-[#C8925A]">
+                      Trang này được Import nguyên bản từ PDF gốc
+                    </div>
+                    <p className="mb-2 truncate text-[11px] text-[#B9C0BC]" title={curPage?.sourcePdfPath}>
+                      {curPage?.sourcePdfPath}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleOverwriteOriginalPdf()}
+                      className="w-full rounded-md bg-[#B83227] px-3 py-1.5 text-xs font-medium text-[#F5F3EE] transition hover:bg-[#99261D]"
+                    >
+                      Lưu đè trực tiếp vào file PDF gốc
+                    </button>
+                  </div>
+                )
+              })()}
+
               <div className="space-y-1.5">
-                <div className="font-semibold text-slate-700">Phạm vi xuất:</div>
+                <div className="font-semibold text-[#C8925A]">Hoặc xuất ra file PDF mới:</div>
                 {[
                   { id: 'current' as const, label: 'Trang hiện tại (1 trang đang mở)' },
                   { id: 'all' as const, label: `Toàn bộ sổ tay "${activeNotebook?.name ?? ''}" (${pages.length} trang)` },
@@ -881,7 +973,7 @@ export default function Sidebar() {
                             : null,
                         )
                       }}
-                      className="accent-indigo-600"
+                      className="accent-[#B83227]"
                     />
                     <span>{opt.label}</span>
                   </label>
@@ -889,9 +981,9 @@ export default function Sidebar() {
               </div>
 
               {exportPdfDialog.scope === 'custom' && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2">
+                <div className="rounded-lg border border-[#3E4A44] bg-[#232B27] p-2">
                   <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-slate-600">
+                    <span className="font-medium text-[#B9C0BC]">
                       Đã chọn {exportPdfDialog.selectedIds.length}/{pages.length} trang
                     </span>
                     <div className="flex gap-2">
@@ -900,14 +992,14 @@ export default function Sidebar() {
                         onClick={() =>
                           setExportPdfDialog((prev) => (prev ? { ...prev, selectedIds: pages.map((p) => p.id) } : null))
                         }
-                        className="text-indigo-600 hover:underline"
+                        className="text-[#C8925A] hover:underline"
                       >
                         Chọn tất cả
                       </button>
                       <button
                         type="button"
                         onClick={() => setExportPdfDialog((prev) => (prev ? { ...prev, selectedIds: [] } : null))}
-                        className="text-slate-500 hover:underline"
+                        className="text-[#B9C0BC] hover:underline"
                       >
                         Bỏ chọn
                       </button>
@@ -919,7 +1011,7 @@ export default function Sidebar() {
                       return (
                         <label
                           key={pg.id}
-                          className="flex cursor-pointer items-center gap-2 rounded bg-white px-2 py-1 hover:bg-indigo-50"
+                          className="flex cursor-pointer items-center gap-2 rounded bg-[#2D3732] px-2 py-1 hover:bg-[#3E4A44]"
                         >
                           <input
                             type="checkbox"
@@ -933,7 +1025,7 @@ export default function Sidebar() {
                                 return { ...prev, selectedIds: nextIds }
                               })
                             }
-                            className="accent-indigo-600"
+                            className="accent-[#B83227]"
                           />
                           <span className="truncate">
                             {idx + 1}. {pg.title}
@@ -946,15 +1038,15 @@ export default function Sidebar() {
               )}
 
               <div>
-                <div className="mb-1 font-semibold text-slate-700">Kiểu trang PDF:</div>
+                <div className="mb-1 font-semibold text-[#C8925A]">Kiểu trang PDF:</div>
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     onClick={() => setExportPdfDialog((prev) => (prev ? { ...prev, pageMode: 'fit' } : null))}
                     className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] ${
                       exportPdfDialog.pageMode === 'fit'
-                        ? 'border-indigo-500 bg-indigo-50 font-medium text-indigo-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        ? 'border-[#B83227] bg-[#B83227]/25 font-medium text-[#F5F3EE]'
+                        : 'border-[#3E4A44] bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44]'
                     }`}
                   >
                     Vừa nội dung (cuộn dọc)
@@ -964,8 +1056,8 @@ export default function Sidebar() {
                     onClick={() => setExportPdfDialog((prev) => (prev ? { ...prev, pageMode: 'a4' } : null))}
                     className={`rounded-md border px-2.5 py-1.5 text-left text-[11px] ${
                       exportPdfDialog.pageMode === 'a4'
-                        ? 'border-indigo-500 bg-indigo-50 font-medium text-indigo-700'
-                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                        ? 'border-[#B83227] bg-[#B83227]/25 font-medium text-[#F5F3EE]'
+                        : 'border-[#3E4A44] bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44]'
                     }`}
                   >
                     Chia trang in A4 chuẩn
@@ -974,28 +1066,28 @@ export default function Sidebar() {
               </div>
 
               <div>
-                <label className="mb-1 block font-semibold text-slate-700">Tên file mặc định:</label>
+                <label className="mb-1 block font-semibold text-[#C8925A]">Tên file mặc định:</label>
                 <input
                   value={exportPdfDialog.fileName}
                   onChange={(e) =>
                     setExportPdfDialog((prev) => (prev ? { ...prev, fileName: e.target.value } : null))
                   }
-                  className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500"
+                  className="w-full rounded-md border border-[#3E4A44] bg-[#232B27] px-2.5 py-1.5 text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
                 />
               </div>
             </div>
 
-            <div className="mt-4 flex justify-end gap-2 border-t border-slate-100 pt-2.5">
+            <div className="mt-4 flex justify-end gap-2 border-t border-[#3E4A44] pt-2.5">
               <button
                 onClick={() => setExportPdfDialog(null)}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="rounded-md border border-[#3E4A44] px-3 py-1.5 text-xs font-medium text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
               >
                 Hủy
               </button>
               <button
                 onClick={() => void handleConfirmExportPdf()}
                 disabled={exportPdfDialog.scope === 'custom' && exportPdfDialog.selectedIds.length === 0}
-                className="rounded-md bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                className="rounded-md bg-[#B83227] px-4 py-1.5 text-xs font-medium text-[#F5F3EE] hover:bg-[#99261D] active:bg-[#7F1F18] disabled:opacity-50"
               >
                 Xuất PDF
               </button>
@@ -1006,55 +1098,55 @@ export default function Sidebar() {
 
       {/* Modal Cài đặt Gemini API Key & Trạng thái Python Backend */}
       {showSettings && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <KeyRound size={16} className="text-indigo-600" /> Cài đặt Backend Python &amp; Gemini API
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-[#3E4A44] pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
+                <KeyRound size={16} className="text-[#C8925A]" /> Cài đặt Hệ thống Python &amp; Gemini API
               </span>
-              <button onClick={() => setShowSettings(false)} className="rounded p-1 hover:bg-slate-100">
+              <button onClick={() => setShowSettings(false)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
                 <X size={16} />
               </button>
             </div>
-            <label className="block text-xs font-medium text-slate-700">Gemini API Key (chỉ lưu local trên máy)</label>
+            <label className="block text-xs font-medium text-[#F5F3EE]">Gemini API Key (chỉ lưu local trên máy)</label>
             <input
               type="password"
               value={geminiApiKey}
               onChange={(e) => setGeminiApiKey(e.target.value)}
               placeholder="AIza..."
-              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+              className="mt-1 w-full rounded-md border border-[#3E4A44] bg-[#232B27] px-3 py-2 text-sm text-[#F5F3EE] placeholder:text-[#B9C0BC]/60 outline-none focus:border-[#C8925A]"
             />
-            <label className="mt-3 block text-xs font-medium text-slate-700">Model Gemini ưu tiên (OCR &amp; Bóc đáp án)</label>
+            <label className="mt-3 block text-xs font-medium text-[#F5F3EE]">Model Gemini ưu tiên (OCR &amp; Bóc đáp án)</label>
             <select
               value={geminiModel}
               onChange={(e) => setGeminiModel(e.target.value)}
-              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+              className="mt-1 w-full rounded-md border border-[#3E4A44] bg-[#232B27] px-2.5 py-2 text-xs font-medium text-[#F5F3EE] outline-none focus:border-[#C8925A]"
             >
               <option value="gemini-4-carbon">Gemini 4 Carbon (Ưu tiên #1)</option>
               <option value="gemini-helium">Gemini Helium (Ưu tiên #2)</option>
               <option value="gemini-hydrogen">Gemini Hydrogen (Ưu tiên #3)</option>
               <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Dự phòng / Tiết kiệm)</option>
             </select>
-            <p className="mt-1 text-[11px] text-slate-500">
+            <p className="mt-1 text-[11px] text-[#B9C0BC]">
               Khi model chính quá tải (503/429) hoặc rớt mạng, app tự động retry và fallback lần lượt qua{' '}
-              <code>gemini-4-carbon → gemini-helium → gemini-hydrogen → gemini-3.5-flash-lite</code>. Import PDF cắt câu
+              <code className="text-[#C8925A]">gemini-4-carbon → gemini-helium → gemini-hydrogen → gemini-3.5-flash-lite</code>. Import PDF cắt câu
               chạy 100% offline không cần key.
             </p>
 
             {backendInfo && (
-              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
-                <div className="font-medium text-slate-700">
-                  Python: <span className="font-mono">{backendInfo.python}</span>{' '}
+              <div className="mt-3 rounded-lg border border-[#3E4A44] bg-[#232B27] p-2.5 text-xs">
+                <div className="font-medium text-[#F5F3EE]">
+                  Python: <span className="font-mono text-[#C8925A]">{backendInfo.python}</span>{' '}
                   {backendInfo.ok ? (
-                    <span className="text-emerald-600">· Đủ thư viện</span>
+                    <span className="text-[#4E9A6F]">· Đủ thư viện</span>
                   ) : (
-                    <span className="text-amber-600">· Thiếu thư viện</span>
+                    <span className="text-[#C8925A]">· Thiếu thư viện</span>
                   )}
                 </div>
                 {backendInfo.missing.length > 0 && (
-                  <div className="mt-1 text-[11px] text-slate-600">
-                    Thiếu: <span className="font-mono">{backendInfo.missing.join(', ')}</span>
-                    <div className="mt-1 rounded bg-slate-800 px-2 py-1 font-mono text-[10px] text-slate-100">
+                  <div className="mt-1 text-[11px] text-[#B9C0BC]">
+                    Thiếu: <span className="font-mono text-[#F5F3EE]">{backendInfo.missing.join(', ')}</span>
+                    <div className="mt-1 rounded bg-[#1A201D] px-2 py-1 font-mono text-[10px] text-[#F5F3EE]">
                       pip install -r python-backend/requirements.txt
                     </div>
                   </div>
@@ -1062,19 +1154,22 @@ export default function Sidebar() {
               </div>
             )}
 
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                onClick={() => void handleCheckBackend()}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-              >
-                Kiểm tra lại Python
-              </button>
-              <button
-                onClick={() => setShowSettings(false)}
-                className="rounded-md bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
-              >
-                Lưu &amp; Đóng
-              </button>
+            <div className="mt-4 flex items-center justify-between gap-2">
+              <span className="text-[11px] text-[#B9C0BC]">Inactive Chemist v1.0.2</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => void handleCheckBackend()}
+                  className="rounded-md border border-[#3E4A44] px-3 py-1.5 text-xs font-medium text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
+                >
+                  Kiểm tra lại Python
+                </button>
+                <button
+                  onClick={() => setShowSettings(false)}
+                  className="rounded-md bg-[#B83227] px-4 py-1.5 text-xs font-medium text-[#F5F3EE] hover:bg-[#99261D] active:bg-[#7F1F18]"
+                >
+                  Lưu &amp; Đóng
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1082,28 +1177,28 @@ export default function Sidebar() {
 
       {/* Hộp thoại xác nhận xuất file Word đáp án riêng (CHỈ xuất .docx khi người dùng bấm đồng ý) */}
       {answerPrompt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
-            <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <ListChecks size={16} className="text-indigo-600" /> Phát hiện bảng đáp án
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
+          <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
+            <div className="mb-2 flex items-center justify-between border-b border-[#3E4A44] pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
+                <ListChecks size={16} className="text-[#C8925A]" /> Phát hiện bảng đáp án
               </span>
-              <button onClick={() => setAnswerPrompt(null)} className="rounded p-1 hover:bg-slate-100">
+              <button onClick={() => setAnswerPrompt(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
                 <X size={16} />
               </button>
             </div>
 
-            <p className="text-xs leading-relaxed text-slate-700">
+            <p className="text-xs leading-relaxed text-[#B9C0BC]">
               Đã tìm thấy bảng đáp án cho đề này (
-              <strong>
+              <strong className="text-[#F5F3EE]">
                 {answerPrompt.answers.mcq.length +
                   answerPrompt.answers.true_false.length +
                   answerPrompt.answers.short_answer.length}
               </strong>{' '}
-              mục). Bạn có muốn xuất đáp án ra một file Word (<code>.docx</code>) riêng không?
+              mục). Bạn có muốn xuất đáp án ra một file Word (<code className="text-[#C8925A]">.docx</code>) riêng không?
             </p>
 
-            <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+            <div className="mt-2 flex items-center justify-between text-[11px] text-[#B9C0BC]">
               <span>
                 P.I: {answerPrompt.answers.mcq.length} · P.II: {answerPrompt.answers.true_false.length} · P.III:{' '}
                 {answerPrompt.answers.short_answer.length}
@@ -1112,24 +1207,24 @@ export default function Sidebar() {
                 onClick={() =>
                   setAnswerPrompt((prev) => (prev ? { ...prev, showDetails: !prev.showDetails } : null))
                 }
-                className="font-medium text-indigo-600 hover:underline"
+                className="font-medium text-[#C8925A] hover:underline"
               >
                 {answerPrompt.showDetails ? 'Ẩn xem nhanh' : 'Xem nhanh đáp án'}
               </button>
             </div>
 
             {answerPrompt.showDetails && (
-              <div className="mt-2 flex-1 space-y-2.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+              <div className="mt-2 flex-1 space-y-2.5 overflow-y-auto rounded-lg border border-[#3E4A44] bg-[#232B27] p-2.5 text-xs">
                 {answerPrompt.answers.mcq.length > 0 && (
                   <div>
-                    <div className="mb-1 font-semibold text-slate-700">
+                    <div className="mb-1 font-semibold text-[#C8925A]">
                       Phần I — Trắc nghiệm ({answerPrompt.answers.mcq.length} câu)
                     </div>
                     <div className="grid grid-cols-4 gap-1">
                       {answerPrompt.answers.mcq.map((m, i) => (
-                        <div key={i} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-center">
-                          <span className="text-slate-500">{m.question}: </span>
-                          <strong className="text-indigo-700">{m.answer}</strong>
+                        <div key={i} className="rounded border border-[#3E4A44] bg-[#2D3732] px-1.5 py-0.5 text-center">
+                          <span className="text-[#B9C0BC]">{m.question}: </span>
+                          <strong className="text-[#F5F3EE]">{m.answer}</strong>
                         </div>
                       ))}
                     </div>
@@ -1138,17 +1233,17 @@ export default function Sidebar() {
 
                 {answerPrompt.answers.true_false.length > 0 && (
                   <div>
-                    <div className="mb-1 font-semibold text-slate-700">
+                    <div className="mb-1 font-semibold text-[#C8925A]">
                       Phần II — Đúng / Sai ({answerPrompt.answers.true_false.length} câu)
                     </div>
                     <div className="space-y-1">
                       {answerPrompt.answers.true_false.map((tf, i) => (
                         <div
                           key={i}
-                          className="flex items-center justify-between rounded border border-slate-200 bg-white px-2 py-0.5"
+                          className="flex items-center justify-between rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5"
                         >
-                          <strong className="text-slate-700">{tf.question}</strong>
-                          <span className="font-mono text-slate-700">
+                          <strong className="text-[#F5F3EE]">{tf.question}</strong>
+                          <span className="font-mono text-[#B9C0BC]">
                             a:{tf.a} · b:{tf.b} · c:{tf.c} · d:{tf.d}
                           </span>
                         </div>
@@ -1159,14 +1254,14 @@ export default function Sidebar() {
 
                 {answerPrompt.answers.short_answer.length > 0 && (
                   <div>
-                    <div className="mb-1 font-semibold text-slate-700">
+                    <div className="mb-1 font-semibold text-[#C8925A]">
                       Phần III — Trả lời ngắn ({answerPrompt.answers.short_answer.length} câu)
                     </div>
                     <div className="grid grid-cols-2 gap-1">
                       {answerPrompt.answers.short_answer.map((s, i) => (
-                        <div key={i} className="rounded border border-slate-200 bg-white px-2 py-0.5">
-                          <span className="text-slate-500">{s.question}: </span>
-                          <strong className="text-emerald-700">{s.answer}</strong>
+                        <div key={i} className="rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5">
+                          <span className="text-[#B9C0BC]">{s.question}: </span>
+                          <strong className="text-[#4E9A6F]">{s.answer}</strong>
                         </div>
                       ))}
                     </div>
@@ -1175,25 +1270,25 @@ export default function Sidebar() {
               </div>
             )}
 
-            <div className="mt-4 flex items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
+            <div className="mt-4 flex items-center justify-end gap-2 border-t border-[#3E4A44] pt-2.5">
               <button
                 onClick={() => void handleCopyAnswers()}
-                className="mr-auto flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="mr-auto flex items-center gap-1 rounded-md border border-[#3E4A44] bg-[#232B27] px-2.5 py-1.5 text-xs font-medium text-[#F5F3EE] hover:bg-[#3E4A44]"
               >
-                {answersCopied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                Copy
+                {answersCopied ? <Check size={13} className="text-[#4E9A6F]" /> : <Copy size={13} />}
+                Sao chép
               </button>
               <button
                 onClick={() => setAnswerPrompt(null)}
                 disabled={busy === 'export-ans'}
-                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                className="rounded-md border border-[#3E4A44] px-3 py-1.5 text-xs font-medium text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE] disabled:opacity-50"
               >
                 Để sau / Đóng
               </button>
               <button
                 onClick={() => void handleExportAnswersDocx()}
                 disabled={busy === 'export-ans'}
-                className="flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-md bg-[#B83227] px-3.5 py-1.5 text-xs font-medium text-[#F5F3EE] hover:bg-[#99261D] active:bg-[#7F1F18] disabled:opacity-50"
               >
                 {busy === 'export-ans' && <Loader2 size={13} className="animate-spin" />}
                 Xuất đáp án (.docx)

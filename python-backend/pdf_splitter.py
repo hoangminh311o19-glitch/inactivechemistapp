@@ -266,9 +266,14 @@ def split_pdf_to_board_pages(
                         }
                     )
             else:
-                x_l = max(0, round((rect.x0 + 8.0) * zoom))
-                x_r = max(x_l + 1, min(pw_full, round((rect.x1 - 8.0) * zoom)))
-                raw_png, rw, rh = _crop_to_png(top_margin_row, content_bottom_row, x_l, x_r)
+                if question_gap_px <= 0:
+                    # Chế độ không thêm khoảng trắng (fit nguyên bản): giữ trọn 100% khung trang gốc
+                    # để mọi nét vẽ tay sau này ánh xạ 1:1 chính xác khi lưu đè vào file PDF gốc.
+                    raw_png, rw, rh = _crop_to_png(0, ph_full, 0, pw_full)
+                else:
+                    x_l = max(0, round((rect.x0 + 8.0) * zoom))
+                    x_r = max(x_l + 1, min(pw_full, round((rect.x1 - 8.0) * zoom)))
+                    raw_png, rw, rh = _crop_to_png(top_margin_row, content_bottom_row, x_l, x_r)
                 max_raw_w = max(max_raw_w, rw)
                 raw_items.append(
                     {
@@ -290,7 +295,10 @@ def split_pdf_to_board_pages(
     cursor_y = 0
 
     for entry in raw_items:
-        norm_png, pw, ph = _normalize_png_width(entry["png"], max_raw_w)
+        if q_gap > 0:
+            norm_png, pw, ph = _normalize_png_width(entry["png"], max_raw_w)
+        else:
+            norm_png, pw, ph = entry["png"], entry["width"], entry["height"]
         disp_w = canvas_width if pw > 0 else pw
         disp_h = max(1, round(ph * (disp_w / pw))) if pw > 0 else ph
         items.append(
@@ -378,6 +386,70 @@ def export_pngs_to_pdf(
         return {"ok": True, "outputPath": str(out_path), "pageCount": len(doc)}
     finally:
         doc.close()
+
+
+def overwrite_pdf_with_overlays(
+    source_pdf_path: str | Path,
+    overlays: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """
+    Gộp các lớp ảnh PNG trong suốt chứa nét vẽ tay / ghi chú / dụng cụ lên đúng tọa độ từng trang
+    của file PDF gốc (giữ nguyên kích thước trang gốc, không thêm lề trắng), lưu an toàn qua file
+    tạm `.tmp` rồi ghi đè nguyên tử (`os.replace`) để tránh hỏng file nếu có sự cố.
+    """
+    import os
+    import pymupdf
+
+    src = Path(source_pdf_path)
+    if not src.exists():
+        raise FileNotFoundError(f"Không tìm thấy file PDF gốc: {src}")
+
+    tmp_path = src.with_name(f".{src.stem}.{os.getpid()}.tmp.pdf")
+    doc = pymupdf.open(str(src))
+    updated_pages = 0
+    try:
+        for ov in overlays:
+            page_idx = int(ov.get("pageIndex", -1))
+            img_path = Path(str(ov.get("imagePath", "")))
+            if page_idx < 0 or page_idx >= len(doc) or not img_path.exists():
+                continue
+            page = doc[page_idx]
+            page.insert_image(page.rect, filename=str(img_path), overlay=True)
+            updated_pages += 1
+
+        doc.save(str(tmp_path), deflate=True)
+    except Exception:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+    finally:
+        doc.close()
+
+    try:
+        os.replace(str(tmp_path), str(src))
+    except PermissionError as exc:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise PermissionError(
+            f"Không thể ghi đè file PDF gốc vì file đang được mở bởi phần mềm khác (Foxit, Adobe Reader, trình duyệt...). Hãy đóng file '{src.name}' rồi thử lại."
+        ) from exc
+    except OSError as exc:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise OSError(
+            f"Không thể ghi đè file PDF gốc '{src.name}' (có thể file đang bị khóa hoặc chỉ đọc): {exc}"
+        ) from exc
+
+    return {"ok": True, "outputPath": str(src), "updatedPages": updated_pages}
 
 
 def extract_answers_local(pdf_path: str | Path) -> dict[str, Any]:

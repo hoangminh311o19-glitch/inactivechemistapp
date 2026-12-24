@@ -1,6 +1,6 @@
 import { CaptureUpdateAction, convertToExcalidrawElements } from '@excalidraw/excalidraw'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
-import { useAppStore } from '../../store/useAppStore'
+import { useAppStore, type PenPreset } from '../../store/useAppStore'
 import { renderLabwareSvg, type LabwareState } from '../widgets/labwareEngine'
 
 /**
@@ -155,5 +155,134 @@ export function updateLabwareElement(elementId: string, nextState: LabwareState)
     elements: nextElements as never,
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   })
+  return true
+}
+
+/** Đổi màu nét vẽ / chữ hiện tại của Excalidraw (và áp dụng lên các phần tử đang chọn nếu có). */
+export function setBoardStrokeColor(color: string): boolean {
+  if (!api) return false
+  const selMap = api.getAppState().selectedElementIds ?? {}
+  const hasSel = Object.values(selMap).some(Boolean)
+  const nextElements = hasSel
+    ? api.getSceneElements().map((el) =>
+        selMap[el.id]
+          ? {
+              ...el,
+              strokeColor: color,
+              version: (el.version ?? 1) + 1,
+              versionNonce: Math.floor(Math.random() * 1e9),
+              updated: Date.now(),
+            }
+          : el,
+      )
+    : undefined
+  api.updateScene({
+    ...(nextElements ? { elements: nextElements as never } : {}),
+    appState: { currentItemStrokeColor: color },
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+  })
+  return true
+}
+
+/** Đổi màu nền shape / tô sáng hiện tại của Excalidraw (và áp dụng lên các phần tử đang chọn nếu có). */
+export function setBoardFillColor(color: string): boolean {
+  if (!api) return false
+  const selMap = api.getAppState().selectedElementIds ?? {}
+  const hasSel = Object.values(selMap).some(Boolean)
+  const nextElements = hasSel
+    ? api.getSceneElements().map((el) =>
+        selMap[el.id]
+          ? {
+              ...el,
+              backgroundColor: color,
+              version: (el.version ?? 1) + 1,
+              versionNonce: Math.floor(Math.random() * 1e9),
+              updated: Date.now(),
+            }
+          : el,
+      )
+    : undefined
+  api.updateScene({
+    ...(nextElements ? { elements: nextElements as never } : {}),
+    appState: { currentItemBackgroundColor: color },
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+  })
+  return true
+}
+
+/**
+ * Tự động căn giữa và chỉnh mức zoom vừa vặn (~85% màn hình) vào phần tử đầu tiên (trang 1 PDF)
+ * khi vừa import file PDF lên bảng Excalidraw.
+ */
+export function centerViewportOnRect(rect: { x: number; y: number; width: number; height: number }): boolean {
+  if (!api) return false
+  const s = api.getAppState()
+  const vw = Number.isFinite(s.width) && s.width > 100 ? s.width : window.innerWidth - 260
+  const vh = Number.isFinite(s.height) && s.height > 100 ? s.height : window.innerHeight - 60
+  const w = Math.max(1, rect.width)
+  const h = Math.max(1, rect.height)
+  const fitZoom = Math.min((vw * 0.86) / w, (vh * 0.86) / h, 1.35)
+  const zoom = Math.max(0.25, Math.min(1.5, Number(fitZoom.toFixed(3))))
+  const scrollX = (vw / zoom - w) / 2 - rect.x
+  const scrollY = (vh / zoom - h) / 2 - rect.y
+  api.updateScene({
+    appState: {
+      scrollX,
+      scrollY,
+      zoom: { value: zoom as never },
+    },
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
+  return true
+}
+
+export type BoardToolType =
+  | 'selection'
+  | 'hand'
+  | 'freedraw'
+  | 'text'
+  | 'eraser'
+  | 'laser'
+  | 'rectangle'
+  | 'diamond'
+  | 'ellipse'
+  | 'arrow'
+  | 'line'
+
+/** Chuyển nhanh công cụ đang hoạt động trên bảng Excalidraw (Laser pointer K, Hình học 2-6, Bút 7, Tẩy 0...). */
+export function activateBoardTool(type: BoardToolType): boolean {
+  if (!api) return false
+  api.setActiveTool({ type } as never)
+  useAppStore.getState().setActiveBoardTool(type)
+  return true
+}
+
+/** Áp dụng cấu hình một cây bút kiểu OneNote (màu, độ dày, độ mờ, kiểu nét) lên công cụ Bút vẽ Excalidraw. */
+export function applyPenPreset(pen: PenPreset): boolean {
+  if (!api) return false
+  const strokeColor = pen.autoInk ? inkColor() : pen.color
+  api.setActiveTool({ type: 'freedraw' } as never)
+  api.updateScene({
+    appState: {
+      currentItemStrokeColor: strokeColor,
+      currentItemStrokeWidth: pen.strokeWidth,
+      currentItemOpacity: pen.opacity,
+      currentItemStrokeStyle: pen.strokeStyle,
+    },
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
+  useAppStore.getState().setActiveBoardTool('freedraw')
+  return true
+}
+
+/** Xóa sạch toàn bộ nét vẽ/phần tử trên trang hiện tại của bảng Excalidraw. */
+export function resetBoardCanvas(): boolean {
+  if (!api) return false
+  api.updateScene({
+    elements: [],
+    appState: { selectedElementIds: {} },
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+  })
+  useAppStore.getState().setSelectedLabware(null)
   return true
 }

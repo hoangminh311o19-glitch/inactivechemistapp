@@ -17,18 +17,68 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 function createWindow() {
+  const appRoot = app.getAppPath()
+  const iconPath = path.join(appRoot, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png')
+  const splashPath = path.join(appRoot, 'electron', 'splash.html')
+
+  let splash: BrowserWindow | null = null
+  if (fs.existsSync(splashPath)) {
+    splash = new BrowserWindow({
+      width: 380,
+      height: 280,
+      frame: false,
+      resizable: false,
+      movable: false,
+      center: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      backgroundColor: '#232B27',
+      icon: fs.existsSync(iconPath) ? iconPath : undefined,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    })
+    void splash.loadFile(splashPath)
+  }
+
   const win = new BrowserWindow({
+    title: 'Inactive Chemist',
     width: 1400,
     height: 900,
     minWidth: 960,
     minHeight: 600,
-    backgroundColor: '#ffffff',
+    show: false,
+    backgroundColor: '#232B27',
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
     },
+  })
+
+  const revealMain = () => {
+    if (!win.isDestroyed() && !win.isVisible()) {
+      win.show()
+      win.focus()
+    }
+    if (splash && !splash.isDestroyed()) {
+      splash.close()
+      splash = null
+    }
+  }
+
+  win.once('ready-to-show', revealMain)
+  // Dự phòng an toàn: nếu sự kiện ready-to-show bị trễ vẫn tự hiện cửa sổ
+  const fallbackTimer = setTimeout(revealMain, 6000)
+  win.on('closed', () => {
+    clearTimeout(fallbackTimer)
+    if (splash && !splash.isDestroyed()) {
+      splash.close()
+      splash = null
+    }
   })
 
   if (DEV_URL) win.loadURL(DEV_URL)
@@ -201,7 +251,9 @@ app.whenReady().then(() => {
   })
 
   // ==================== PYTHON BACKEND (IMPORT PDF, OCR TO WORD, BÓC TÁCH ĐÁP ÁN) ====================
-  const backendDir = path.join(app.getAppPath(), 'python-backend')
+  const backendDir = app.isPackaged
+    ? path.join(process.resourcesPath, 'python-backend')
+    : path.join(app.getAppPath(), 'python-backend')
   const cliScript = path.join(backendDir, 'cli.py')
 
   const resolvePython = () => {
@@ -476,6 +528,35 @@ app.whenReady().then(() => {
           '--page-mode',
           pageMode,
         ])
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  ipcMain.handle(
+    'backend:overwrite-pdf',
+    async (
+      _ev,
+      opts: { sourcePdfPath: string; overlays: { pageIndex: number; dataURL: string }[] },
+    ) => {
+      const srcPath = opts?.sourcePdfPath?.trim()
+      if (!srcPath) throw new Error('Không xác định được đường dẫn file PDF gốc.')
+      if (!fs.existsSync(srcPath)) throw new Error(`File PDF gốc không còn tồn tại: ${srcPath}`)
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chem-overwrite-pdf-'))
+      try {
+        const overlays: { pageIndex: number; imagePath: string }[] = []
+        for (let i = 0; i < (opts.overlays ?? []).length; i++) {
+          const item = opts.overlays[i]
+          const b64 = item.dataURL.includes(',') ? item.dataURL.split(',')[1] : item.dataURL
+          const imgPath = path.join(tmpDir, `ov_${String(item.pageIndex).padStart(4, '0')}_${i}.png`)
+          fs.writeFileSync(imgPath, Buffer.from(b64, 'base64'))
+          overlays.push({ pageIndex: item.pageIndex, imagePath: imgPath })
+        }
+        const manifestPath = path.join(tmpDir, 'manifest.json')
+        fs.writeFileSync(manifestPath, JSON.stringify({ overlays }), 'utf8')
+        return await runPythonCli(['overwrite-pdf', '--source', srcPath, '--manifest', manifestPath])
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true })
       }
