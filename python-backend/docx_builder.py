@@ -56,11 +56,22 @@ def _unwrap_cmd(s: str, cmd: str) -> str:
 
 
 def _clean_spacing(s: str) -> str:
-    """Chuẩn hóa khoảng trắng: gộp dấu cách lặp, xóa dấu cách trước dấu câu và chống dính chữ sau dấu `.` / `:`."""
+    """Chuẩn hóa khoảng trắng: gộp dấu cách lặp, xóa cách thừa quanh ngoặc/dấu câu và căn đều quanh `+`, `→`, `=`."""
     s = re.sub(r"[ \t]{2,}", " ", s)
-    s = re.sub(r"\s+([.,;:])", r"\1", s)
+    s = re.sub(r"\s+([.,;:\)])", r"\1", s)
+    s = re.sub(r"\(\s+", "(", s)
+    s = re.sub(r"\s*/\s*", "/", s)
+    # Căn khoảng trắng quanh mũi tên phản ứng
+    s = re.sub(r"\s*(→|⇌|↔)\s*", r" \1 ", s)
+    # Căn khoảng trắng quanh dấu `=` (tránh phá dấu `==`)
+    s = re.sub(r"(?<=[^\s=])=(?=[^\s=])", " = ", s)
+    s = re.sub(r"(?<=[^\s=])=\s+", " = ", s)
+    s = re.sub(r"\s+=(?=[^\s=])", " = ", s)
+    # Căn khoảng trắng quanh dấu `+` giữa 2 chất (không phá điện tích kiểu Na+, Fe3+, Cu2+)
+    s = re.sub(r"(\((?:s|l|g|aq)\))\s*\+\s*", r"\1 + ", s)
     s = re.sub(r"([a-zà-ỹ\)])([.:])([A-ZÀ-Ỹ])", r"\1\2 \3", s)
     s = re.sub(r"(\((?:s|l|g|aq)\))([A-ZÀ-Ỹ])", r"\1 \2", s)
+    s = re.sub(r"[ \t]{2,}", " ", s)
     return s
 
 
@@ -320,19 +331,22 @@ def _m_el(tag: str) -> Any:
     return OxmlElement(f"m:{tag}")
 
 
-def _m_run(text: str, italic: bool = False) -> Any:
+def _m_run(text: str, italic: bool = False, use_times: bool = False) -> Any:
     mr = _m_el("r")
-    # Đặt kiểu chữ thường (roman/upright) cho công thức hóa học / số
+    # Đặt kiểu chữ thường (roman/upright) cho công thức hóa học / số / chữ tiếng Việt
     if not italic:
         mrPr = _m_el("rPr")
         msty = _m_el("sty")
         msty.set(qn("m:val"), "p")
         mrPr.append(msty)
         mr.append(mrPr)
+    # Dùng Times New Roman khi chứa chữ tiếng Việt có dấu (tránh Cambria Math thiếu glyph hoặc mất dấu)
+    has_vn = any(ord(c) > 127 and c.isalpha() for c in text)
+    font_name = "Times New Roman" if (use_times or has_vn) else "Cambria Math"
     wrPr = OxmlElement("w:rPr")
     rFonts = OxmlElement("w:rFonts")
     for attr in ("w:ascii", "w:hAnsi", "w:cs", "w:eastAsia"):
-        rFonts.set(qn(attr), "Cambria Math")
+        rFonts.set(qn(attr), font_name)
     wrPr.append(rFonts)
     sz = OxmlElement("w:sz")
     sz.set(qn("w:val"), "24")  # 12 pt
@@ -527,6 +541,14 @@ def _build_omml_nodes(expr: str) -> list[Any]:
                 i = j
                 continue
 
+        # Giữ nguyên cả từ tiếng Việt có dấu hoặc từ viết thường dài (>= 2 chữ, vd: loãng, kết, tinh, dd) bằng Times New Roman
+        m_vn = re.match(r"([a-zà-ỹ]{2,})", s[i:])
+        if m_vn:
+            word = m_vn.group(1)
+            nodes.append(_m_run(word, use_times=True))
+            i += len(word)
+            continue
+
         # Nguyên tố hóa học + chỉ số dưới + chỉ số trên (vd: O4^{2-}, N, H4^+)
         m_el = re.match(r"([A-Z][a-z]?|[a-z])", s[i:])
         if m_el:
@@ -673,22 +695,33 @@ def _crop_figure(
     page_idx: int,
     bbox: list[float],
     pad_x_pt: float = 12.0,
-    pad_y_pt: float = 6.0,
+    pad_top_pt: float = 4.0,
+    pad_bottom_pt: float = 2.0,
 ) -> bytes | None:
-    """Crop hình vẽ 300 DPI từ trang nguồn theo bbox chuẩn hóa 0..1000 (padding ngang 12 pt, dọc 6 pt)."""
+    """Crop hình vẽ 300 DPI theo bbox 0..1000 (padding ngang 12 pt, trên 4 pt, dưới 2 pt + trim viền trắng tự động)."""
     if page_idx < 0 or page_idx >= len(source_images) or len(bbox) != 4:
         return None
-    from PIL import Image
+    from PIL import Image, ImageChops
 
-    img = Image.open(io.BytesIO(source_images[page_idx]))
+    img = Image.open(io.BytesIO(source_images[page_idx])).convert("RGB")
     w, h = img.size
     pad_x = int(round(pad_x_pt / 72.0 * 300.0))
-    pad_y = int(round(pad_y_pt / 72.0 * 300.0))
+    pad_top = int(round(pad_top_pt / 72.0 * 300.0))
+    pad_bot = int(round(pad_bottom_pt / 72.0 * 300.0))
     x0 = max(0, min(w - 1, int(bbox[0] / 1000.0 * w) - pad_x))
-    y0 = max(0, min(h - 1, int(bbox[1] / 1000.0 * h) - pad_y))
+    y0 = max(0, min(h - 1, int(bbox[1] / 1000.0 * h) - pad_top))
     x1 = max(x0 + 4, min(w, int(bbox[2] / 1000.0 * w) + pad_x))
-    y1 = max(y0 + 4, min(h, int(bbox[3] / 1000.0 * h) + pad_y))
+    y1 = max(y0 + 4, min(h, int(bbox[3] / 1000.0 * h) + pad_bot))
     cropped = img.crop((x0, y0, x1, y1))
+
+    # Tự động cắt gọn viền trắng thừa xung quanh, giữ lại viền an toàn 6 px
+    bg = Image.new("RGB", cropped.size, (255, 255, 255))
+    diff = ImageChops.difference(cropped, bg)
+    tb = diff.getbbox()
+    if tb:
+        cw, ch = cropped.size
+        cropped = cropped.crop((max(0, tb[0] - 6), max(0, tb[1] - 6), min(cw, tb[2] + 6), min(ch, tb[3] + 6)))
+
     out = io.BytesIO()
     cropped.save(out, format="PNG")
     return out.getvalue()
