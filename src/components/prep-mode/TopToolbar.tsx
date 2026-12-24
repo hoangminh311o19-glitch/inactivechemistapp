@@ -3,9 +3,12 @@ import { useAppStore } from '../../store/useAppStore'
 import WidgetButtons from '../widgets/WidgetButtons'
 
 export default function TopToolbar() {
+  const notebooks = useAppStore((s) => s.notebooks)
+  const activeNotebookId = useAppStore((s) => s.activeNotebookId)
   const pages = useAppStore((s) => s.pages)
   const currentPageId = useAppStore((s) => s.currentPageId)
   const setMode = useAppStore((s) => s.setMode)
+  const notebookName = notebooks.find((nb) => nb.id === activeNotebookId)?.name
   const title = pages.find((p) => p.id === currentPageId)?.title
 
   return (
@@ -13,7 +16,10 @@ export default function TopToolbar() {
       <div className="flex items-center gap-2 font-semibold text-slate-800">
         <FlaskConical size={20} className="text-indigo-600" />
         Chem Teacher
-        <span className="ml-3 text-sm font-normal text-slate-500">Soạn bài · {title}</span>
+        <span className="ml-3 text-sm font-normal text-slate-500">
+          {notebookName ? `${notebookName} · ` : 'Soạn bài · '}
+          {title}
+        </span>
       </div>
       <div className="flex items-center gap-3">
         <WidgetButtons variant="light" />

@@ -28,10 +28,22 @@ export interface Page {
   organicGraphs?: SavedOrganicItem[]
 }
 
+export interface Notebook {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+  pages: Page[]
+  activePageIndex: number
+}
+
 interface AppState {
   mode: Mode
   background: Background
   showFrame169: boolean
+  notebooks: Notebook[]
+  activeNotebookId: string
+  /** Mirror của notebook đang hoạt động để mọi component hiện có đọc trực tiếp không gây re-render lặp */
   pages: Page[]
   currentPageId: string
   widget: WidgetId | null
@@ -45,9 +57,19 @@ interface AppState {
   toggleBackground: () => void
   toggleFrame169: () => void
   setGeminiApiKey: (key: string) => void
+
+  // Quản lý Notebook (Sổ tay)
+  createNotebook: (name?: string) => void
+  selectNotebook: (id: string) => void
+  renameNotebook: (id: string, name: string) => void
+  deleteNotebook: (id: string) => void
+
+  // Quản lý Trang trong Notebook hiện tại
   addPage: () => void
   addImportedPages: (items: { title: string; dataURL: string; width: number; height: number }[]) => void
   selectPage: (id: string) => void
+  renamePage: (id: string, title: string) => void
+  deletePage: (id: string) => void
   stepPage: (delta: 1 | -1) => void
   saveScene: (id: string, scene: PageScene) => void
   saveOrganicGraph: (pageId: string, item: SavedOrganicItem) => void
@@ -59,7 +81,41 @@ const newPage = (n: number): Page => ({
   scene: { elements: [], files: {} },
 })
 
-const firstPage = newPage(1)
+const createDefaultNotebook = (name = 'Sổ tay mặc định', existingPages?: Page[], activeIdx = 0): Notebook => {
+  const now = Date.now()
+  const pages = existingPages && existingPages.length > 0 ? existingPages : [newPage(1)]
+  const clamped = Math.max(0, Math.min(activeIdx, pages.length - 1))
+  return {
+    id: crypto.randomUUID(),
+    name,
+    createdAt: now,
+    updatedAt: now,
+    pages,
+    activePageIndex: clamped,
+  }
+}
+
+const initialNotebook = createDefaultNotebook()
+
+/** Helper cập nhật notebook đang hoạt động và đồng bộ `pages` + `currentPageId` trong cùng 1 set(). */
+function syncFromNotebooks(notebooks: Notebook[], activeNotebookId: string) {
+  const safeList = notebooks.length > 0 ? notebooks : [createDefaultNotebook()]
+  const active = safeList.find((nb) => nb.id === activeNotebookId) ?? safeList[0]
+  const safePages = active.pages.length > 0 ? active.pages : [newPage(1)]
+  const safeIdx = Math.max(0, Math.min(active.activePageIndex, safePages.length - 1))
+  const fixedActive =
+    active.pages === safePages && active.activePageIndex === safeIdx
+      ? active
+      : { ...active, pages: safePages, activePageIndex: safeIdx }
+  const finalList =
+    fixedActive === active ? safeList : safeList.map((nb) => (nb.id === active.id ? fixedActive : nb))
+  return {
+    notebooks: finalList,
+    activeNotebookId: fixedActive.id,
+    pages: fixedActive.pages,
+    currentPageId: fixedActive.pages[fixedActive.activePageIndex].id,
+  }
+}
 
 export const useAppStore = create<AppState>()(
   persist(
@@ -67,8 +123,10 @@ export const useAppStore = create<AppState>()(
       mode: 'prep',
       background: 'white',
       showFrame169: false,
-      pages: [firstPage],
-      currentPageId: firstPage.id,
+      notebooks: [initialNotebook],
+      activeNotebookId: initialNotebook.id,
+      pages: initialNotebook.pages,
+      currentPageId: initialNotebook.pages[0].id,
       widget: null,
       geminiApiKey: '',
 
@@ -82,19 +140,68 @@ export const useAppStore = create<AppState>()(
       toggleFrame169: () => set({ showFrame169: !get().showFrame169 }),
       setGeminiApiKey: (geminiApiKey) => set({ geminiApiKey }),
 
-      addPage: () => {
-        const page = newPage(get().pages.length + 1)
-        set({ pages: [...get().pages, page], currentPageId: page.id })
+      createNotebook: (name) => {
+        const { notebooks } = get()
+        const nbName = name?.trim() || `Sổ tay ${notebooks.length + 1}`
+        const created = createDefaultNotebook(nbName)
+        set(syncFromNotebooks([...notebooks, created], created.id))
       },
+
+      selectNotebook: (id) => {
+        const { notebooks } = get()
+        if (!notebooks.some((nb) => nb.id === id)) return
+        set(syncFromNotebooks(notebooks, id))
+      },
+
+      renameNotebook: (id, name) => {
+        const clean = name.trim()
+        if (!clean) return
+        const now = Date.now()
+        set({
+          notebooks: get().notebooks.map((nb) =>
+            nb.id === id ? { ...nb, name: clean, updatedAt: now } : nb,
+          ),
+        })
+      },
+
+      deleteNotebook: (id) => {
+        const { notebooks, activeNotebookId } = get()
+        if (notebooks.length <= 1) {
+          // Không xóa mất sổ tay cuối cùng -> làm mới thành 1 trang trắng an toàn
+          const resetNb = createDefaultNotebook(notebooks[0]?.name || 'Sổ tay mặc định')
+          set(syncFromNotebooks([resetNb], resetNb.id))
+          return
+        }
+        const idx = notebooks.findIndex((nb) => nb.id === id)
+        if (idx < 0) return
+        const nextList = notebooks.filter((nb) => nb.id !== id)
+        const nextActiveId =
+          activeNotebookId === id ? nextList[Math.min(idx, nextList.length - 1)].id : activeNotebookId
+        set(syncFromNotebooks(nextList, nextActiveId))
+      },
+
+      addPage: () => {
+        const { notebooks, activeNotebookId } = get()
+        const now = Date.now()
+        const nextList = notebooks.map((nb) => {
+          if (nb.id !== activeNotebookId) return nb
+          const page = newPage(nb.pages.length + 1)
+          const nextPages = [...nb.pages, page]
+          return { ...nb, pages: nextPages, activePageIndex: nextPages.length - 1, updatedAt: now }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
+
       addImportedPages: (items) => {
         if (items.length === 0) return
+        const { notebooks, activeNotebookId } = get()
+        const now = Date.now()
         const created: Page[] = items.map((item) => {
           const fileId = crypto.randomUUID()
           const maxW = 920
           const scale = item.width > maxW ? maxW / item.width : 1
           const w = Math.round(item.width * scale)
           const h = Math.round(item.height * scale)
-          const now = Date.now()
           const imgEl = {
             id: crypto.randomUUID(),
             type: 'image',
@@ -141,35 +248,136 @@ export const useAppStore = create<AppState>()(
             },
           }
         })
-        set({ pages: [...get().pages, ...created], currentPageId: created[0].id })
+        const nextList = notebooks.map((nb) => {
+          if (nb.id !== activeNotebookId) return nb
+          const startIdx = nb.pages.length
+          return { ...nb, pages: [...nb.pages, ...created], activePageIndex: startIdx, updatedAt: now }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
       },
-      selectPage: (currentPageId) => set({ currentPageId }),
+
+      selectPage: (pageId) => {
+        const { notebooks, activeNotebookId } = get()
+        const nextList = notebooks.map((nb) => {
+          if (nb.id !== activeNotebookId) return nb
+          const idx = nb.pages.findIndex((p) => p.id === pageId)
+          return idx >= 0 ? { ...nb, activePageIndex: idx } : nb
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
+
+      renamePage: (pageId, title) => {
+        const clean = title.trim()
+        if (!clean) return
+        const { notebooks, activeNotebookId } = get()
+        const now = Date.now()
+        const nextList = notebooks.map((nb) => {
+          if (nb.id !== activeNotebookId) return nb
+          return {
+            ...nb,
+            updatedAt: now,
+            pages: nb.pages.map((p) => (p.id === pageId ? { ...p, title: clean } : p)),
+          }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
+
+      deletePage: (pageId) => {
+        const { notebooks, activeNotebookId } = get()
+        const now = Date.now()
+        const nextList = notebooks.map((nb) => {
+          if (nb.id !== activeNotebookId) return nb
+          if (nb.pages.length <= 1) {
+            // Không xóa trang duy nhất -> tạo trang trống mới để bảng luôn hoạt động an toàn
+            return { ...nb, pages: [newPage(1)], activePageIndex: 0, updatedAt: now }
+          }
+          const delIdx = nb.pages.findIndex((p) => p.id === pageId)
+          if (delIdx < 0) return nb
+          const nextPages = nb.pages.filter((p) => p.id !== pageId)
+          let nextIdx = nb.activePageIndex
+          if (delIdx < nextIdx) nextIdx -= 1
+          else if (nextIdx >= nextPages.length) nextIdx = nextPages.length - 1
+          return { ...nb, pages: nextPages, activePageIndex: Math.max(0, nextIdx), updatedAt: now }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
+
       stepPage: (delta) => {
-        const { pages, currentPageId } = get()
-        const i = pages.findIndex((p) => p.id === currentPageId)
-        const next = pages[i + delta]
-        if (next) set({ currentPageId: next.id })
+        const { notebooks, activeNotebookId } = get()
+        const active = notebooks.find((nb) => nb.id === activeNotebookId)
+        if (!active) return
+        const nextIdx = active.activePageIndex + delta
+        if (nextIdx < 0 || nextIdx >= active.pages.length) return
+        const nextList = notebooks.map((nb) =>
+          nb.id === activeNotebookId ? { ...nb, activePageIndex: nextIdx } : nb,
+        )
+        set(syncFromNotebooks(nextList, activeNotebookId))
       },
-      saveScene: (id, scene) =>
-        set({ pages: get().pages.map((p) => (p.id === id ? { ...p, scene } : p)) }),
-      saveOrganicGraph: (pageId, item) =>
-        set({
-          pages: get().pages.map((p) =>
-            p.id === pageId
-              ? { ...p, organicGraphs: [...(p.organicGraphs ?? []).slice(-19), item] }
-              : p,
-          ),
-        }),
+
+      saveScene: (id, scene) => {
+        const { notebooks, activeNotebookId } = get()
+        const now = Date.now()
+        const nextList = notebooks.map((nb) => {
+          if (!nb.pages.some((p) => p.id === id)) return nb
+          return {
+            ...nb,
+            updatedAt: now,
+            pages: nb.pages.map((p) => (p.id === id ? { ...p, scene } : p)),
+          }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
+
+      saveOrganicGraph: (pageId, item) => {
+        const { notebooks, activeNotebookId } = get()
+        const now = Date.now()
+        const nextList = notebooks.map((nb) => {
+          if (!nb.pages.some((p) => p.id === pageId)) return nb
+          return {
+            ...nb,
+            updatedAt: now,
+            pages: nb.pages.map((p) =>
+              p.id === pageId
+                ? { ...p, organicGraphs: [...(p.organicGraphs ?? []).slice(-19), item] }
+                : p,
+            ),
+          }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
     }),
     {
       name: 'chem-teacher-store',
-      // Chỉ lưu dữ liệu bài giảng + tùy chọn nền; mode luôn khởi động ở Prep.
       partialize: (s) => ({
-        pages: s.pages,
-        currentPageId: s.currentPageId,
+        notebooks: s.notebooks,
+        activeNotebookId: s.activeNotebookId,
         background: s.background,
         geminiApiKey: s.geminiApiKey,
       }),
+      // Tự động migrate dữ liệu localStorage cũ (chỉ có `pages` & `currentPageId`) sang cấu trúc `notebooks`
+      merge: (persisted, current) => {
+        const p = (persisted ?? {}) as Partial<AppState>
+        let notebooks = Array.isArray(p.notebooks) && p.notebooks.length > 0 ? p.notebooks : null
+        let activeNotebookId = p.activeNotebookId ?? ''
+
+        if (!notebooks) {
+          const legacyPages = Array.isArray(p.pages) && p.pages.length > 0 ? p.pages : current.pages
+          const legacyIdx = p.currentPageId
+            ? Math.max(0, legacyPages.findIndex((pg) => pg.id === p.currentPageId))
+            : 0
+          const migrated = createDefaultNotebook('Sổ tay mặc định', legacyPages, legacyIdx)
+          notebooks = [migrated]
+          activeNotebookId = migrated.id
+        }
+
+        const synced = syncFromNotebooks(notebooks, activeNotebookId)
+        return {
+          ...current,
+          background: p.background ?? current.background,
+          geminiApiKey: typeof p.geminiApiKey === 'string' ? p.geminiApiKey : current.geminiApiKey,
+          ...synced,
+        }
+      },
     },
   ),
 )

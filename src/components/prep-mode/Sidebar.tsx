@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  BookOpen,
   Check,
   Copy,
   ExternalLink,
@@ -8,22 +9,39 @@ import {
   KeyRound,
   ListChecks,
   Loader2,
+  Pencil,
   Plus,
   ScanText,
   Settings,
+  Trash2,
   X,
 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
 import type { ExtractedAnswers } from '../widgets/wordClipboard'
 
 export default function Sidebar() {
+  const notebooks = useAppStore((s) => s.notebooks)
+  const activeNotebookId = useAppStore((s) => s.activeNotebookId)
   const pages = useAppStore((s) => s.pages)
   const currentPageId = useAppStore((s) => s.currentPageId)
   const geminiApiKey = useAppStore((s) => s.geminiApiKey)
+  const createNotebook = useAppStore((s) => s.createNotebook)
+  const selectNotebook = useAppStore((s) => s.selectNotebook)
+  const renameNotebook = useAppStore((s) => s.renameNotebook)
+  const deleteNotebook = useAppStore((s) => s.deleteNotebook)
   const selectPage = useAppStore((s) => s.selectPage)
   const addPage = useAppStore((s) => s.addPage)
+  const renamePage = useAppStore((s) => s.renamePage)
+  const deletePage = useAppStore((s) => s.deletePage)
   const addImportedPages = useAppStore((s) => s.addImportedPages)
   const setGeminiApiKey = useAppStore((s) => s.setGeminiApiKey)
+
+  const activeNotebook = notebooks.find((nb) => nb.id === activeNotebookId) ?? notebooks[0]
+  const [editingNotebook, setEditingNotebook] = useState(false)
+  const [notebookDraft, setNotebookDraft] = useState('')
+  const [confirmDeleteNb, setConfirmDeleteNb] = useState(false)
+  const [editingPageId, setEditingPageId] = useState<string | null>(null)
+  const [pageDraft, setPageDraft] = useState('')
 
   const [busy, setBusy] = useState<'pdf' | 'ocr' | 'ans' | null>(null)
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string; filePath?: string } | null>(null)
@@ -154,36 +172,174 @@ export default function Sidebar() {
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
-      <div className="flex items-center justify-between px-4 py-3">
-        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-          Trang / Bài học
-        </span>
-        <button
-          onClick={() => {
-            setShowSettings(true)
-            void handleCheckBackend()
-          }}
-          title="Cài đặt Gemini API Key & kiểm tra Python backend"
-          className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
-        >
-          <Settings size={15} />
-        </button>
+      {/* Khu vực quản lý nhiều Notebook (Sổ tay) */}
+      <div className="border-b border-slate-200 px-3 py-2.5">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            <BookOpen size={13} /> Sổ tay ({notebooks.length})
+          </span>
+          <div className="flex items-center gap-0.5">
+            <button
+              onClick={() => {
+                createNotebook()
+                setConfirmDeleteNb(false)
+              }}
+              title="Tạo sổ tay mới"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-indigo-700"
+            >
+              <Plus size={14} />
+            </button>
+            <button
+              onClick={() => {
+                setNotebookDraft(activeNotebook?.name ?? '')
+                setEditingNotebook(true)
+                setConfirmDeleteNb(false)
+              }}
+              title="Đổi tên sổ tay"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+            >
+              <Pencil size={13} />
+            </button>
+            <button
+              onClick={() => setConfirmDeleteNb((v) => !v)}
+              title={notebooks.length <= 1 ? 'Làm mới sổ tay hiện tại' : 'Xóa sổ tay đang mở'}
+              className="rounded p-1 text-slate-500 hover:bg-red-100 hover:text-red-600"
+            >
+              <Trash2 size={13} />
+            </button>
+            <button
+              onClick={() => {
+                setShowSettings(true)
+                void handleCheckBackend()
+              }}
+              title="Cài đặt Gemini API Key & kiểm tra Python backend"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+            >
+              <Settings size={14} />
+            </button>
+          </div>
+        </div>
+
+        {editingNotebook ? (
+          <div className="flex items-center gap-1">
+            <input
+              autoFocus
+              value={notebookDraft}
+              onChange={(e) => setNotebookDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  if (activeNotebook) renameNotebook(activeNotebook.id, notebookDraft)
+                  setEditingNotebook(false)
+                } else if (e.key === 'Escape') {
+                  setEditingNotebook(false)
+                }
+              }}
+              onBlur={() => {
+                if (activeNotebook && notebookDraft.trim()) renameNotebook(activeNotebook.id, notebookDraft)
+                setEditingNotebook(false)
+              }}
+              className="w-full rounded border border-indigo-400 bg-white px-2 py-1 text-xs outline-none"
+            />
+          </div>
+        ) : (
+          <select
+            value={activeNotebookId}
+            onChange={(e) => {
+              selectNotebook(e.target.value)
+              setConfirmDeleteNb(false)
+            }}
+            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+          >
+            {notebooks.map((nb) => (
+              <option key={nb.id} value={nb.id}>
+                {nb.name} ({nb.pages.length} trang)
+              </option>
+            ))}
+          </select>
+        )}
+
+        {confirmDeleteNb && activeNotebook && (
+          <div className="mt-1.5 flex items-center justify-between gap-1 rounded border border-red-200 bg-red-50 px-2 py-1 text-[11px] text-red-700">
+            <span className="truncate">
+              {notebooks.length <= 1 ? 'Xóa sạch sổ tay?' : `Xóa "${activeNotebook.name}"?`}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                onClick={() => {
+                  deleteNotebook(activeNotebook.id)
+                  setConfirmDeleteNb(false)
+                }}
+                className="rounded bg-red-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-red-700"
+              >
+                Xóa
+              </button>
+              <button
+                onClick={() => setConfirmDeleteNb(false)}
+                className="rounded border border-red-200 bg-white px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-slate-100"
+              >
+                Hủy
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+        Trang / Bài học ({pages.length})
       </div>
 
       <ul className="flex-1 space-y-1 overflow-y-auto px-2">
         {pages.map((p) => (
-          <li key={p.id}>
-            <button
-              onClick={() => selectPage(p.id)}
-              className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm ${
-                p.id === currentPageId
-                  ? 'bg-indigo-100 font-medium text-indigo-700'
-                  : 'text-slate-700 hover:bg-slate-200'
-              }`}
-            >
-              <FileText size={16} className="shrink-0" />
-              <span className="truncate">{p.title}</span>
-            </button>
+          <li key={p.id} className="group flex items-center gap-0.5">
+            {editingPageId === p.id ? (
+              <input
+                autoFocus
+                value={pageDraft}
+                onChange={(e) => setPageDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    renamePage(p.id, pageDraft)
+                    setEditingPageId(null)
+                  } else if (e.key === 'Escape') {
+                    setEditingPageId(null)
+                  }
+                }}
+                onBlur={() => {
+                  if (pageDraft.trim()) renamePage(p.id, pageDraft)
+                  setEditingPageId(null)
+                }}
+                className="w-full rounded border border-indigo-400 bg-white px-2.5 py-1.5 text-sm outline-none"
+              />
+            ) : (
+              <>
+                <button
+                  onClick={() => selectPage(p.id)}
+                  onDoubleClick={() => {
+                    setEditingPageId(p.id)
+                    setPageDraft(p.title)
+                  }}
+                  title="Click để mở · Double-click để đổi tên trang"
+                  className={`flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${
+                    p.id === currentPageId
+                      ? 'bg-indigo-100 font-medium text-indigo-700'
+                      : 'text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  <FileText size={15} className="shrink-0" />
+                  <span className="truncate">{p.title}</span>
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    deletePage(p.id)
+                  }}
+                  title={pages.length <= 1 ? 'Làm trắng trang hiện tại' : `Xóa ${p.title}`}
+                  className="rounded p-1 text-slate-400 opacity-0 transition hover:bg-red-100 hover:text-red-600 group-hover:opacity-100"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </>
+            )}
           </li>
         ))}
       </ul>
