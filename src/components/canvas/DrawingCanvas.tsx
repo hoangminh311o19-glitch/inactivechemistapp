@@ -17,8 +17,10 @@ import {
 import { BOARD_BG_PRESETS, FULL_COLOR_PALETTE } from '../../data/colorPalette'
 import { useAppStore, type PageScene } from '../../store/useAppStore'
 import { centerViewportOnRect, resetBoardCanvas, setBoardApi } from './boardApi'
+import DirectInkLayer from './DirectInkLayer'
 
 const SAVE_DEBOUNCE_MS = 500
+const PALM_COOLDOWN_MS = 1200
 
 /**
  * Vùng viết tay Excalidraw cho một trang.
@@ -34,9 +36,24 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
   const setCustomBoardBg = useAppStore((s) => s.setCustomBoardBg)
   const toggleWidget = useAppStore((s) => s.toggleWidget)
   const triggerAppAction = useAppStore((s) => s.triggerAppAction)
+
+  const containerRef = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const rafSync = useRef<number | undefined>(undefined)
   const pending = useRef<PageScene | null>(null)
+  const lastElementsRef = useRef<readonly unknown[] | null>(null)
   const centeredRef = useRef(false)
+
+  // Trạng thái theo dõi bút vẽ điện tử (Stylus / Palm Rejection / Chống dính nét)
+  const isDrawingRef = useRef(false)
+  const penDetectedRef = useRef(false)
+  const lastPenTimeRef = useRef(0)
+  const activePointerRef = useRef<{
+    pointerId: number
+    pointerType: string
+    clientX: number
+    clientY: number
+  } | null>(null)
 
   const currentPage = pages.find((p) => p.id === pageId)
   const canOverwritePdf = Boolean(
@@ -51,7 +68,12 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     return {
       elements: (scene?.elements ?? []) as never,
       files: (scene?.files ?? {}) as never,
-      appState: { viewBackgroundColor: 'transparent' },
+      appState: {
+        viewBackgroundColor: 'transparent',
+        currentItemStrokeWidth: 0.5,
+        currentItemRoughness: 0,
+        currentItemStrokeStyle: 'solid' as const,
+      },
     }
   }, [pageId])
 
@@ -88,6 +110,10 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
 
   const flush = () => {
     clearTimeout(timer.current)
+    if (rafSync.current !== undefined) {
+      cancelAnimationFrame(rafSync.current)
+      rafSync.current = undefined
+    }
     if (pending.current) {
       saveScene(pageId, pending.current)
       pending.current = null
@@ -103,39 +129,141 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     return () => window.removeEventListener('beforeunload', flush)
   }) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleChange = (elements: readonly unknown[], appState: unknown, files: unknown) => {
-    // Đồng bộ công cụ đang chọn (Laser K, Bút 7, Tẩy 0...) lên store để highlight nút trên Toolbar/Dock
-    const activeToolType = (appState as { activeTool?: { type?: string } } | null)?.activeTool?.type
-    if (activeToolType && activeToolType !== useAppStore.getState().activeBoardTool) {
-      useAppStore.getState().setActiveBoardTool(activeToolType)
+  // Palm Rejection & bảo vệ ngắt nét an toàn cho các công cụ Excalidraw (Tẩy, Chọn, Laser...)
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+
+    const isPalmTouch = (e: PointerEvent): boolean => {
+      if (e.pointerType !== 'touch') return false
+      const now = performance.now()
+      const tool = useAppStore.getState().activeBoardTool
+      const inDrawOrErase = tool === 'freedraw' || tool === 'eraser'
+      if (penDetectedRef.current && (isDrawingRef.current || now - lastPenTimeRef.current < PALM_COOLDOWN_MS)) {
+        return true
+      }
+      if (inDrawOrErase && (e.width > 18 || e.height > 18)) {
+        return true
+      }
+      return false
     }
 
-    // Phát hiện khi người dùng chọn 1 dụng cụ thí nghiệm parametric ReShiki để hiện thanh chỉnh mực nước nổi
-    const selMap = (appState as { selectedElementIds?: Record<string, boolean> } | null)?.selectedElementIds
-    const selIds = selMap ? Object.keys(selMap).filter((k) => selMap[k]) : []
-    const curSel = useAppStore.getState().selectedLabware
-    if (selIds.length === 1) {
-      const target = (elements as Array<{ id?: string; isDeleted?: boolean; customData?: { labware?: unknown } }>).find(
-        (el) => el.id === selIds[0] && !el.isDeleted,
-      )
-      const lw = target?.customData?.labware
-      if (lw && typeof lw === 'object') {
-        if (curSel?.elementId !== selIds[0] || JSON.stringify(curSel.state) !== JSON.stringify(lw)) {
-          useAppStore.getState().setSelectedLabware({ elementId: selIds[0], state: lw as never })
+    const releaseStuckStroke = () => {
+      if (!isDrawingRef.current) return
+      isDrawingRef.current = false
+      activePointerRef.current = null
+      if (pending.current) {
+        clearTimeout(timer.current)
+        timer.current = setTimeout(flush, SAVE_DEBOUNCE_MS)
+      }
+    }
+
+    const onPointerDownCapture = (e: PointerEvent) => {
+      if (isPalmTouch(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      if (e.pointerType === 'pen') {
+        penDetectedRef.current = true
+        lastPenTimeRef.current = performance.now()
+      }
+      const target = e.target as HTMLElement | null
+      if (target && target.tagName === 'CANVAS') {
+        isDrawingRef.current = true
+        activePointerRef.current = {
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        }
+      }
+    }
+
+    const onPointerMoveCapture = (e: PointerEvent) => {
+      if (isPalmTouch(e)) {
+        e.preventDefault()
+        e.stopPropagation()
+        return
+      }
+      if (e.pointerType === 'pen') {
+        penDetectedRef.current = true
+        lastPenTimeRef.current = performance.now()
+      }
+    }
+
+    const onPointerEnd = (e: PointerEvent) => {
+      if (e.pointerType === 'pen') {
+        lastPenTimeRef.current = performance.now()
+      }
+      if (isDrawingRef.current) {
+        isDrawingRef.current = false
+        activePointerRef.current = null
+        if (pending.current) {
+          clearTimeout(timer.current)
+          timer.current = setTimeout(flush, SAVE_DEBOUNCE_MS)
+        }
+      }
+    }
+
+    el.addEventListener('pointerdown', onPointerDownCapture, { capture: true })
+    el.addEventListener('pointermove', onPointerMoveCapture, { capture: true })
+    window.addEventListener('pointerup', onPointerEnd, { capture: true })
+    window.addEventListener('pointercancel', releaseStuckStroke, { capture: true })
+    window.addEventListener('blur', releaseStuckStroke)
+
+    return () => {
+      el.removeEventListener('pointerdown', onPointerDownCapture, { capture: true })
+      el.removeEventListener('pointermove', onPointerMoveCapture, { capture: true })
+      window.removeEventListener('pointerup', onPointerEnd, { capture: true })
+      window.removeEventListener('pointercancel', releaseStuckStroke, { capture: true })
+      window.removeEventListener('blur', releaseStuckStroke)
+    }
+  }, [pageId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleChange = (elements: readonly unknown[], appState: unknown, files: unknown) => {
+    // Trong lúc đang kéo ngòi bút vẽ nét: KHÔNG chạy setState / JSON.stringify đồng bộ để tránh giật & rớt nét
+    if (isDrawingRef.current) {
+      pending.current = { elements, files: files as PageScene['files'] }
+      lastElementsRef.current = elements
+      return
+    }
+
+    if (rafSync.current !== undefined) cancelAnimationFrame(rafSync.current)
+    rafSync.current = requestAnimationFrame(() => {
+      rafSync.current = undefined
+      // Đồng bộ công cụ đang chọn (Laser K, Bút 7, Tẩy 0...) lên store để highlight nút trên Toolbar/Dock
+      const activeToolType = (appState as { activeTool?: { type?: string } } | null)?.activeTool?.type
+      if (activeToolType && activeToolType !== useAppStore.getState().activeBoardTool) {
+        useAppStore.getState().setActiveBoardTool(activeToolType)
+      }
+
+      // Phát hiện khi người dùng chọn 1 dụng cụ thí nghiệm parametric ReShiki để hiện thanh chỉnh mực nước nổi
+      const selMap = (appState as { selectedElementIds?: Record<string, boolean> } | null)?.selectedElementIds
+      const selIds = selMap ? Object.keys(selMap).filter((k) => selMap[k]) : []
+      const curSel = useAppStore.getState().selectedLabware
+      if (selIds.length === 1) {
+        const target = (elements as Array<{ id?: string; isDeleted?: boolean; customData?: { labware?: unknown } }>).find(
+          (el) => el.id === selIds[0] && !el.isDeleted,
+        )
+        const lw = target?.customData?.labware
+        if (lw && typeof lw === 'object') {
+          if (curSel?.elementId !== selIds[0] || JSON.stringify(curSel.state) !== JSON.stringify(lw)) {
+            useAppStore.getState().setSelectedLabware({ elementId: selIds[0], state: lw as never })
+          }
+        } else if (curSel !== null) {
+          useAppStore.getState().setSelectedLabware(null)
         }
       } else if (curSel !== null) {
         useAppStore.getState().setSelectedLabware(null)
       }
-    } else if (curSel !== null) {
-      useAppStore.getState().setSelectedLabware(null)
-    }
 
-    const saved = useAppStore.getState().pages.find((p) => p.id === pageId)?.scene
-    // onChange cũng bắn khi chỉ đổi selection/scroll; bỏ qua nếu nét vẽ không đổi.
-    if (saved && JSON.stringify(saved.elements) === JSON.stringify(elements)) return
-    pending.current = { elements, files: files as PageScene['files'] }
-    clearTimeout(timer.current)
-    timer.current = setTimeout(flush, SAVE_DEBOUNCE_MS)
+      if (lastElementsRef.current === elements) return
+      lastElementsRef.current = elements
+      pending.current = { elements, files: files as PageScene['files'] }
+      clearTimeout(timer.current)
+      timer.current = setTimeout(flush, SAVE_DEBOUNCE_MS)
+    })
   }
 
   const pickBoardBg = (hex: string) => {
@@ -156,15 +284,29 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     saveScene(pageId, { elements: [], files: {} })
   }
 
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const tool = useAppStore.getState().activeBoardTool
+    // Chặn menu chuột phải (Windows Ink press-and-hold) khi đang viết hoặc tẩy để tránh giữ/dính nét
+    if (tool === 'freedraw' || tool === 'eraser') {
+      e.preventDefault()
+    }
+  }
+
   const bgColor = customBoardBg ?? (background === 'chalkboard' ? '#232B27' : '#ffffff')
 
   return (
-    <div className="chem-canvas h-full w-full" style={{ backgroundColor: bgColor }}>
+    <div
+      ref={containerRef}
+      onContextMenu={handleContextMenu}
+      className="chem-canvas relative h-full w-full"
+      style={{ backgroundColor: bgColor }}
+    >
       <Excalidraw
         initialData={initialData}
         excalidrawAPI={handleApiReady}
         theme={background === 'chalkboard' ? 'dark' : 'light'}
         langCode="vi-VN"
+        renderTopRightUI={() => null}
         UIOptions={{
           canvasActions: {
             loadScene: false,
@@ -271,6 +413,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
           </MainMenu.Item>
         </MainMenu>
       </Excalidraw>
+      <DirectInkLayer />
     </div>
   )
 }

@@ -27,7 +27,7 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Bút mực chính',
     kind: 'pen',
     color: '#18181b',
-    strokeWidth: 2,
+    strokeWidth: 0.5,
     opacity: 100,
     strokeStyle: 'solid',
     autoInk: true,
@@ -37,7 +37,7 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Bút đỏ nhấn',
     kind: 'pen',
     color: '#B83227',
-    strokeWidth: 2,
+    strokeWidth: 0.5,
     opacity: 100,
     strokeStyle: 'solid',
   },
@@ -46,7 +46,7 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Bút xanh dương',
     kind: 'pen',
     color: '#1D4ED8',
-    strokeWidth: 2,
+    strokeWidth: 0.5,
     opacity: 100,
     strokeStyle: 'solid',
   },
@@ -55,7 +55,7 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Bút xanh lá',
     kind: 'pen',
     color: '#15803D',
-    strokeWidth: 2,
+    strokeWidth: 0.5,
     opacity: 100,
     strokeStyle: 'solid',
   },
@@ -64,8 +64,8 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Dạ quang vàng',
     kind: 'highlighter',
     color: '#facc15',
-    strokeWidth: 6,
-    opacity: 45,
+    strokeWidth: 3.5,
+    opacity: 42,
     strokeStyle: 'solid',
   },
   {
@@ -73,8 +73,8 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Dạ quang xanh neon',
     kind: 'highlighter',
     color: '#4ade80',
-    strokeWidth: 6,
-    opacity: 45,
+    strokeWidth: 3.5,
+    opacity: 42,
     strokeStyle: 'solid',
   },
   {
@@ -82,8 +82,8 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Dạ quang hồng',
     kind: 'highlighter',
     color: '#f472b6',
-    strokeWidth: 6,
-    opacity: 45,
+    strokeWidth: 3.5,
+    opacity: 42,
     strokeStyle: 'solid',
   },
   {
@@ -91,8 +91,8 @@ export const DEFAULT_PEN_PRESETS: PenPreset[] = [
     name: 'Dạ quang cam',
     kind: 'highlighter',
     color: '#fb923c',
-    strokeWidth: 6,
-    opacity: 45,
+    strokeWidth: 3.5,
+    opacity: 42,
     strokeStyle: 'solid',
   },
 ]
@@ -592,8 +592,18 @@ export const useAppStore = create<AppState>()(
           activeNotebookId = migrated.id
         }
 
-        const penPresets =
+        const rawPens =
           Array.isArray(p.penPresets) && p.penPresets.length > 0 ? p.penPresets : DEFAULT_PEN_PRESETS
+        // Tự nâng cấp preset mặc định cũ (2px/6px quá dày) sang nét siêu mảnh kiểu Edge (0.5px/3.5px)
+        const penPresets = rawPens.map((pen) => {
+          if (!pen.isCustom && pen.kind === 'pen' && pen.strokeWidth === 2) {
+            return { ...pen, strokeWidth: 0.5 }
+          }
+          if (!pen.isCustom && pen.kind === 'highlighter' && pen.strokeWidth === 6) {
+            return { ...pen, strokeWidth: 3.5, opacity: 42 }
+          }
+          return pen
+        })
         const activePenId =
           typeof p.activePenId === 'string' && penPresets.some((x) => x.id === p.activePenId)
             ? p.activePenId

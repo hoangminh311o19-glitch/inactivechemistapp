@@ -14,9 +14,27 @@
 }
 
 /* Để màu nền (trắng / bảng đen #232B27) do wrapper điều khiển, Excalidraw trong suốt */
+.chem-canvas,
+.chem-canvas .excalidraw,
+.chem-canvas .excalidraw .excalidraw-container,
+.chem-canvas canvas {
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  -webkit-touch-callout: none !important;
+  overscroll-behavior: none !important;
+}
+
 .chem-canvas .excalidraw,
 .chem-canvas .excalidraw .excalidraw-container {
   background: transparent !important;
+  z-index: auto !important;
+  isolation: auto !important;
+}
+
+/* Đảm bảo thanh công cụ & menu của Excalidraw (z-30) luôn nổi phía trên DirectInkLayer (z-20) */
+.chem-canvas .excalidraw .layer-ui__wrapper {
+  z-index: 30 !important;
 }
 
 /* Ẩn các công cụ hình học 2, 3, 4, 5, 6 (Vuông, Thoi, Tròn, Mũi tên, Đường thẳng) khỏi bảng viết tự do */
@@ -38,6 +56,16 @@
 .chem-canvas .App-toolbar__divider:has(+ .App-toolbar__extra-tools-trigger),
 .chem-canvas .App-toolbar__divider:has(+ div > .App-toolbar__extra-tools-trigger),
 .chem-canvas .App-toolbar__divider:last-of-type {
+  display: none !important;
+}
+
+/* Ẩn hoàn toàn panel thuộc tính tiếng Anh bên trái (Stroke, Background, Stroke width, Opacity, Layers),
+   nút Library góc trên phải và dòng gợi ý tiếng Anh dưới thanh công cụ */
+.chem-canvas .App-menu__left,
+.chem-canvas .sidebar-trigger,
+.chem-canvas .default-sidebar-trigger,
+.chem-canvas [aria-label='Library'],
+.chem-canvas .HintViewer {
   display: none !important;
 }
 

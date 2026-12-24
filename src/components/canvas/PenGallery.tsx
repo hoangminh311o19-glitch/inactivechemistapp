@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronUp, Eraser, Highlighter, PenTool, Plus, RotateCcw, Trash2, Wand2, X } from 'lucide-react'
+import { ChevronDown, Eraser, Highlighter, PenTool, Plus, RotateCcw, Trash2, Wand2, X } from 'lucide-react'
 import { FULL_COLOR_PALETTE } from '../../data/colorPalette'
 import { useAppStore, type PenPreset } from '../../store/useAppStore'
 import { activateBoardTool, applyPenPreset, inkColor } from './boardApi'
 
-const STROKE_WIDTH_STEPS = [
-  { label: 'Mảnh', value: 1 },
-  { label: 'Vừa', value: 2 },
-  { label: 'Đậm', value: 4 },
-  { label: 'Rất dày', value: 8 },
+const PEN_WIDTH_STEPS = [
+  { label: '0.3', value: 0.3 },
+  { label: '0.5', value: 0.5 },
+  { label: '0.75', value: 0.75 },
+  { label: '1.2', value: 1.2 },
+  { label: '2', value: 2 },
 ]
+
+const HL_WIDTH_STEPS = [
+  { label: '2', value: 2 },
+  { label: '3.5', value: 3.5 },
+  { label: '5', value: 5 },
+  { label: '8', value: 8 },
+]
+
+const fmtWidth = (w: number) => `${Number(w.toFixed(2))}px`
 
 const STROKE_STYLES: { id: PenPreset['strokeStyle']; label: string; preview: string }[] = [
   { id: 'solid', label: 'Nét liền', preview: '───' },
@@ -25,7 +35,6 @@ const STROKE_STYLES: { id: PenPreset['strokeStyle']; label: string; preview: str
  * - Chuyển nhanh sang Tẩy (0) và Con trỏ Laser (K)
  */
 export default function PenGallery() {
-  const mode = useAppStore((s) => s.mode)
   const widget = useAppStore((s) => s.widget)
   const selectedLabware = useAppStore((s) => s.selectedLabware)
   const background = useAppStore((s) => s.background)
@@ -44,7 +53,7 @@ export default function PenGallery() {
     name: 'Bút mới',
     kind: 'pen',
     color: '#6366f1',
-    strokeWidth: 2,
+    strokeWidth: 0.5,
     opacity: 100,
     strokeStyle: 'solid',
   })
@@ -102,13 +111,105 @@ export default function PenGallery() {
   return (
     <div
       ref={wrapRef}
-      className={`pointer-events-auto absolute left-1/2 z-40 -translate-x-1/2 ${
-        mode === 'teach' ? 'bottom-16' : 'bottom-3'
-      }`}
+      className="pointer-events-auto absolute top-14 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center"
     >
-      {/* Popover chỉnh nhanh cây bút đang chọn */}
+      {/* Thanh Hộp bút OneNote chính nằm gọn ngay dưới thanh công cụ trên cùng */}
+      <div className="flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/95 px-2 py-1 shadow-xl backdrop-blur">
+        {penPresets.map((pen) => {
+          const active = isDrawActive && activePenId === pen.id
+          const col = displayColor(pen)
+          return (
+            <button
+              key={pen.id}
+              type="button"
+              onClick={() => handleSelectPen(pen)}
+              title={`${pen.name} (${fmtWidth(pen.strokeWidth)} · ${pen.opacity}%) — Bấm lần nữa để chỉnh màu/độ dày`}
+              className={`group relative flex h-9 w-8 flex-col items-center justify-center rounded-xl transition ${
+                active
+                  ? 'bg-[#232B27] ring-2 ring-[#B83227]'
+                  : 'hover:bg-[#3E4A44]/80'
+              }`}
+            >
+              {pen.kind === 'highlighter' ? (
+                <Highlighter size={16} style={{ color: col }} />
+              ) : (
+                <PenTool size={15} style={{ color: col }} />
+              )}
+              <span
+                className="mt-1 rounded-full"
+                style={{
+                  backgroundColor: col,
+                  opacity: Math.max(0.45, pen.opacity / 100),
+                  width: pen.kind === 'highlighter' ? 16 : 13,
+                  height: Math.max(1.5, Math.min(5, Number((pen.strokeWidth * 1.4).toFixed(1)))),
+                }}
+              />
+              {active && (
+                <ChevronDown size={9} className="absolute right-0.5 bottom-0 text-[#C8925A]" />
+              )}
+            </button>
+          )
+        })}
+
+        {/* Nút + Thêm bút */}
+        <button
+          type="button"
+          onClick={() => {
+            setEditingPenId(null)
+            setAddingPen((v) => !v)
+          }}
+          title="Thêm cây bút hoặc bút dạ quang mới"
+          className={`flex h-9 w-8 items-center justify-center rounded-xl border border-dashed transition ${
+            addingPen
+              ? 'border-[#C8925A] bg-[#B83227] text-[#F5F3EE]'
+              : 'border-[#3E4A44] text-[#B9C0BC] hover:border-[#C8925A] hover:text-[#F5F3EE]'
+          }`}
+        >
+          <Plus size={14} />
+        </button>
+
+        <span className="mx-0.5 h-5 w-px bg-[#3E4A44]" />
+
+        {/* Tẩy (0) */}
+        <button
+          type="button"
+          onClick={() => {
+            setEditingPenId(null)
+            setAddingPen(false)
+            activateBoardTool(isEraserActive ? 'freedraw' : 'eraser')
+          }}
+          title="Tẩy nét vẽ (Phím tắt: 0)"
+          className={`flex h-9 w-8 items-center justify-center rounded-xl transition ${
+            isEraserActive
+              ? 'bg-[#B83227] text-[#F5F3EE]'
+              : 'text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
+          }`}
+        >
+          <Eraser size={16} />
+        </button>
+
+        {/* Con trỏ Laser (K) */}
+        <button
+          type="button"
+          onClick={() => {
+            setEditingPenId(null)
+            setAddingPen(false)
+            activateBoardTool(isLaserActive ? 'freedraw' : 'laser')
+          }}
+          title="Con trỏ Laser chỉ bảng (Phím tắt: K)"
+          className={`flex h-9 w-8 items-center justify-center rounded-xl transition ${
+            isLaserActive
+              ? 'bg-[#B83227] text-[#F5F3EE]'
+              : 'text-[#C8925A] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
+          }`}
+        >
+          <Wand2 size={16} />
+        </button>
+      </div>
+
+      {/* Popover chỉnh nhanh cây bút đang chọn (mở xuống dưới) */}
       {editingPen && (
-        <div className="mb-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/98 p-3.5 text-xs text-[#F5F3EE] shadow-2xl backdrop-blur">
+        <div className="mt-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/98 p-3.5 text-xs text-[#F5F3EE] shadow-2xl backdrop-blur">
           <div className="mb-2.5 flex items-center justify-between border-b border-[#3E4A44] pb-2">
             <span className="flex items-center gap-1.5 font-semibold text-[#F5F3EE]">
               {editingPen.kind === 'highlighter' ? (
@@ -131,7 +232,7 @@ export default function PenGallery() {
           <div className="mb-2.5 grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              onClick={() => handlePatchEditing({ kind: 'pen', opacity: 100, strokeWidth: Math.min(editingPen.strokeWidth, 4) })}
+              onClick={() => handlePatchEditing({ kind: 'pen', opacity: 100, strokeWidth: Math.min(editingPen.strokeWidth, 1) })}
               className={`rounded-lg py-1 text-[11px] font-medium transition ${
                 editingPen.kind === 'pen'
                   ? 'bg-[#B83227] text-[#F5F3EE]'
@@ -142,7 +243,7 @@ export default function PenGallery() {
             </button>
             <button
               type="button"
-              onClick={() => handlePatchEditing({ kind: 'highlighter', opacity: 45, strokeWidth: Math.max(editingPen.strokeWidth, 6) })}
+              onClick={() => handlePatchEditing({ kind: 'highlighter', opacity: 42, strokeWidth: Math.max(editingPen.strokeWidth, 3.5) })}
               className={`rounded-lg py-1 text-[11px] font-medium transition ${
                 editingPen.kind === 'highlighter'
                   ? 'bg-[#B83227] text-[#F5F3EE]'
@@ -197,29 +298,29 @@ export default function PenGallery() {
             </div>
           </div>
 
-          {/* Độ dày nét */}
+          {/* Độ dày nét (hỗ trợ số thập phân siêu mảnh từ 0.25px giống Microsoft Edge) */}
           <div className="mb-2.5">
             <div className="mb-1 flex items-center justify-between text-[11px] text-[#B9C0BC]">
               <span>Độ dày nét</span>
-              <span className="font-mono font-semibold text-[#C8925A]">{editingPen.strokeWidth}px</span>
+              <span className="font-mono font-semibold text-[#C8925A]">{fmtWidth(editingPen.strokeWidth)}</span>
             </div>
             <input
               type="range"
-              min={1}
-              max={12}
-              step={1}
+              min={0.25}
+              max={editingPen.kind === 'highlighter' ? 10 : 4}
+              step={0.05}
               value={editingPen.strokeWidth}
               onChange={(e) => handlePatchEditing({ strokeWidth: Number(e.target.value) })}
               className="mb-1.5 h-1.5 w-full cursor-pointer accent-[#C8925A]"
             />
-            <div className="grid grid-cols-4 gap-1">
-              {STROKE_WIDTH_STEPS.map((st) => (
+            <div className={`grid gap-1 ${editingPen.kind === 'highlighter' ? 'grid-cols-4' : 'grid-cols-5'}`}>
+              {(editingPen.kind === 'highlighter' ? HL_WIDTH_STEPS : PEN_WIDTH_STEPS).map((st) => (
                 <button
                   key={st.value}
                   type="button"
                   onClick={() => handlePatchEditing({ strokeWidth: st.value })}
                   className={`rounded py-0.5 text-[10px] ${
-                    editingPen.strokeWidth === st.value
+                    Math.abs(editingPen.strokeWidth - st.value) < 0.02
                       ? 'bg-[#C8925A] font-semibold text-[#232B27]'
                       : 'bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44]'
                   }`}
@@ -291,9 +392,9 @@ export default function PenGallery() {
         </div>
       )}
 
-      {/* Popover "+ Thêm bút" mới */}
+      {/* Popover "+ Thêm bút" mới (mở xuống dưới) */}
       {addingPen && (
-        <div className="mb-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/98 p-3.5 text-xs text-[#F5F3EE] shadow-2xl backdrop-blur">
+        <div className="mt-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/98 p-3.5 text-xs text-[#F5F3EE] shadow-2xl backdrop-blur">
           <div className="mb-2.5 flex items-center justify-between border-b border-[#3E4A44] pb-2">
             <span className="flex items-center gap-1.5 font-semibold text-[#F5F3EE]">
               <Plus size={14} className="text-[#C8925A]" /> Thêm bút mới vào Hộp bút
@@ -310,7 +411,7 @@ export default function PenGallery() {
           <div className="mb-2.5 grid grid-cols-2 gap-1.5">
             <button
               type="button"
-              onClick={() => setNewDraft((d) => ({ ...d, kind: 'pen', opacity: 100, strokeWidth: 2, name: 'Bút mới' }))}
+              onClick={() => setNewDraft((d) => ({ ...d, kind: 'pen', opacity: 100, strokeWidth: 0.5, name: 'Bút mới' }))}
               className={`rounded-lg py-1 text-[11px] font-medium ${
                 newDraft.kind === 'pen' ? 'bg-[#B83227] text-[#F5F3EE]' : 'bg-[#232B27] text-[#B9C0BC]'
               }`}
@@ -320,7 +421,7 @@ export default function PenGallery() {
             <button
               type="button"
               onClick={() =>
-                setNewDraft((d) => ({ ...d, kind: 'highlighter', opacity: 45, strokeWidth: 6, name: 'Dạ quang mới' }))
+                setNewDraft((d) => ({ ...d, kind: 'highlighter', opacity: 42, strokeWidth: 3.5, name: 'Dạ quang mới' }))
               }
               className={`rounded-lg py-1 text-[11px] font-medium ${
                 newDraft.kind === 'highlighter' ? 'bg-[#B83227] text-[#F5F3EE]' : 'bg-[#232B27] text-[#B9C0BC]'
@@ -368,13 +469,13 @@ export default function PenGallery() {
           <div className="mb-2">
             <div className="mb-1 flex justify-between text-[11px] text-[#B9C0BC]">
               <span>Độ dày nét</span>
-              <span className="font-mono text-[#C8925A]">{newDraft.strokeWidth}px</span>
+              <span className="font-mono text-[#C8925A]">{fmtWidth(newDraft.strokeWidth)}</span>
             </div>
             <input
               type="range"
-              min={1}
-              max={12}
-              step={1}
+              min={0.25}
+              max={newDraft.kind === 'highlighter' ? 10 : 4}
+              step={0.05}
               value={newDraft.strokeWidth}
               onChange={(e) => setNewDraft((d) => ({ ...d, strokeWidth: Number(e.target.value) }))}
               className="h-1.5 w-full cursor-pointer accent-[#C8925A]"
@@ -415,100 +516,6 @@ export default function PenGallery() {
           </div>
         </div>
       )}
-
-      {/* Thanh Hộp bút OneNote chính */}
-      <div className="flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/95 px-2 py-1.5 shadow-2xl backdrop-blur">
-        {penPresets.map((pen) => {
-          const active = isDrawActive && activePenId === pen.id
-          const col = displayColor(pen)
-          return (
-            <button
-              key={pen.id}
-              type="button"
-              onClick={() => handleSelectPen(pen)}
-              title={`${pen.name} (${pen.strokeWidth}px · ${pen.opacity}%) — Bấm lần nữa để chỉnh màu/độ dày`}
-              className={`group relative flex h-10 w-9 flex-col items-center justify-center rounded-xl transition ${
-                active
-                  ? '-translate-y-1 bg-[#232B27] ring-2 ring-[#B83227]'
-                  : 'hover:bg-[#3E4A44]/80'
-              }`}
-            >
-              {pen.kind === 'highlighter' ? (
-                <Highlighter size={17} style={{ color: col }} />
-              ) : (
-                <PenTool size={16} style={{ color: col }} />
-              )}
-              <span
-                className="mt-1 rounded-full"
-                style={{
-                  backgroundColor: col,
-                  opacity: Math.max(0.45, pen.opacity / 100),
-                  width: pen.kind === 'highlighter' ? 18 : 14,
-                  height: Math.max(2, Math.min(5, Math.round(pen.strokeWidth * 0.7))),
-                }}
-              />
-              {active && (
-                <ChevronUp size={9} className="absolute -top-0.5 right-0.5 text-[#C8925A]" />
-              )}
-            </button>
-          )
-        })}
-
-        {/* Nút + Thêm bút */}
-        <button
-          type="button"
-          onClick={() => {
-            setEditingPenId(null)
-            setAddingPen((v) => !v)
-          }}
-          title="Thêm cây bút hoặc bút dạ quang mới"
-          className={`flex h-10 w-8 items-center justify-center rounded-xl border border-dashed transition ${
-            addingPen
-              ? 'border-[#C8925A] bg-[#B83227] text-[#F5F3EE]'
-              : 'border-[#3E4A44] text-[#B9C0BC] hover:border-[#C8925A] hover:text-[#F5F3EE]'
-          }`}
-        >
-          <Plus size={15} />
-        </button>
-
-        <span className="mx-1 h-6 w-px bg-[#3E4A44]" />
-
-        {/* Tẩy (0) */}
-        <button
-          type="button"
-          onClick={() => {
-            setEditingPenId(null)
-            setAddingPen(false)
-            activateBoardTool(isEraserActive ? 'freedraw' : 'eraser')
-          }}
-          title="Tẩy nét vẽ (Phím tắt: 0)"
-          className={`flex h-10 w-9 items-center justify-center rounded-xl transition ${
-            isEraserActive
-              ? 'bg-[#B83227] text-[#F5F3EE]'
-              : 'text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
-          }`}
-        >
-          <Eraser size={17} />
-        </button>
-
-        {/* Con trỏ Laser (K) */}
-        <button
-          type="button"
-          onClick={() => {
-            setEditingPenId(null)
-            setAddingPen(false)
-            activateBoardTool(isLaserActive ? 'freedraw' : 'laser')
-          }}
-          title="Con trỏ Laser chỉ bảng (Phím tắt: K)"
-          className={`flex h-10 w-9 items-center justify-center rounded-xl transition ${
-            isLaserActive
-              ? 'bg-[#B83227] text-[#F5F3EE]'
-              : 'text-[#C8925A] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
-          }`}
-        >
-          <Wand2 size={17} />
-        </button>
-      </div>
     </div>
   )
 }

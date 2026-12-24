@@ -268,6 +268,7 @@ export function applyPenPreset(pen: PenPreset): boolean {
       currentItemStrokeWidth: pen.strokeWidth,
       currentItemOpacity: pen.opacity,
       currentItemStrokeStyle: pen.strokeStyle,
+      currentItemRoughness: 0,
     },
     captureUpdate: CaptureUpdateAction.NEVER,
   })
@@ -284,5 +285,98 @@ export function resetBoardCanvas(): boolean {
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   })
   useAppStore.getState().setSelectedLabware(null)
+  return true
+}
+
+/** Đọc cấu hình nét vẽ hiện tại (màu, độ dày, độ mờ, kiểu nét) đang hoạt động trên Excalidraw. */
+export function getActiveStrokeStyle(): {
+  strokeColor: string
+  strokeWidth: number
+  opacity: number
+  strokeStyle: 'solid' | 'dashed' | 'dotted'
+} {
+  if (api) {
+    const s = api.getAppState()
+    return {
+      strokeColor: s.currentItemStrokeColor || inkColor(),
+      strokeWidth: Number.isFinite(s.currentItemStrokeWidth) ? s.currentItemStrokeWidth : 0.5,
+      opacity: Number.isFinite(s.currentItemOpacity) ? s.currentItemOpacity : 100,
+      strokeStyle: (s.currentItemStrokeStyle as 'solid' | 'dashed' | 'dotted') || 'solid',
+    }
+  }
+  return { strokeColor: inkColor(), strokeWidth: 0.5, opacity: 100, strokeStyle: 'solid' }
+}
+
+/**
+ * Chốt 1 nét bút vừa vẽ trên DirectInkLayer (240Hz desynchronized canvas) thành phần tử `freedraw`
+ * gốc của Excalidraw trong 1 lần update duy nhất (hỗ trợ đầy đủ Undo/Redo, Tẩy, Lưu & Xuất PDF).
+ */
+export function commitDirectFreedrawStroke(opts: {
+  points: { x: number; y: number; p: number }[]
+  hasRealPressure: boolean
+  strokeColor: string
+  strokeWidth: number
+  opacity: number
+  strokeStyle: 'solid' | 'dashed' | 'dotted'
+}): boolean {
+  if (!api || opts.points.length === 0) return false
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const pt of opts.points) {
+    if (pt.x < minX) minX = pt.x
+    if (pt.y < minY) minY = pt.y
+    if (pt.x > maxX) maxX = pt.x
+    if (pt.y > maxY) maxY = pt.y
+  }
+
+  // Nếu người dùng chấm 1 điểm (dấu chấm, dấu nặng) thì thêm 1 điểm dịch 0.5px để Excalidraw hiển thị rõ
+  const relPoints: [number, number][] = opts.points.map((pt) => [pt.x - minX, pt.y - minY])
+  const pressures: number[] = opts.hasRealPressure ? opts.points.map((pt) => pt.p) : []
+  if (relPoints.length === 1) {
+    relPoints.push([0.5, 0.5])
+    if (opts.hasRealPressure) pressures.push(opts.points[0].p)
+  }
+
+  const now = Date.now()
+  const freedrawEl = {
+    id: crypto.randomUUID(),
+    type: 'freedraw',
+    x: minX,
+    y: minY,
+    width: Math.max(1, maxX - minX),
+    height: Math.max(1, maxY - minY),
+    angle: 0,
+    strokeColor: opts.strokeColor,
+    backgroundColor: 'transparent',
+    fillStyle: 'solid',
+    strokeWidth: opts.strokeWidth,
+    strokeStyle: opts.strokeStyle,
+    roughness: 0,
+    opacity: opts.opacity,
+    groupIds: [],
+    frameId: null,
+    index: null,
+    roundness: null,
+    seed: Math.floor(Math.random() * 1e9),
+    version: 1,
+    versionNonce: Math.floor(Math.random() * 1e9),
+    isDeleted: false,
+    boundElements: null,
+    updated: now,
+    link: null,
+    locked: false,
+    points: relPoints,
+    pressures,
+    simulatePressure: !opts.hasRealPressure,
+    lastCommittedPoint: null,
+  }
+
+  api.updateScene({
+    elements: [...api.getSceneElements(), freedrawEl] as never,
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+  })
   return true
 }

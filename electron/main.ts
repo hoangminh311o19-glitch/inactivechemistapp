@@ -10,6 +10,12 @@ import zlib from 'node:zlib'
 const DEV_URL = process.env.VITE_DEV_SERVER_URL
 const DIST = path.join(__dirname, '../dist')
 
+// Tối ưu độ trễ mực & tốc độ khung hình cho bảng vẽ điện tử (Stylus / Windows Ink)
+app.commandLine.appendSwitch('disable-frame-rate-limit')
+app.commandLine.appendSwitch('disable-gpu-vsync')
+app.commandLine.appendSwitch('enable-gpu-rasterization')
+app.commandLine.appendSwitch('enable-zero-copy')
+
 // Bản build chạy qua giao thức app:// thay vì file://: file:// coi mỗi file là một origin riêng
 // nên font (FontFace/fetch) bị chặn => Excalidraw rơi về CDN và mất font khi offline.
 protocol.registerSchemesAsPrivileged([

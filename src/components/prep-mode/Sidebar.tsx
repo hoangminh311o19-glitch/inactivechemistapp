@@ -1155,7 +1155,7 @@ export default function Sidebar() {
             )}
 
             <div className="mt-4 flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#B9C0BC]">Inactive Chemist v1.0.2</span>
+              <span className="text-[11px] text-[#B9C0BC]">Inactive Chemist v1.0.5</span>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => void handleCheckBackend()}
