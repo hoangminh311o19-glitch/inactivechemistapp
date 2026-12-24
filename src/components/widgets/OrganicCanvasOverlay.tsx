@@ -6,6 +6,7 @@ import {
   Eraser,
   Expand,
   FileCode2,
+  FileImage,
   FlipHorizontal2,
   FlipVertical2,
   Hash,
@@ -37,10 +38,10 @@ import {
   expandAbbreviation,
   expandAllAbbreviations,
   graphToMolfile,
-  parseMolfileToGraph,
   sliceBondFragments,
   type MsFragmentBadge,
 } from './organicReShiki'
+import { copyGraphForWord, pasteGraphFromSystemClipboard } from './wordClipboard'
 import {
   ACS_FONT_FAMILY,
   ACS_FONT_SIZE,
@@ -286,6 +287,8 @@ export default function OrganicCanvasOverlay() {
   const [showStereo, setShowStereo] = useState(true)
   const [showCompoundNums, setShowCompoundNums] = useState(false)
   const [molCopied, setMolCopied] = useState(false)
+  const [wordCopied, setWordCopied] = useState(false)
+  const [clipboardNotice, setClipboardNotice] = useState<string | null>(null)
 
   // Sửa nhãn nguyên tử trực tiếp trên canvas (Inline Atom Editor)
   const [inlineEdit, setInlineEdit] = useState<{ atomId: string; x: number; y: number; value: string } | null>(null)
@@ -446,28 +449,48 @@ export default function OrganicCanvasOverlay() {
     setTimeout(() => setMolCopied(false), 1500)
   }
 
-  const handlePasteFromClipboard = useCallback(async () => {
-    try {
-      const text = (await navigator.clipboard.readText()).trim()
-      if (!text) return
-      const parsed = text.includes('V2000')
-        ? parseMolfileToGraph(text, centerX, centerY)
-        : !/\s/.test(text) && text.length >= 2
-          ? parseSmilesToGraph(text, centerX, centerY)
-          : null
-      if (parsed && parsed.atoms.length > 0) {
-        const merged: OrgGraph = {
-          ...graph,
-          atoms: [...graph.atoms, ...parsed.atoms],
-          bonds: [...graph.bonds, ...parsed.bonds],
-        }
-        commit(merged)
-        setSelectedIds(new Set(parsed.atoms.map((a) => a.id)))
-      }
-    } catch {
-      // Clipboard không có quyền hoặc không phải text hóa học
+  const showNotice = useCallback((msg: string) => {
+    setClipboardNotice(msg)
+    setTimeout(() => setClipboardNotice((cur) => (cur === msg ? null : cur)), 2400)
+  }, [])
+
+  const handleCopyForWord = useCallback(async () => {
+    if (!hasContent) return
+    const ok = await copyGraphForWord(graph, renderOpts)
+    if (ok) {
+      setWordCopied(true)
+      setTimeout(() => setWordCopied(false), 1600)
+      showNotice('Đã copy ảnh chuẩn Word (dán vào Word, copy ngược lại vẫn sửa được)')
     }
-  }, [centerX, centerY, commit, graph])
+  }, [hasContent, graph, renderOpts, showNotice])
+
+  const handlePasteFromClipboard = useCallback(async () => {
+    const res = await pasteGraphFromSystemClipboard(centerX, centerY)
+    if (!res) return
+    const p = res.graph
+    const merged: OrgGraph = {
+      atoms: [...graph.atoms, ...p.atoms],
+      bonds: [...graph.bonds, ...p.bonds],
+      brackets: [...(graph.brackets ?? []), ...(p.brackets ?? [])],
+      reactionArrows: [...(graph.reactionArrows ?? []), ...(p.reactionArrows ?? [])],
+      plusSigns: [...(graph.plusSigns ?? []), ...(p.plusSigns ?? [])],
+      curvedArrows: [...(graph.curvedArrows ?? []), ...(p.curvedArrows ?? [])],
+    }
+    commit(merged)
+    setSelectedIds(new Set(p.atoms.map((a) => a.id)))
+    if (res.source === 'word-png') showNotice('Đã khôi phục hình vẽ có thể chỉnh sửa từ Word!')
+    else if (res.source === 'molfile') showNotice('Đã dán cấu trúc từ Molfile V2000')
+    else showNotice('Đã dán cấu trúc từ SMILES')
+  }, [centerX, centerY, commit, graph, showNotice])
+
+  // Khi chuyển sang cửa sổ khác (vd Word) rồi quay lại, xóa bộ đệm copy nội bộ để Ctrl+V đọc trực tiếp từ Word
+  useEffect(() => {
+    const onBlur = () => {
+      clipboardIds.current = new Set()
+    }
+    window.addEventListener('blur', onBlur)
+    return () => window.removeEventListener('blur', onBlur)
+  }, [])
 
   const commitInlineEdit = useCallback(() => {
     if (!inlineEdit) return
@@ -607,10 +630,18 @@ export default function OrganicCanvasOverlay() {
         return
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault()
+        void handleCopyForWord()
+        return
+      }
+
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
         e.preventDefault()
         clipboardIds.current =
           selectedIds.size > 0 ? new Set(selectedIds) : new Set(graph.atoms.map((a) => a.id))
+        // Đồng thời ghi PNG sửa được lên Windows Clipboard để bấm Ctrl+V thẳng vào Word
+        void handleCopyForWord()
         return
       }
 
@@ -834,6 +865,7 @@ export default function OrganicCanvasOverlay() {
     inlineEdit,
     ctxMenu,
     msResult,
+    handleCopyForWord,
     handlePasteFromClipboard,
   ])
 
@@ -2001,6 +2033,16 @@ export default function OrganicCanvasOverlay() {
           <div className="my-1 border-t border-slate-100" />
           <button
             onClick={() => {
+              void handleCopyForWord()
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left font-medium text-indigo-700 hover:bg-indigo-50"
+          >
+            <span>Copy ảnh cho Word (sửa được)</span>
+            <span className="text-[10px] text-indigo-400">Ctrl+C</span>
+          </button>
+          <button
+            onClick={() => {
               void handleCopySmiles()
               setCtxMenu(null)
             }}
@@ -2024,7 +2066,7 @@ export default function OrganicCanvasOverlay() {
             }}
             className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
           >
-            <span>Dán SMILES / Molfile</span>
+            <span>Dán từ Word / SMILES / Molfile</span>
             <span className="text-[10px] text-slate-400">Ctrl+Shift+V</span>
           </button>
         </div>
@@ -2141,6 +2183,9 @@ export default function OrganicCanvasOverlay() {
 
         <span className={sepV} />
 
+        <button onClick={() => void handleCopyForWord()} disabled={!hasContent} title="Copy ảnh PNG 300 DPI dán vào Word (copy từ Word dán lại app vẫn sửa được · Ctrl+C / Ctrl+Shift+C)" className={`flex items-center gap-1 text-[11px] font-medium ${actionBtn}`}>
+          {wordCopied ? <Check size={12} className="text-emerald-500" /> : <FileImage size={12} className="text-indigo-500" />} Word
+        </button>
         <button onClick={handleCopySmiles} disabled={!formulaInfo} title="Copy chuỗi SMILES" className={`flex items-center gap-1 text-[11px] ${actionBtn}`}>
           {smilesCopied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />} SMILES
         </button>
@@ -2389,6 +2434,11 @@ export default function OrganicCanvasOverlay() {
           </span>
         )}
 
+        {clipboardNotice && (
+          <span className="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
+            {clipboardNotice}
+          </span>
+        )}
         <div className="ml-1 flex items-center gap-1.5">
           {savedList.length > 0 && (
             <button
