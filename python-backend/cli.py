@@ -18,6 +18,11 @@ from typing import Any
 # Không để bất kỳ warning nào từ thư viện lọt sang stdout (stdout chỉ dành duy nhất cho JSON)
 warnings.filterwarnings("ignore")
 
+# Đảm bảo Python Embeddable (chế độ isolated với ._pth) luôn tìm thấy các module trong python-backend/
+_BACKEND_DIR = str(Path(__file__).resolve().parent)
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
+
 from config import BackendConfig, call_gemini_with_retry, load_config, safe_parse_llm_json
 from ocr_prompts import OCR_SYSTEM_PROMPT
 

@@ -2,7 +2,7 @@
   "name": "inactive-chemist",
   "productName": "Inactive Chemist",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Inactive Chemist — Ứng dụng Desktop dạy Hóa học (offline)",
   "author": "Inactive Chemist",
   "main": "dist-electron/main.js",
@@ -37,6 +37,20 @@
           "!.venv/**",
           "!**/__pycache__/**",
           "!**/*.pyc"
+        ]
+      },
+      {
+        "from": "python-embed",
+        "to": "python-embed",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/tests/**",
+          "!**/test/**",
+          "!Lib/site-packages/pip/**",
+          "!Lib/site-packages/pip-*.dist-info/**",
+          "!Scripts/**"
         ]
       }
     ],

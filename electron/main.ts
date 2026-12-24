@@ -263,6 +263,13 @@ app.whenReady().then(() => {
   const isWindowsStoreStub = (p: string) => p.toLowerCase().includes('windowsapps')
 
   const resolvePython = (): string | null => {
+    // 0. Ưu tiên tuyệt đối Python Embeddable được đóng gói sẵn cùng ứng dụng (không cần cài Python trên máy người dùng)
+    const embedRoot = app.isPackaged
+      ? path.join(process.resourcesPath, 'python-embed')
+      : path.join(app.getAppPath(), 'python-embed')
+    const embedPy = path.join(embedRoot, process.platform === 'win32' ? 'python.exe' : 'bin/python3')
+    if (fs.existsSync(embedPy)) return embedPy
+
     const venvPy = path.join(backendDir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     if (fs.existsSync(venvPy)) return venvPy
 
@@ -322,7 +329,12 @@ app.whenReady().then(() => {
         reject(new Error('PYTHON_UNAVAILABLE: Máy chưa cài đặt Python 3 (hoặc chưa cài thư viện Python cần thiết).'))
         return
       }
-      const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } as NodeJS.ProcessEnv
+      const env = {
+        ...process.env,
+        PYTHONIOENCODING: 'utf-8',
+        PYTHONUTF8: '1',
+        PYTHONNOUSERSITE: '1',
+      } as NodeJS.ProcessEnv
       if (apiKey?.trim()) env.GEMINI_API_KEY = apiKey.trim()
       if (model?.trim()) env.GEMINI_MODEL = model.trim()
 

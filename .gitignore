@@ -10,5 +10,6 @@ credentials.json
 token.json
 __pycache__/
 .venv/
+python-embed/
 .DS_Store
 Thumbs.db
