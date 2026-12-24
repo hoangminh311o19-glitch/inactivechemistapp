@@ -1,17 +1,175 @@
-import { FileText, FileUp, Plus, ScanText } from 'lucide-react'
+import { useState } from 'react'
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  FileText,
+  FileUp,
+  KeyRound,
+  ListChecks,
+  Loader2,
+  Plus,
+  ScanText,
+  Settings,
+  X,
+} from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
+import type { ExtractedAnswers } from '../widgets/wordClipboard'
 
 export default function Sidebar() {
   const pages = useAppStore((s) => s.pages)
   const currentPageId = useAppStore((s) => s.currentPageId)
+  const geminiApiKey = useAppStore((s) => s.geminiApiKey)
   const selectPage = useAppStore((s) => s.selectPage)
   const addPage = useAppStore((s) => s.addPage)
+  const addImportedPages = useAppStore((s) => s.addImportedPages)
+  const setGeminiApiKey = useAppStore((s) => s.setGeminiApiKey)
+
+  const [busy, setBusy] = useState<'pdf' | 'ocr' | 'ans' | null>(null)
+  const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string; filePath?: string } | null>(null)
+  const [answers, setAnswers] = useState<ExtractedAnswers | null>(null)
+  const [answersCopied, setAnswersCopied] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
+
+  const handleCheckBackend = async () => {
+    if (!window.desktop?.checkBackend) {
+      setBackendInfo({ ok: false, python: 'N/A', missing: ['Cần chạy trong Electron Desktop'] })
+      return
+    }
+    try {
+      const res = await window.desktop.checkBackend()
+      setBackendInfo({ ok: res.ok, python: res.python, missing: res.missing })
+    } catch (err) {
+      setBackendInfo({ ok: false, python: 'Lỗi', missing: [err instanceof Error ? err.message : String(err)] })
+    }
+  }
+
+  const handleImportPdf = async () => {
+    if (!window.desktop?.importPdf) {
+      setStatusMsg({ kind: 'err', text: 'Tính năng Import PDF yêu cầu chạy trong ứng dụng Electron Desktop.' })
+      return
+    }
+    setBusy('pdf')
+    setStatusMsg(null)
+    try {
+      const res = await window.desktop.importPdf({
+        extractAnswers: true,
+        useGemini: Boolean(geminiApiKey.trim()),
+        apiKey: geminiApiKey.trim() || undefined,
+      })
+      if (res.canceled) return
+      const imported = res.pages ?? []
+      if (imported.length > 0) {
+        addImportedPages(imported)
+        setStatusMsg({ kind: 'ok', text: `Đã cắt và nạp ${imported.length} trang/câu lên bảng.` })
+      } else {
+        setStatusMsg({ kind: 'err', text: 'Không tìm thấy nội dung trang nào trong PDF.' })
+      }
+      const ans = res.answers
+      if (ans && (ans.mcq.length > 0 || ans.true_false.length > 0 || ans.short_answer.length > 0)) {
+        setAnswers(ans)
+      }
+    } catch (err) {
+      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleOcrToWord = async () => {
+    if (!window.desktop?.ocrToWord) {
+      setStatusMsg({ kind: 'err', text: 'Tính năng OCR to Word yêu cầu chạy trong ứng dụng Electron Desktop.' })
+      return
+    }
+    if (!geminiApiKey.trim()) {
+      setShowSettings(true)
+      setStatusMsg({ kind: 'err', text: 'Vui lòng nhập GEMINI_API_KEY trong Cài đặt trước khi OCR.' })
+      return
+    }
+    setBusy('ocr')
+    setStatusMsg(null)
+    try {
+      const res = await window.desktop.ocrToWord({ apiKey: geminiApiKey.trim() })
+      if (res.canceled) return
+      setStatusMsg({
+        kind: 'ok',
+        text: `Đã xuất Word (${res.questionCount ?? 0} câu, ${res.figureCount ?? 0} hình).`,
+        filePath: res.outputPath,
+      })
+    } catch (err) {
+      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleExtractAnswers = async () => {
+    if (!window.desktop?.extractAnswers) {
+      setStatusMsg({ kind: 'err', text: 'Tính năng Bóc tách đáp án yêu cầu chạy trong ứng dụng Electron Desktop.' })
+      return
+    }
+    setBusy('ans')
+    setStatusMsg(null)
+    try {
+      const res = await window.desktop.extractAnswers({
+        useGemini: Boolean(geminiApiKey.trim()),
+        apiKey: geminiApiKey.trim() || undefined,
+      })
+      if (res.canceled) return
+      if (res.answers) {
+        setAnswers(res.answers)
+        const total =
+          res.answers.mcq.length + res.answers.true_false.length + res.answers.short_answer.length
+        setStatusMsg({ kind: 'ok', text: `Đã bóc tách ${total} mục đáp án.` })
+      }
+    } catch (err) {
+      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleCopyAnswers = async () => {
+    if (!answers) return
+    const lines: string[] = []
+    if (answers.mcq.length > 0) {
+      lines.push('PHẦN I (Trắc nghiệm):')
+      lines.push(answers.mcq.map((m) => `${m.question}: ${m.answer}`).join('  |  '))
+    }
+    if (answers.true_false.length > 0) {
+      lines.push('PHẦN II (Đúng/Sai):')
+      for (const tf of answers.true_false) {
+        lines.push(`${tf.question}: a-${tf.a}, b-${tf.b}, c-${tf.c}, d-${tf.d}`)
+      }
+    }
+    if (answers.short_answer.length > 0) {
+      lines.push('PHẦN III (Trả lời ngắn):')
+      lines.push(answers.short_answer.map((s) => `${s.question}: ${s.answer}`).join('  |  '))
+    }
+    await navigator.clipboard.writeText(lines.join('\n'))
+    setAnswersCopied(true)
+    setTimeout(() => setAnswersCopied(false), 1600)
+  }
 
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-slate-50">
-      <div className="px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-500">
-        Trang / Bài học
+      <div className="flex items-center justify-between px-4 py-3">
+        <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Trang / Bài học
+        </span>
+        <button
+          onClick={() => {
+            setShowSettings(true)
+            void handleCheckBackend()
+          }}
+          title="Cài đặt Gemini API Key & kiểm tra Python backend"
+          className="rounded p-1 text-slate-500 hover:bg-slate-200 hover:text-slate-800"
+        >
+          <Settings size={15} />
+        </button>
       </div>
+
       <ul className="flex-1 space-y-1 overflow-y-auto px-2">
         {pages.map((p) => (
           <li key={p.id}>
@@ -23,12 +181,38 @@ export default function Sidebar() {
                   : 'text-slate-700 hover:bg-slate-200'
               }`}
             >
-              <FileText size={16} />
-              {p.title}
+              <FileText size={16} className="shrink-0" />
+              <span className="truncate">{p.title}</span>
             </button>
           </li>
         ))}
       </ul>
+
+      {statusMsg && (
+        <div
+          className={`mx-3 mb-2 rounded-md border px-2.5 py-2 text-[11px] ${
+            statusMsg.kind === 'ok'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-1">
+            <span>{statusMsg.text}</span>
+            <button onClick={() => setStatusMsg(null)} className="shrink-0 opacity-60 hover:opacity-100">
+              <X size={12} />
+            </button>
+          </div>
+          {statusMsg.filePath && (
+            <button
+              onClick={() => void window.desktop?.openFile?.(statusMsg.filePath!)}
+              className="mt-1.5 inline-flex items-center gap-1 rounded bg-emerald-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-700"
+            >
+              <ExternalLink size={11} /> Mở file Word
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="space-y-2 border-t border-slate-200 p-3">
         <button
           onClick={addPage}
@@ -37,20 +221,178 @@ export default function Sidebar() {
           <Plus size={16} /> Thêm trang mới
         </button>
         <button
-          disabled
-          title="Sắp ra mắt"
-          className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-400"
+          onClick={() => void handleImportPdf()}
+          disabled={busy !== null}
+          title="Cắt từng câu hỏi từ PDF bằng PyMuPDF + chừa khoảng trắng giảng bài"
+          className="flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
         >
-          <FileUp size={16} /> Import PDF
+          {busy === 'pdf' ? <Loader2 size={16} className="animate-spin" /> : <FileUp size={16} />}
+          Import PDF
         </button>
         <button
-          disabled
-          title="Sắp ra mắt"
-          className="flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-400"
+          onClick={() => void handleOcrToWord()}
+          disabled={busy !== null}
+          title="OCR PDF/Ảnh sang Word (.docx) chuẩn Times New Roman 12pt + OMML Equation"
+          className="flex w-full items-center justify-center gap-2 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
         >
-          <ScanText size={16} /> OCR to Word
+          {busy === 'ocr' ? <Loader2 size={16} className="animate-spin" /> : <ScanText size={16} />}
+          OCR to Word (.docx)
+        </button>
+        <button
+          onClick={() => void handleExtractAnswers()}
+          disabled={busy !== null}
+          title="Bóc tách bảng đáp án (A/B/C/D, Đúng/Sai a-b-c-d, Trả lời ngắn)"
+          className="flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+        >
+          {busy === 'ans' ? <Loader2 size={14} className="animate-spin" /> : <ListChecks size={14} />}
+          Bóc tách đáp án
         </button>
       </div>
+
+      {/* Modal Cài đặt Gemini API Key & Trạng thái Python Backend */}
+      {showSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                <KeyRound size={16} className="text-indigo-600" /> Cài đặt Backend Python &amp; Gemini API
+              </span>
+              <button onClick={() => setShowSettings(false)} className="rounded p-1 hover:bg-slate-100">
+                <X size={16} />
+              </button>
+            </div>
+            <label className="block text-xs font-medium text-slate-700">Gemini API Key (chỉ lưu local trên máy)</label>
+            <input
+              type="password"
+              value={geminiApiKey}
+              onChange={(e) => setGeminiApiKey(e.target.value)}
+              placeholder="AIza..."
+              className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+            />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Dùng cho tính năng <strong>OCR to Word (.docx)</strong> và bóc tách đáp án thông minh. Import PDF cắt câu chạy 100% offline không cần key.
+            </p>
+
+            {backendInfo && (
+              <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+                <div className="font-medium text-slate-700">
+                  Python: <span className="font-mono">{backendInfo.python}</span>{' '}
+                  {backendInfo.ok ? (
+                    <span className="text-emerald-600">· Đủ thư viện</span>
+                  ) : (
+                    <span className="text-amber-600">· Thiếu thư viện</span>
+                  )}
+                </div>
+                {backendInfo.missing.length > 0 && (
+                  <div className="mt-1 text-[11px] text-slate-600">
+                    Thiếu: <span className="font-mono">{backendInfo.missing.join(', ')}</span>
+                    <div className="mt-1 rounded bg-slate-800 px-2 py-1 font-mono text-[10px] text-slate-100">
+                      pip install -r python-backend/requirements.txt
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={() => void handleCheckBackend()}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                Kiểm tra lại Python
+              </button>
+              <button
+                onClick={() => setShowSettings(false)}
+                className="rounded-md bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                Lưu &amp; Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal hiển thị kết quả Bóc tách Đáp án */}
+      {answers && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                <ListChecks size={16} className="text-indigo-600" /> Bảng đáp án đã bóc tách
+              </span>
+              <button onClick={() => setAnswers(null)} className="rounded p-1 hover:bg-slate-100">
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto text-xs">
+              {answers.mcq.length > 0 && (
+                <div>
+                  <div className="mb-1 font-semibold text-slate-700">Phần I — Trắc nghiệm ({answers.mcq.length} câu)</div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {answers.mcq.map((m, i) => (
+                      <div key={i} className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-center">
+                        <span className="text-slate-500">{m.question}: </span>
+                        <strong className="text-indigo-700">{m.answer}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {answers.true_false.length > 0 && (
+                <div>
+                  <div className="mb-1 font-semibold text-slate-700">Phần II — Đúng / Sai ({answers.true_false.length} câu)</div>
+                  <div className="space-y-1">
+                    {answers.true_false.map((tf, i) => (
+                      <div key={i} className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2.5 py-1">
+                        <strong className="text-slate-700">{tf.question}</strong>
+                        <span className="font-mono text-slate-700">
+                          a:{tf.a} · b:{tf.b} · c:{tf.c} · d:{tf.d}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {answers.short_answer.length > 0 && (
+                <div>
+                  <div className="mb-1 font-semibold text-slate-700">Phần III — Trả lời ngắn ({answers.short_answer.length} câu)</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {answers.short_answer.map((s, i) => (
+                      <div key={i} className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1">
+                        <span className="text-slate-500">{s.question}: </span>
+                        <strong className="text-emerald-700">{s.answer}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {answers.mcq.length === 0 && answers.true_false.length === 0 && answers.short_answer.length === 0 && (
+                <p className="py-6 text-center text-slate-400">Không tìm thấy bảng đáp án trong tài liệu này.</p>
+              )}
+            </div>
+
+            <div className="mt-3 flex justify-end gap-2 border-t border-slate-100 pt-2">
+              <button
+                onClick={() => void handleCopyAnswers()}
+                className="flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                {answersCopied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                Copy đáp án
+              </button>
+              <button
+                onClick={() => setAnswers(null)}
+                className="rounded-md bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   )
 }

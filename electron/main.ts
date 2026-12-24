@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, ipcMain, net, protocol } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -196,6 +197,96 @@ app.whenReady().then(() => {
 
     const text = await clipboard.readText().catch(() => '')
     return { pngList, svgList, text }
+  })
+
+  // ==================== PYTHON BACKEND (IMPORT PDF, OCR TO WORD, BÓC TÁCH ĐÁP ÁN) ====================
+  const backendDir = path.join(app.getAppPath(), 'python-backend')
+  const cliScript = path.join(backendDir, 'cli.py')
+
+  const resolvePython = () => {
+    const venvPy = path.join(backendDir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    if (fs.existsSync(venvPy)) return venvPy
+    return process.platform === 'win32' ? 'python' : 'python3'
+  }
+
+  const runPythonCli = (args: string[], apiKey?: string): Promise<Record<string, unknown>> =>
+    new Promise((resolve, reject) => {
+      const py = resolvePython()
+      const env = { ...process.env, PYTHONIOENCODING: 'utf-8' } as NodeJS.ProcessEnv
+      if (apiKey?.trim()) env.GEMINI_API_KEY = apiKey.trim()
+
+      const child = spawn(py, [cliScript, ...args], { cwd: backendDir, env })
+      const outChunks: Buffer[] = []
+      const errChunks: Buffer[] = []
+      child.stdout.on('data', (d) => outChunks.push(Buffer.from(d)))
+      child.stderr.on('data', (d) => errChunks.push(Buffer.from(d)))
+      child.on('error', (err) => reject(new Error(`Không chạy được Python (${py}): ${err.message}`)))
+      child.on('close', () => {
+        const stdout = Buffer.concat(outChunks).toString('utf8').trim()
+        const stderr = Buffer.concat(errChunks).toString('utf8').trim()
+        if (!stdout) {
+          reject(new Error(stderr || 'Python backend không trả về dữ liệu.'))
+          return
+        }
+        try {
+          const parsed = JSON.parse(stdout) as Record<string, unknown>
+          if (parsed.ok === false) reject(new Error(String(parsed.error || stderr || 'Lỗi Python backend')))
+          else resolve(parsed)
+        } catch {
+          reject(new Error(stderr || stdout.slice(0, 400)))
+        }
+      })
+    })
+
+  ipcMain.handle('backend:check', () => runPythonCli(['check']))
+
+  ipcMain.handle('backend:import-pdf', async (_ev, opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string }) => {
+    const picked = await dialog.showOpenDialog({
+      title: 'Chọn file PDF đề thi / bài giảng',
+      filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+      properties: ['openFile'],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+    const args = ['split-pdf', '--input', picked.filePaths[0]]
+    if (opts?.extractAnswers) args.push('--extract-answers')
+    if (opts?.useGemini) args.push('--use-gemini')
+    return runPythonCli(args, opts?.apiKey)
+  })
+
+  ipcMain.handle('backend:ocr-word', async (_ev, opts?: { apiKey?: string }) => {
+    const picked = await dialog.showOpenDialog({
+      title: 'Chọn file PDF hoặc ảnh đề thi để OCR sang Word (.docx)',
+      filters: [{ name: 'Đề thi (PDF / Ảnh)', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp'] }],
+      properties: ['openFile'],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+    const srcPath = picked.filePaths[0]
+    const defaultOut = srcPath.replace(/\.[^.]+$/, '') + '_OCR.docx'
+    const saved = await dialog.showSaveDialog({
+      title: 'Lưu file Word (.docx)',
+      defaultPath: defaultOut,
+      filters: [{ name: 'Microsoft Word', extensions: ['docx'] }],
+    })
+    if (saved.canceled || !saved.filePath) return { canceled: true }
+    const res = await runPythonCli(['ocr-docx', '--input', srcPath, '--output', saved.filePath], opts?.apiKey)
+    return res
+  })
+
+  ipcMain.handle('backend:extract-answers', async (_ev, opts?: { useGemini?: boolean; apiKey?: string }) => {
+    const picked = await dialog.showOpenDialog({
+      title: 'Chọn file PDF / ảnh cần bóc tách đáp án',
+      filters: [{ name: 'Đề thi / Bảng đáp án', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }],
+      properties: ['openFile'],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+    const args = ['extract-answers', '--input', picked.filePaths[0]]
+    if (opts?.useGemini) args.push('--use-gemini')
+    return runPythonCli(args, opts?.apiKey)
+  })
+
+  ipcMain.handle('backend:open-file', async (_ev, filePath: string) => {
+    if (!filePath) return ''
+    return shell.openPath(filePath)
   })
 
   createWindow()

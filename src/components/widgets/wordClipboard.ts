@@ -13,12 +13,46 @@ import { parseSmilesToGraph } from './smilesParser'
 const PNG_SIG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const CHUNK_KEYWORD = 'ChemTeacherGraph'
 
+export interface ImportedBoardPage {
+  title: string
+  pageNumber: number
+  dataURL: string
+  width: number
+  height: number
+}
+
+export interface ExtractedAnswers {
+  mcq: { question: string; answer: string }[]
+  true_false: { question: string; a: string; b: string; c: string; d: string }[]
+  short_answer: { question: string; answer: string }[]
+}
+
 declare global {
   interface Window {
     desktop?: {
       platform: string
       writeChemWord?: (payload: { pngBytes: Uint8Array; svgText: string; html: string }) => Promise<boolean>
       readChemClipboard?: () => Promise<{ pngList: Uint8Array[]; svgList: string[]; text: string }>
+      checkBackend?: () => Promise<{ ok: boolean; python: string; packages: Record<string, boolean>; missing: string[] }>
+      importPdf?: (opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string }) => Promise<{
+        canceled?: boolean
+        ok?: boolean
+        pages?: ImportedBoardPage[]
+        answers?: ExtractedAnswers
+      }>
+      ocrToWord?: (opts?: { apiKey?: string }) => Promise<{
+        canceled?: boolean
+        ok?: boolean
+        outputPath?: string
+        questionCount?: number
+        figureCount?: number
+      }>
+      extractAnswers?: (opts?: { useGemini?: boolean; apiKey?: string }) => Promise<{
+        canceled?: boolean
+        ok?: boolean
+        answers?: ExtractedAnswers
+      }>
+      openFile?: (filePath: string) => Promise<string>
     }
   }
 }

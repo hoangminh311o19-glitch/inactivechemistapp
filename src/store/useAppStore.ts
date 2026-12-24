@@ -35,6 +35,7 @@ interface AppState {
   pages: Page[]
   currentPageId: string
   widget: WidgetId | null
+  geminiApiKey: string
 
   toggleWidget: (id: WidgetId) => void
   closeWidget: () => void
@@ -43,7 +44,9 @@ interface AppState {
   setBackground: (bg: Background) => void
   toggleBackground: () => void
   toggleFrame169: () => void
+  setGeminiApiKey: (key: string) => void
   addPage: () => void
+  addImportedPages: (items: { title: string; dataURL: string; width: number; height: number }[]) => void
   selectPage: (id: string) => void
   stepPage: (delta: 1 | -1) => void
   saveScene: (id: string, scene: PageScene) => void
@@ -67,6 +70,7 @@ export const useAppStore = create<AppState>()(
       pages: [firstPage],
       currentPageId: firstPage.id,
       widget: null,
+      geminiApiKey: '',
 
       toggleWidget: (id) => set({ widget: get().widget === id ? null : id }),
       closeWidget: () => set({ widget: null }),
@@ -76,10 +80,68 @@ export const useAppStore = create<AppState>()(
       toggleBackground: () =>
         set({ background: get().background === 'white' ? 'chalkboard' : 'white' }),
       toggleFrame169: () => set({ showFrame169: !get().showFrame169 }),
+      setGeminiApiKey: (geminiApiKey) => set({ geminiApiKey }),
 
       addPage: () => {
         const page = newPage(get().pages.length + 1)
         set({ pages: [...get().pages, page], currentPageId: page.id })
+      },
+      addImportedPages: (items) => {
+        if (items.length === 0) return
+        const created: Page[] = items.map((item) => {
+          const fileId = crypto.randomUUID()
+          const maxW = 920
+          const scale = item.width > maxW ? maxW / item.width : 1
+          const w = Math.round(item.width * scale)
+          const h = Math.round(item.height * scale)
+          const now = Date.now()
+          const imgEl = {
+            id: crypto.randomUUID(),
+            type: 'image',
+            x: 80,
+            y: 40,
+            width: w,
+            height: h,
+            angle: 0,
+            strokeColor: 'transparent',
+            backgroundColor: 'transparent',
+            fillStyle: 'solid',
+            strokeWidth: 1,
+            strokeStyle: 'solid',
+            roughness: 0,
+            opacity: 100,
+            groupIds: [],
+            frameId: null,
+            roundness: null,
+            seed: Math.floor(Math.random() * 1e9),
+            version: 1,
+            versionNonce: Math.floor(Math.random() * 1e9),
+            isDeleted: false,
+            boundElements: null,
+            updated: now,
+            link: null,
+            locked: false,
+            fileId,
+            status: 'saved',
+            scale: [1, 1],
+          }
+          return {
+            id: crypto.randomUUID(),
+            title: item.title,
+            scene: {
+              elements: [imgEl],
+              files: {
+                [fileId]: {
+                  id: fileId,
+                  dataURL: item.dataURL,
+                  mimeType: 'image/png',
+                  created: now,
+                },
+              },
+            },
+          }
+        })
+        set({ pages: [...get().pages, ...created], currentPageId: created[0].id })
       },
       selectPage: (currentPageId) => set({ currentPageId }),
       stepPage: (delta) => {
@@ -106,6 +168,7 @@ export const useAppStore = create<AppState>()(
         pages: s.pages,
         currentPageId: s.currentPageId,
         background: s.background,
+        geminiApiKey: s.geminiApiKey,
       }),
     },
   ),
