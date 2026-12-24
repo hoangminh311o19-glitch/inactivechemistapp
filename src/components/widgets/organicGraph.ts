@@ -8,6 +8,12 @@ export interface OrgAtom {
   y: number
   /** Rỗng = nguyên tử C ẩn theo công thức khung carbon */
   label: string
+  /** Điện tích hình thức (-2..+2), mặc định 0 */
+  charge?: number
+  /** Gốc tự do (1 electron độc thân •) */
+  radical?: boolean
+  /** Số cặp electron tự do (0..3, vẽ dạng cặp chấm :) */
+  lonePairs?: number
 }
 
 export interface OrgBond {
@@ -179,10 +185,252 @@ export function addRing(graph: OrgGraph, sides: number, cx: number, cy: number, 
   return next
 }
 
+/**
+ * Học từ ReShiki (`rings.rs`): ghép vòng n cạnh chung cạnh với một liên kết có sẵn (fused ring, vd Naphtalen).
+ * Tự đặt vòng về phía ngoài vòng hiện hữu và căn pha liên kết đôi Kekulé không gây vượt hóa trị 4.
+ */
+export function fuseRingOnBond(graph: OrgGraph, bondId: string, sides: number, aromatic = false): OrgGraph {
+  const bond = graph.bonds.find((b) => b.id === bondId)
+  if (!bond) return graph
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+  const a1 = atomMap.get(bond.from)
+  const a2 = atomMap.get(bond.to)
+  if (!a1 || !a2) return graph
+
+  const dx = a2.x - a1.x
+  const dy = a2.y - a1.y
+  const len = Math.hypot(dx, dy) || BOND_LEN
+  const ux = dx / len
+  const uy = dy / len
+  const nx = -uy
+  const ny = ux
+
+  // Nếu liên kết đã thuộc 1 vòng -> ghép ra phía đối diện tâm vòng đó
+  let side = -ringInteriorSide(graph, bond, nx, ny)
+  if (side === 0) {
+    // Liên kết mạch hở -> ghép về phía đối diện trung bình các láng giềng
+    let sumDot = 0
+    const mx = (a1.x + a2.x) / 2
+    const my = (a1.y + a2.y) / 2
+    for (const b of graph.bonds) {
+      if (b.id === bond.id) continue
+      const otherId =
+        b.from === a1.id || b.from === a2.id
+          ? b.to
+          : b.to === a1.id || b.to === a2.id
+            ? b.from
+            : null
+      if (!otherId) continue
+      const o = atomMap.get(otherId)
+      if (o) sumDot += (o.x - mx) * nx + (o.y - my) * ny
+    }
+    side = sumDot > 0 ? -1 : 1
+  }
+
+  const apothem = (len / 2) / Math.tan(Math.PI / sides)
+  const cx = (a1.x + a2.x) / 2 + side * nx * apothem
+  const cy = (a1.y + a2.y) / 2 + side * ny * apothem
+  const r = (len / 2) / Math.sin(Math.PI / sides)
+
+  const ang1 = Math.atan2(a1.y - cy, a1.x - cx)
+  const ang2 = Math.atan2(a2.y - cy, a2.x - cx)
+  const step = (2 * Math.PI) / sides
+  // Xác định chiều quay từ a1 -> a2; các đỉnh mới đi theo chiều ngược lại từ a2 -> ... -> a1
+  const diff = Math.atan2(Math.sin(ang2 - ang1), Math.cos(ang2 - ang1))
+  const dir = diff >= 0 ? 1 : -1
+
+  const nextAtoms = [...graph.atoms]
+  const ringIds: string[] = [a1.id, a2.id]
+  for (let k = 1; k <= sides - 2; k++) {
+    const ang = ang2 + dir * step * k
+    const x = Math.round(cx + Math.cos(ang) * r)
+    const y = Math.round(cy + Math.sin(ang) * r)
+    const hit = nextAtoms.find((a) => dist(a.x, a.y, x, y) < 10)
+    if (hit) {
+      ringIds.push(hit.id)
+    } else {
+      const id = uid()
+      nextAtoms.push({ id, x, y, label: '' })
+      ringIds.push(id)
+    }
+  }
+
+  // Kiểm tra 2 đỉnh chung đã có liên kết đôi nào chưa để chọn pha Kekulé hợp lệ
+  const hasDoubleAt = (id: string) => graph.bonds.some((b) => b.type === 'double' && (b.from === id || b.to === id))
+  const sharedIsDouble = bond.type === 'double' || (hasDoubleAt(a1.id) && hasDoubleAt(a2.id))
+
+  let next: OrgGraph = { atoms: nextAtoms, bonds: [...graph.bonds] }
+  // Nối các cạnh mới (bỏ qua cạnh 0 vì là cạnh chung a1-a2 đã tồn tại)
+  for (let i = 1; i < sides; i++) {
+    const u = ringIds[i]
+    const v = ringIds[(i + 1) % sides]
+    let type: BondType = 'single'
+    if (aromatic) {
+      if (sharedIsDouble) {
+        // Cạnh 1 và cạnh (sides-1) kề cạnh chung phải là đơn; các cạnh xen kẽ là đôi (vd cạnh 2, 4 của lục giác)
+        if (i % 2 === 0 && i !== sides - 1) type = 'double'
+      } else {
+        if (i % 2 === 1 && !hasDoubleAt(u) && !hasDoubleAt(v)) type = 'double'
+      }
+    }
+    next = addOrUpdateBond(next, u, v, type)
+  }
+  return next
+}
+
+/**
+ * Vòng ghế Cyclohexane 2D theo đúng bộ góc đối xứng tâm của ReShiki (`rings.rs`):
+ * [60°, 195°, 165°, 240°, 15°] và cạnh khép 345° với chiều dài chuẩn BOND_LEN.
+ */
+export function addChairRing(graph: OrgGraph, cx: number, cy: number): OrgGraph {
+  const pts: { x: number; y: number }[] = [{ x: 0, y: 0 }]
+  let curX = 0
+  let curY = 0
+  for (const deg of [60, 195, 165, 240, 15]) {
+    const rad = (deg * Math.PI) / 180
+    curX += BOND_LEN * Math.cos(rad)
+    curY += BOND_LEN * Math.sin(rad)
+    pts.push({ x: curX, y: curY })
+  }
+  const avgX = pts.reduce((s, p) => s + p.x, 0) / pts.length
+  const avgY = pts.reduce((s, p) => s + p.y, 0) / pts.length
+
+  const nextAtoms = [...graph.atoms]
+  const ids: string[] = []
+  for (const p of pts) {
+    const x = Math.round(cx + p.x - avgX)
+    const y = Math.round(cy + p.y - avgY)
+    const hit = nextAtoms.find((a) => dist(a.x, a.y, x, y) < 10)
+    if (hit) {
+      ids.push(hit.id)
+    } else {
+      const id = uid()
+      nextAtoms.push({ id, x, y, label: '' })
+      ids.push(id)
+    }
+  }
+
+  let next: OrgGraph = { atoms: nextAtoms, bonds: [...graph.bonds] }
+  for (let i = 0; i < ids.length; i++) {
+    next = addOrUpdateBond(next, ids[i], ids[(i + 1) % ids.length], 'single')
+  }
+  return next
+}
+
+/**
+ * Học từ ReShiki (`chains.rs` -> `straight`): tính dãy tọa độ mạch carbon zigzag 120°
+ * theo trục kéo chuột (bắt góc 15°), trả về mảng (count + 1) điểm.
+ */
+export function computeZigzagChain(
+  startX: number,
+  startY: number,
+  cursorX: number,
+  cursorY: number,
+  flip = false,
+): { x: number; y: number }[] {
+  const halfTurn = Math.PI / 6 // 30° => góc giữa 2 liên kết là 120°
+  const advance = BOND_LEN * Math.cos(halfTurn)
+  const d = dist(startX, startY, cursorX, cursorY)
+  const count = Math.max(1, Math.min(30, Math.round(d / advance)))
+  const rawAxis = Math.atan2(cursorY - startY, cursorX - startX)
+  const step = Math.PI / 12 // 15°
+  const axis = Math.round(rawAxis / step) * step
+  const side = flip ? 1 : -1
+
+  const pts: { x: number; y: number }[] = [{ x: Math.round(startX), y: Math.round(startY) }]
+  let x = startX
+  let y = startY
+  for (let i = 0; i < count; i++) {
+    const ang = axis + (i % 2 === 0 ? side * halfTurn : -side * halfTurn)
+    x += BOND_LEN * Math.cos(ang)
+    y += BOND_LEN * Math.sin(ang)
+    pts.push({ x: Math.round(x), y: Math.round(y) })
+  }
+  return pts
+}
+
+/** Nối toàn bộ dãy điểm mạch carbon vào đồ thị trong 1 bước, tự bắt dính đỉnh cũ (<10px). */
+export function addChainPoints(
+  graph: OrgGraph,
+  points: { x: number; y: number }[],
+  startAtomId: string | null = null,
+): OrgGraph {
+  if (points.length < 2) return graph
+  const nextAtoms = [...graph.atoms]
+  const ids: string[] = []
+
+  for (let i = 0; i < points.length; i++) {
+    if (i === 0 && startAtomId && nextAtoms.some((a) => a.id === startAtomId)) {
+      ids.push(startAtomId)
+      continue
+    }
+    const p = points[i]
+    const hit = nextAtoms.find((a) => dist(a.x, a.y, p.x, p.y) < 10)
+    if (hit) {
+      ids.push(hit.id)
+    } else {
+      const id = uid()
+      nextAtoms.push({ id, x: p.x, y: p.y, label: '' })
+      ids.push(id)
+    }
+  }
+
+  let next: OrgGraph = { atoms: nextAtoms, bonds: [...graph.bonds] }
+  for (let i = 0; i < ids.length - 1; i++) {
+    next = addOrUpdateBond(next, ids[i], ids[i + 1], 'single')
+  }
+  return next
+}
+
 export function deleteAtom(graph: OrgGraph, atomId: string): OrgGraph {
   return {
     atoms: graph.atoms.filter((a) => a.id !== atomId),
     bonds: graph.bonds.filter((b) => b.from !== atomId && b.to !== atomId),
+  }
+}
+
+export function deleteAtoms(graph: OrgGraph, atomIds: Set<string>): OrgGraph {
+  return {
+    atoms: graph.atoms.filter((a) => !atomIds.has(a.id)),
+    bonds: graph.bonds.filter((b) => !atomIds.has(b.from) && !atomIds.has(b.to)),
+  }
+}
+
+/**
+ * Học từ ReShiki (`editing.rs`): xoay hoặc lật ngang/dọc nhóm nguyên tử đang chọn
+ * (hoặc toàn bộ phân tử nếu chưa chọn đỉnh nào). Nhãn OH↔HO tự đảo chiều theo auto-orient.
+ */
+export function transformAtoms(
+  graph: OrgGraph,
+  selectedIds: Set<string>,
+  kind: 'rotate30' | 'flipH' | 'flipV',
+): OrgGraph {
+  if (graph.atoms.length === 0) return graph
+  const targets = selectedIds.size > 0 ? graph.atoms.filter((a) => selectedIds.has(a.id)) : graph.atoms
+  if (targets.length === 0) return graph
+
+  const targetSet = new Set(targets.map((a) => a.id))
+  const cx = targets.reduce((s, a) => s + a.x, 0) / targets.length
+  const cy = targets.reduce((s, a) => s + a.y, 0) / targets.length
+
+  const rad = Math.PI / 6 // 30°
+  const cos = Math.cos(rad)
+  const sin = Math.sin(rad)
+
+  return {
+    ...graph,
+    atoms: graph.atoms.map((a) => {
+      if (!targetSet.has(a.id)) return a
+      if (kind === 'flipH') return { ...a, x: Math.round(2 * cx - a.x) }
+      if (kind === 'flipV') return { ...a, y: Math.round(2 * cy - a.y) }
+      const rx = a.x - cx
+      const ry = a.y - cy
+      return {
+        ...a,
+        x: Math.round(cx + rx * cos - ry * sin),
+        y: Math.round(cy + rx * sin + ry * cos),
+      }
+    }),
   }
 }
 
@@ -419,7 +667,7 @@ export function trimBondEnds(
 }
 
 /** Tìm hướng tâm vòng nhỏ nhất (3–8 cạnh) chứa liên kết `bond` (trả về +1/-1 theo pháp tuyến, hoặc 0 nếu không nằm trong vòng). */
-function ringInteriorSide(graph: OrgGraph, bond: OrgBond, nx: number, ny: number): number {
+export function ringInteriorSide(graph: OrgGraph, bond: OrgBond, nx: number, ny: number): number {
   const adj = new Map<string, string[]>()
   for (const b of graph.bonds) {
     if (b.id === bond.id) continue
@@ -566,6 +814,84 @@ export function computeBondGeometry(
   return { lines }
 }
 
+/** Định dạng điện tích hình thức để hiển thị góc trên-phải (Times New Roman). */
+export function formatCharge(charge: number): string {
+  if (charge === 0) return ''
+  if (charge === 1) return '+'
+  if (charge === -1) return '−'
+  return charge > 0 ? `${charge}+` : `${Math.abs(charge)}−`
+}
+
+export interface AtomMarksLayout {
+  chargeText: string
+  chargeX: number
+  chargeY: number
+  dots: { x: number; y: number; r: number }[]
+}
+
+/** Tính tọa độ vẽ điện tích hình thức, gốc tự do (•) và cặp electron tự do (:) quanh nguyên tử. */
+export function layoutAtomMarks(
+  graph: OrgGraph,
+  atom: OrgAtom,
+  lbl: AtomLabelLayout | null,
+): AtomMarksLayout | null {
+  const charge = atom.charge ?? 0
+  const radical = !!atom.radical
+  const lonePairs = atom.lonePairs ?? 0
+  if (charge === 0 && !radical && lonePairs === 0) return null
+
+  const chargeText = formatCharge(charge)
+  const chargeX = lbl ? lbl.boxRight + 2 : atom.x + 8
+  const chargeY = lbl ? lbl.boxTop + 5 : atom.y - 6
+
+  const dots: { x: number; y: number; r: number }[] = []
+  if (radical || lonePairs > 0) {
+    const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+    const usedAngles: number[] = []
+    for (const b of graph.bonds) {
+      const otherId = b.from === atom.id ? b.to : b.to === atom.id ? b.from : null
+      if (!otherId) continue
+      const o = atomMap.get(otherId)
+      if (o) usedAngles.push(Math.atan2(o.y - atom.y, o.x - atom.x))
+    }
+
+    // Chọn các hướng trống (ưu tiên trên, phải, dưới, trái) để đặt cặp e / gốc tự do không đụng liên kết
+    const candidates = [-Math.PI / 2, 0, Math.PI / 2, Math.PI, -Math.PI / 4, (3 * Math.PI) / 4]
+    const openDirs = candidates
+      .map((ang) => {
+        let minSep = Math.PI
+        for (const u of usedAngles) {
+          let d = Math.abs(ang - u) % (2 * Math.PI)
+          if (d > Math.PI) d = 2 * Math.PI - d
+          if (d < minSep) minSep = d
+        }
+        return { ang, minSep }
+      })
+      .sort((a, b) => b.minSep - a.minSep)
+
+    const radius = lbl ? 15.5 : 12
+    let dirIdx = 0
+
+    if (radical && openDirs[dirIdx]) {
+      const a = openDirs[dirIdx++].ang
+      dots.push({ x: atom.x + Math.cos(a) * radius, y: atom.y + Math.sin(a) * radius, r: 2.3 })
+    }
+
+    for (let p = 0; p < Math.min(lonePairs, 3); p++) {
+      const slot = openDirs[dirIdx++]
+      if (!slot) break
+      const a = slot.ang
+      const cx = atom.x + Math.cos(a) * radius
+      const cy = atom.y + Math.sin(a) * radius
+      const tx = -Math.sin(a) * 2.8
+      const ty = Math.cos(a) * 2.8
+      dots.push({ x: cx + tx, y: cy + ty, r: 1.7 }, { x: cx - tx, y: cy - ty, r: 1.7 })
+    }
+  }
+
+  return { chargeText, chargeX, chargeY, dots }
+}
+
 /** Xuất đồ thị thành SVG vector chuẩn ACS Document 1996 + ChemDraw label anchor, font Times New Roman. */
 export function exportOrganicSvg(
   graph: OrgGraph,
@@ -574,6 +900,9 @@ export function exportOrganicSvg(
   if (graph.atoms.length === 0) return null
   const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
   const labels = new Map<string, AtomLabelLayout | null>(graph.atoms.map((a) => [a.id, layoutAtomLabel(graph, a)]))
+  const marks = new Map<string, AtomMarksLayout | null>(
+    graph.atoms.map((a) => [a.id, layoutAtomMarks(graph, a, labels.get(a.id) ?? null)]),
+  )
 
   let minX = Infinity
   let minY = Infinity
@@ -581,6 +910,7 @@ export function exportOrganicSvg(
   let maxY = -Infinity
   for (const a of graph.atoms) {
     const lbl = labels.get(a.id)
+    const mk = marks.get(a.id)
     if (lbl) {
       minX = Math.min(minX, lbl.boxLeft)
       maxX = Math.max(maxX, lbl.boxRight)
@@ -591,6 +921,18 @@ export function exportOrganicSvg(
       maxX = Math.max(maxX, a.x + 6)
       minY = Math.min(minY, a.y - 6)
       maxY = Math.max(maxY, a.y + 6)
+    }
+    if (mk) {
+      if (mk.chargeText) {
+        maxX = Math.max(maxX, mk.chargeX + mk.chargeText.length * 10)
+        minY = Math.min(minY, mk.chargeY - 12)
+      }
+      for (const d of mk.dots) {
+        minX = Math.min(minX, d.x - d.r - 2)
+        maxX = Math.max(maxX, d.x + d.r + 2)
+        minY = Math.min(minY, d.y - d.r - 2)
+        maxY = Math.max(maxY, d.y + d.r + 2)
+      }
     }
   }
 
@@ -614,10 +956,22 @@ export function exportOrganicSvg(
 
   for (const a of graph.atoms) {
     const lbl = labels.get(a.id)
-    if (!lbl) continue
-    parts.push(
-      `<text x="${lbl.textX.toFixed(1)}" y="${lbl.baselineY.toFixed(1)}" text-anchor="${lbl.textAnchor}" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${color}" stroke="none">${escapeXml(lbl.text)}</text>`,
-    )
+    if (lbl) {
+      parts.push(
+        `<text x="${lbl.textX.toFixed(1)}" y="${lbl.baselineY.toFixed(1)}" text-anchor="${lbl.textAnchor}" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${color}" stroke="none">${escapeXml(lbl.text)}</text>`,
+      )
+    }
+    const mk = marks.get(a.id)
+    if (mk) {
+      if (mk.chargeText) {
+        parts.push(
+          `<text x="${mk.chargeX.toFixed(1)}" y="${mk.chargeY.toFixed(1)}" text-anchor="start" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" font-weight="600" fill="${color}" stroke="none">${escapeXml(mk.chargeText)}</text>`,
+        )
+      }
+      for (const d of mk.dots) {
+        parts.push(`<circle cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="${d.r}" fill="${color}" stroke="none"/>`)
+      }
+    }
   }
 
   const svg =
@@ -724,7 +1078,17 @@ function bondOrder(type: BondType): number {
   return 1
 }
 
-/** Phân tích đồ thị phân tử (tính cả H ẩn theo hóa trị chuẩn + tách nhãn nhóm chức). */
+/** Tính hóa trị hiệu dụng sau khi xét điện tích hình thức và gốc tự do. */
+function adjustedValence(sym: string, base: number, charge: number, radical: boolean): number {
+  let v = base
+  if (sym === 'C' || sym === 'Si') v = base - Math.abs(charge)
+  else if (sym === 'N' || sym === 'P' || sym === 'O' || sym === 'S') v = base + charge
+  else v = base - Math.abs(charge)
+  if (radical) v -= 1
+  return Math.max(0, v)
+}
+
+/** Phân tích đồ thị phân tử (tính cả H ẩn theo hóa trị chuẩn + điện tích/gốc tự do + tách nhãn nhóm chức). */
 export function analyzeFormula(graph: OrgGraph): FormulaAnalysis | null {
   if (graph.atoms.length === 0) return null
 
@@ -740,11 +1104,17 @@ export function analyzeFormula(graph: OrgGraph): FormulaAnalysis | null {
     if (n > 0) counts[el] = (counts[el] ?? 0) + n
   }
 
+  let totalCharge = 0
   for (const a of graph.atoms) {
     const used = orderSum.get(a.id) ?? 0
+    const charge = a.charge ?? 0
+    const radical = !!a.radical
+    totalCharge += charge
+
     if (!a.label.trim()) {
       add('C', 1)
-      add('H', Math.max(0, 4 - used))
+      const eff = adjustedValence('C', 4, charge, radical)
+      add('H', Math.max(0, eff - used))
       continue
     }
 
@@ -752,11 +1122,11 @@ export function analyzeFormula(graph: OrgGraph): FormulaAnalysis | null {
     const keys = Object.keys(parsed)
     for (const [el, cnt] of Object.entries(parsed)) add(el, cnt)
 
-    // Nếu nhãn chỉ là 1 ký hiệu nguyên tố đơn lẻ (vd "O", "N", "Cl", "C") -> tự cộng H ẩn theo hóa trị chuẩn.
-    // Nhãn nhóm chức nhiều nguyên tử (OH, NH₂, CH₃, COOH, CHO, NO₂, SO₃H...) đã ghi rõ H nên không cộng thêm.
+    // Nếu nhãn chỉ là 1 ký hiệu nguyên tố đơn lẻ (vd "O", "N", "Cl", "C") -> tự cộng H ẩn theo hóa trị hiệu dụng.
     if (keys.length === 1 && parsed[keys[0]] === 1 && keys[0] in STANDARD_VALENCE) {
-      const val = STANDARD_VALENCE[keys[0]]
-      add('H', Math.max(0, val - used))
+      const sym = keys[0]
+      const eff = adjustedValence(sym, STANDARD_VALENCE[sym], charge, radical)
+      add('H', Math.max(0, eff - used))
     }
   }
 
@@ -772,8 +1142,19 @@ export function analyzeFormula(graph: OrgGraph): FormulaAnalysis | null {
       ]
     : elements.sort()
 
+  const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹'
+  const chargeSuffix =
+    totalCharge === 0
+      ? ''
+      : totalCharge === 1
+        ? '⁺'
+        : totalCharge === -1
+          ? '⁻'
+          : String(Math.abs(totalCharge)).replace(/\d/g, (d) => SUP_DIGITS[+d]) + (totalCharge > 0 ? '⁺' : '⁻')
+
   const formula = ordered.map((e) => (counts[e] === 1 ? e : `${e}${counts[e]}`)).join('')
-  const formulaUnicode = ordered.map((e) => (counts[e] === 1 ? e : `${e}${toSubscript(counts[e])}`)).join('')
+  const formulaUnicode =
+    ordered.map((e) => (counts[e] === 1 ? e : `${e}${toSubscript(counts[e])}`)).join('') + chargeSuffix
 
   let rawMw = 0
   for (const [el, cnt] of Object.entries(counts)) {
@@ -786,4 +1167,146 @@ export function analyzeFormula(graph: OrgGraph): FormulaAnalysis | null {
     mw: Math.round(rawMw * 100) / 100,
     counts,
   }
+}
+
+/* ==================== CẢNH BÁO SAI HÓA TRỊ & DUỖI THẲNG ANKIN ==================== */
+
+/** Hóa trị tối đa cho cảnh báo đỏ (tính theo hóa trị cao nhất phổ biến trong hóa hữu cơ). */
+const MAX_VALENCE: Record<string, number> = {
+  C: 4,
+  Si: 4,
+  N: 3,
+  P: 5,
+  O: 2,
+  S: 6,
+  F: 1,
+  Cl: 1,
+  Br: 1,
+  I: 1,
+  H: 1,
+  B: 3,
+}
+
+const MONOVALENT_GROUPS = new Set([
+  'OH', 'HO', 'NH₂', 'H₂N', 'SH', 'HS', 'CH₃', 'H₃C', 'CH₂OH', 'HOCH₂',
+  'COOH', 'HOOC', 'CHO', 'OHC', 'NO₂', 'O₂N', 'SO₃H', 'HO₃S', 'CN', 'NC',
+  'OCH₃', 'H₃CO', 'C₂H₅', 'H₅C₂', 'COOCH₃', 'H₃COOC', 'CONH₂', 'H₂NOC', 'CH₂NH₂', 'H₂NCH₂',
+])
+
+const DIVALENT_GROUPS = new Set(['NH', 'HN', 'CH₂', 'H₂C'])
+
+/** Kiểm tra các nguyên tử / nhóm chức vượt hóa trị chuẩn. Trả về Map<atomId, thông báo>. */
+export function findValenceErrors(graph: OrgGraph): Map<string, string> {
+  const orderSum = new Map<string, number>()
+  for (const b of graph.bonds) {
+    const o = bondOrder(b.type)
+    orderSum.set(b.from, (orderSum.get(b.from) ?? 0) + o)
+    orderSum.set(b.to, (orderSum.get(b.to) ?? 0) + o)
+  }
+
+  const errors = new Map<string, string>()
+  for (const a of graph.atoms) {
+    const used = orderSum.get(a.id) ?? 0
+    const charge = a.charge ?? 0
+    const radical = !!a.radical
+    const raw = a.label.trim()
+    if (!raw) {
+      const maxC = adjustedValence('C', 4, charge, radical)
+      if (used > maxC) errors.set(a.id, `C vượt hóa trị ${maxC} (hiện có ${used} liên kết)`)
+      continue
+    }
+    if (MONOVALENT_GROUPS.has(raw)) {
+      if (used > 1) errors.set(a.id, `Nhóm ${raw} hóa trị 1 (hiện có ${used} liên kết)`)
+      continue
+    }
+    if (DIVALENT_GROUPS.has(raw)) {
+      if (used > 2) errors.set(a.id, `Nhóm ${raw} hóa trị 2 (hiện có ${used} liên kết)`)
+      continue
+    }
+    if (raw in MAX_VALENCE) {
+      const maxV = adjustedValence(raw, MAX_VALENCE[raw], charge, radical)
+      if (used > maxV) errors.set(a.id, `${raw} vượt hóa trị ${maxV} (hiện có ${used} liên kết)`)
+    }
+  }
+  return errors
+}
+
+/**
+ * Học từ ReShiki (`finish_triple_edit`): khi đổi 1 liên kết ngoài vòng sang liên kết ba (C≡C),
+ * tự động xoay nhánh kề ở 2 đầu mút để duỗi thẳng góc 180° chuẩn hình học ankin.
+ */
+export function straightenTripleBond(graph: OrgGraph, bondId: string): OrgGraph {
+  const bond = graph.bonds.find((b) => b.id === bondId)
+  if (!bond || bond.type !== 'triple') return graph
+
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+  const a1 = atomMap.get(bond.from)
+  const a2 = atomMap.get(bond.to)
+  if (!a1 || !a2) return graph
+
+  const dx = a2.x - a1.x
+  const dy = a2.y - a1.y
+  const len = Math.hypot(dx, dy) || 1
+  // Không duỗi nếu liên kết nằm trong vòng
+  if (ringInteriorSide(graph, bond, -dy / len, dx / len) !== 0) return graph
+
+  // Xây danh sách kề
+  const adj = new Map<string, string[]>()
+  for (const b of graph.bonds) {
+    const l1 = adj.get(b.from) ?? []
+    l1.push(b.to)
+    adj.set(b.from, l1)
+    const l2 = adj.get(b.to) ?? []
+    l2.push(b.from)
+    adj.set(b.to, l2)
+  }
+
+  let atoms = graph.atoms.map((a) => ({ ...a }))
+  const getAtom = (id: string) => atoms.find((a) => a.id === id)!
+
+  const straightenSide = (pivotId: string, oppositeId: string) => {
+    const neighbors = (adj.get(pivotId) ?? []).filter((id) => id !== oppositeId)
+    if (neighbors.length !== 1) return
+    const subRoot = neighbors[0]
+
+    // BFS gom toàn bộ nhánh gắn vào subRoot (không đi qua pivotId)
+    const branch = new Set<string>([subRoot])
+    const queue = [subRoot]
+    while (queue.length > 0) {
+      const cur = queue.shift()!
+      for (const nxt of adj.get(cur) ?? []) {
+        if (nxt === pivotId) continue
+        if (nxt === oppositeId) return // tạo vòng -> bỏ qua
+        if (!branch.has(nxt)) {
+          branch.add(nxt)
+          queue.push(nxt)
+        }
+      }
+    }
+
+    const pivot = getAtom(pivotId)
+    const opp = getAtom(oppositeId)
+    const root = getAtom(subRoot)
+    const targetAng = Math.atan2(pivot.y - opp.y, pivot.x - opp.x)
+    const curAng = Math.atan2(root.y - pivot.y, root.x - pivot.x)
+    const delta = targetAng - curAng
+    if (Math.abs(Math.sin(delta)) < 0.02 && Math.cos(delta) > 0) return
+
+    const cos = Math.cos(delta)
+    const sin = Math.sin(delta)
+    atoms = atoms.map((a) => {
+      if (!branch.has(a.id)) return a
+      const rx = a.x - pivot.x
+      const ry = a.y - pivot.y
+      return {
+        ...a,
+        x: Math.round(pivot.x + rx * cos - ry * sin),
+        y: Math.round(pivot.y + rx * sin + ry * cos),
+      }
+    })
+  }
+
+  straightenSide(bond.from, bond.to)
+  straightenSide(bond.to, bond.from)
+  return { ...graph, atoms }
 }

@@ -35,7 +35,7 @@ src/
     canvas/          # DrawingCanvas (Excalidraw, tự lưu) + boardApi (insertText, insertImage, inkColor)
     prep-mode/       # Sidebar (danh sách trang, Import PDF/OCR placeholder), TopToolbar
     teach-mode/      # FloatingDock (dock nổi), FrameOverlay (khung 16:9 nét đứt)
-    widgets/         # PeriodicTableModal (Ctrl+P), ChemFormulaModal (KaTeX + Auto-subscript), OrganicEditorModal (vẽ cấu tạo hữu cơ SVG), StickerDrawer, WidgetButtons, WidgetHost
+    widgets/         # PeriodicTableModal (Ctrl+P), ChemFormulaModal (KaTeX + Auto-subscript), OrganicEditorModal (ACS 1996 + Times New Roman + SMILES + hotkeys), StickerDrawer, WidgetButtons, WidgetHost
 dist/ , dist-electron/   # output build (không commit)
 ```
 
