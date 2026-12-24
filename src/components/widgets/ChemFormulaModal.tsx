@@ -53,7 +53,7 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
       onMouseDown={(e) => e.target === e.currentTarget && closeWidget()}
     >
-      <div className="w-full max-w-2xl rounded-xl bg-white p-5 shadow-2xl">
+      <div className="w-full max-w-2xl rounded-xl bg-white p-5 text-slate-900 shadow-2xl">
         <div className="mb-3 flex items-center gap-2">
           <h2 className="mr-3 text-lg font-semibold text-slate-800">Công thức hóa học</h2>
           <button className={tabCls('katex')} onClick={() => setTab('katex')}>
@@ -62,7 +62,11 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
           <button className={tabCls('unicode')} onClick={() => setTab('unicode')}>
             Gõ nhanh (H₂SO₄)
           </button>
-          <button onClick={closeWidget} className="ml-auto rounded p-1.5 hover:bg-slate-100" title="Đóng (Esc)">
+          <button
+            onClick={closeWidget}
+            className="ml-auto rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            title="Đóng (Esc)"
+          >
             <X size={20} />
           </button>
         </div>
@@ -75,7 +79,7 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
               onChange={(e) => setTex(e.target.value)}
               rows={2}
               spellCheck={false}
-              className="w-full resize-none rounded-md border border-slate-300 p-2 font-mono text-sm outline-none focus:border-indigo-500"
+              className="w-full resize-none rounded-md border border-slate-300 bg-white p-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500"
               placeholder="\ce{Fe + 2HCl -> FeCl2 + H2}"
             />
             <p className="mt-1 text-xs text-slate-500">
@@ -103,7 +107,7 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
               value={raw}
               onChange={(e) => setRaw(e.target.value)}
               spellCheck={false}
-              className="w-full rounded-md border border-slate-300 p-2 font-mono text-sm outline-none focus:border-indigo-500"
+              className="w-full rounded-md border border-slate-300 bg-white p-2 font-mono text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500"
               placeholder="H2SO4, Al2(SO4)3, Ca(OH)2"
             />
             <p className="mt-1 text-xs text-slate-500">
@@ -111,7 +115,7 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
               <code>-&gt;</code> → →, <code>&lt;=&gt;</code> → ⇌.
             </p>
             <div
-              className="mt-3 min-h-16 rounded-md border border-dashed border-slate-300 p-3 text-2xl text-slate-900"
+              className="mt-3 min-h-16 rounded-md border border-dashed border-slate-300 bg-white p-3 text-2xl text-slate-900"
               style={{ fontFamily: '"Times New Roman", Times, serif' }}
             >
               {unicode || <span className="text-base text-slate-400">Kết quả hiện ở đây</span>}
@@ -120,7 +124,7 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
               <button
                 onClick={copyUnicode}
                 disabled={!unicode}
-                className="flex items-center gap-1.5 rounded-md border border-slate-300 px-4 py-2 text-sm hover:bg-slate-100 disabled:opacity-50"
+                className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-4 py-2 text-sm text-slate-800 hover:bg-slate-100 disabled:opacity-50"
               >
                 {copied ? <Check size={16} className="text-emerald-600" /> : <Clipboard size={16} />} Sao chép
               </button>

@@ -73,7 +73,7 @@ export default function PeriodicTableModal() {
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
       onMouseDown={(e) => e.target === e.currentTarget && closeWidget()}
     >
-      <div className="flex max-h-full w-full max-w-[1180px] flex-col rounded-xl bg-white p-4 shadow-2xl">
+      <div className="flex max-h-full w-full max-w-[1180px] flex-col rounded-xl bg-white p-4 text-slate-900 shadow-2xl">
         <div className="mb-3 flex items-center gap-3">
           <h2 className="text-lg font-semibold text-slate-800">Bảng tuần hoàn</h2>
           <div className="relative">
@@ -84,11 +84,15 @@ export default function PeriodicTableModal() {
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKey}
               placeholder="Ký hiệu, số hiệu hoặc tên IUPAC (vd: Fe, 26, Iron)"
-              className="w-80 rounded-md border border-slate-300 py-2 pl-8 pr-3 text-sm outline-none focus:border-indigo-500"
+              className="w-80 rounded-md border border-slate-300 bg-white py-2 pl-8 pr-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500"
             />
           </div>
           <span className="text-xs text-slate-400">Ctrl + P để đóng/mở</span>
-          <button onClick={closeWidget} className="ml-auto rounded p-1.5 hover:bg-slate-100" title="Đóng (Esc)">
+          <button
+            onClick={closeWidget}
+            className="ml-auto rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            title="Đóng (Esc)"
+          >
             <X size={20} />
           </button>
         </div>

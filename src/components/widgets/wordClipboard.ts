@@ -39,6 +39,7 @@ declare global {
       readChemClipboard?: () => Promise<{ pngList: Uint8Array[]; svgList: string[]; text: string }>
       checkBackend?: () => Promise<{ ok: boolean; python: string; packages: Record<string, boolean>; missing: string[] }>
       pickPdf?: () => Promise<{ canceled?: boolean; filePath?: string; fileName?: string }>
+      readFileBytes?: (filePath: string) => Promise<Uint8Array>
       importPdf?: (opts?: {
         inputPath?: string
         extractAnswers?: boolean

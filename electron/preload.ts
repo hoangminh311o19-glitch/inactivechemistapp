@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.invoke('backend:check'),
   pickPdf: (): Promise<{ canceled?: boolean; filePath?: string; fileName?: string }> =>
     ipcRenderer.invoke('backend:pick-pdf'),
+  readFileBytes: (filePath: string): Promise<Uint8Array> =>
+    ipcRenderer.invoke('backend:read-file-bytes', filePath),
   importPdf: (opts?: {
     inputPath?: string
     extractAnswers?: boolean

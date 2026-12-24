@@ -260,10 +260,54 @@ app.whenReady().then(() => {
     : path.join(app.getAppPath(), 'python-backend')
   const cliScript = path.join(backendDir, 'cli.py')
 
-  const resolvePython = () => {
+  const isWindowsStoreStub = (p: string) => p.toLowerCase().includes('windowsapps')
+
+  const resolvePython = (): string | null => {
     const venvPy = path.join(backendDir, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
     if (fs.existsSync(venvPy)) return venvPy
-    return process.platform === 'win32' ? 'python' : 'python3'
+
+    if (process.platform === 'win32') {
+      // 1. Quét PATH nhưng BỎ QUA stub giả của Microsoft Store (AppData\Local\Microsoft\WindowsApps\python.exe)
+      const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+      for (const dir of pathDirs) {
+        if (isWindowsStoreStub(dir)) continue
+        for (const exe of ['python.exe', 'python3.exe']) {
+          const full = path.join(dir, exe)
+          if (fs.existsSync(full)) return full
+        }
+      }
+
+      // 2. Quét các thư mục cài đặt Python chuẩn trên Windows
+      const localApp = process.env.LOCALAPPDATA || ''
+      const userProfile = process.env.USERPROFILE || os.homedir()
+      const searchRoots = [
+        path.join(localApp, 'Programs', 'Python'),
+        'C:\\Program Files',
+        'C:\\',
+      ]
+      for (const root of searchRoots) {
+        try {
+          if (!fs.existsSync(root)) continue
+          const entries = fs.readdirSync(root).filter((n) => /^python3\d*$/i.test(n)).sort().reverse()
+          for (const entry of entries) {
+            const candidate = path.join(root, entry, 'python.exe')
+            if (fs.existsSync(candidate)) return candidate
+          }
+        } catch {
+          // Bỏ qua thư mục không có quyền đọc
+        }
+      }
+      for (const extra of [
+        path.join(userProfile, 'anaconda3', 'python.exe'),
+        path.join(userProfile, 'miniconda3', 'python.exe'),
+        'C:\\ProgramData\\anaconda3\\python.exe',
+      ]) {
+        if (fs.existsSync(extra)) return extra
+      }
+      return null
+    }
+
+    return 'python3'
   }
 
   const runPythonCli = (
@@ -274,7 +318,11 @@ app.whenReady().then(() => {
   ): Promise<Record<string, unknown>> =>
     new Promise((resolve, reject) => {
       const py = resolvePython()
-      const env = { ...process.env, PYTHONIOENCODING: 'utf-8' } as NodeJS.ProcessEnv
+      if (!py) {
+        reject(new Error('PYTHON_UNAVAILABLE: Máy chưa cài đặt Python 3 (hoặc chưa cài thư viện Python cần thiết).'))
+        return
+      }
+      const env = { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' } as NodeJS.ProcessEnv
       if (apiKey?.trim()) env.GEMINI_API_KEY = apiKey.trim()
       if (model?.trim()) env.GEMINI_MODEL = model.trim()
 
@@ -303,11 +351,23 @@ app.whenReady().then(() => {
         }
       })
       child.stderr.on('data', (d) => errChunks.push(Buffer.from(d)))
-      child.on('error', (err) => reject(new Error(`Không chạy được Python (${py}): ${err.message}`)))
-      child.on('close', () => {
+      child.on('error', (err) => reject(new Error(`PYTHON_UNAVAILABLE: Không chạy được Python (${py}): ${err.message}`)))
+      child.on('close', (code) => {
         const stdout = Buffer.concat(outChunks).toString('utf8').trim()
         const stderr = Buffer.concat(errChunks).toString('utf8').trim()
+        const looksMissingPy =
+          code === 9009 ||
+          /microsoft store|was not found|modulenotfounderror|no module named/i.test(stderr) ||
+          stderr.includes('\uFFFD')
         if (!stdout) {
+          if (looksMissingPy) {
+            reject(
+              new Error(
+                'PYTHON_UNAVAILABLE: Máy chưa cài đặt Python 3 hoặc thiếu thư viện Python (pymupdf / python-docx / google-genai).',
+              ),
+            )
+            return
+          }
           reject(new Error(stderr || 'Python backend không trả về dữ liệu.'))
           return
         }
@@ -336,6 +396,13 @@ app.whenReady().then(() => {
     })
 
   ipcMain.handle('backend:check', () => runPythonCli(['check']))
+
+  ipcMain.handle('backend:read-file-bytes', async (_ev, filePath: string) => {
+    if (!filePath || !fs.existsSync(filePath)) {
+      throw new Error('Không tìm thấy file đã chọn.')
+    }
+    return new Uint8Array(fs.readFileSync(filePath))
+  })
 
   ipcMain.handle('backend:pick-pdf', async () => {
     const picked = await dialog.showOpenDialog({

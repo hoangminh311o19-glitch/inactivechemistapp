@@ -157,6 +157,14 @@ export default function Sidebar() {
     await runImportPdf({ autoDetect: true, addQuestionGaps: true, questionGapPx: 140, extractAnswers: true })
   }
 
+  const cleanIpcError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err)
+    return raw
+      .replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/i, '')
+      .replace(/^PYTHON_UNAVAILABLE:\s*/i, '')
+      .trim()
+  }
+
   const runImportPdf = async (opts: {
     filePath?: string
     fileName?: string
@@ -169,8 +177,9 @@ export default function Sidebar() {
     setImportPdfDialog(null)
     setBusy('pdf')
     setStatusMsg(null)
+    const gapPx = opts.addQuestionGaps ? Math.max(0, Math.round(opts.questionGapPx)) : 0
+    const fallbackTitle = opts.fileName || 'Tài liệu PDF'
     try {
-      const gapPx = opts.addQuestionGaps ? Math.max(0, Math.round(opts.questionGapPx)) : 0
       const res = await window.desktop.importPdf({
         inputPath: opts.filePath,
         extractAnswers: opts.extractAnswers,
@@ -182,7 +191,7 @@ export default function Sidebar() {
       })
       if (res.canceled) return
       const imported = res.pages ?? []
-      const pdfTitle = res.fileName?.trim() || opts.fileName || 'Tài liệu PDF'
+      const pdfTitle = res.fileName?.trim() || fallbackTitle
       const isPlainDoc = res.isExam === false
       const effectiveHasMargin = !isPlainDoc && gapPx > 0
       // Luôn ưu tiên đưa toàn bộ nội dung lên 1 trang canvas duy nhất trước
@@ -211,8 +220,33 @@ export default function Sidebar() {
           setAnswerPrompt({ answers: ans, fileName: pdfTitle, showDetails: false })
         }
       }
-    } catch (err) {
-      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+    } catch (pyErr) {
+      // Dự phòng tự động 100% offline bằng pdfjs-dist khi máy chưa cài Python/PyMuPDF hoặc file PDF có cấu trúc lạ
+      if (opts.filePath && window.desktop?.readFileBytes) {
+        try {
+          const bytes = await window.desktop.readFileBytes(opts.filePath)
+          const { renderPdfBytesLocally } = await import('./localPdfRender')
+          const localPages = await renderPdfBytesLocally(bytes)
+          if (localPages.length > 0) {
+            addImportedPages(localPages, fallbackTitle, {
+              sourcePdfPath: opts.filePath,
+              hasWhiteMargin: false,
+            })
+            const pyReason = cleanIpcError(pyErr)
+            const noPy = /python|pymupdf|thư viện/i.test(pyReason)
+            setStatusMsg({
+              kind: 'ok',
+              text: noPy
+                ? `Đã nạp "${fallbackTitle}" (${localPages.length} trang bằng trình đọc PDF tích hợp — không cần Python).`
+                : `Đã nạp "${fallbackTitle}" (${localPages.length} trang bằng trình đọc PDF tích hợp).`,
+            })
+            return
+          }
+        } catch {
+          // Nếu trình đọc tích hợp cũng không mở được thì hiển thị thông báo lỗi sạch bên dưới
+        }
+      }
+      setStatusMsg({ kind: 'err', text: cleanIpcError(pyErr) })
     } finally {
       setBusy(null)
     }
