@@ -229,7 +229,9 @@ app.whenReady().then(() => {
           return
         }
         try {
-          const parsed = JSON.parse(stdout) as Record<string, unknown>
+          // Phòng trường hợp thư viện C/Python in cảnh báo trước JSON, lấy từ dấu '{' cuối/đầu dòng JSON
+          const jsonLine = stdout.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) ?? stdout
+          const parsed = JSON.parse(jsonLine) as Record<string, unknown>
           if (parsed.ok === false) reject(new Error(String(parsed.error || stderr || 'Lỗi Python backend')))
           else resolve(parsed)
         } catch {

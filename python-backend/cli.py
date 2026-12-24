@@ -8,10 +8,15 @@ CLI cục bộ cho Electron gọi qua `child_process.spawn`:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
+
+# Không để bất kỳ warning nào từ thư viện lọt sang stdout (stdout chỉ dành duy nhất cho JSON)
+warnings.filterwarnings("ignore")
 
 from config import BackendConfig, load_config
 from ocr_prompts import OCR_SYSTEM_PROMPT
@@ -24,10 +29,10 @@ def _emit(payload: dict[str, Any], exit_code: int = 0) -> None:
     sys.exit(exit_code)
 
 
-def cmd_check() -> None:
+def _run_check() -> dict[str, Any]:
     status: dict[str, bool] = {}
     for mod, name in [
-        ("fitz", "pymupdf"),
+        ("pymupdf", "pymupdf"),
         ("docx", "python-docx"),
         ("lxml", "lxml"),
         ("google.genai", "google-genai"),
@@ -39,10 +44,10 @@ def cmd_check() -> None:
         except Exception:
             status[name] = False
     missing = [k for k, v in status.items() if not v]
-    _emit({"ok": len(missing) == 0, "python": sys.version.split()[0], "packages": status, "missing": missing})
+    return {"ok": len(missing) == 0, "python": sys.version.split()[0], "packages": status, "missing": missing}
 
 
-def cmd_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> None:
+def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from pdf_splitter import extract_answers_local, extract_answers_with_gemini, split_pdf_to_board_pages
 
     pages = split_pdf_to_board_pages(args.input, dpi=cfg.pdf_dpi)
@@ -52,10 +57,10 @@ def cmd_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> None:
             answers = extract_answers_with_gemini(args.input, cfg)
         else:
             answers = extract_answers_local(args.input)
-    _emit({"ok": True, "pages": pages, "answers": answers})
+    return {"ok": True, "pages": pages, "answers": answers}
 
 
-def cmd_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> None:
+def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from pdf_splitter import extract_answers_local, extract_answers_with_gemini
 
     if args.use_gemini and cfg.api_key:
@@ -64,7 +69,7 @@ def cmd_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> None:
         answers = extract_answers_local(args.input)
     else:
         raise ValueError("Cần GEMINI_API_KEY để bóc tách đáp án từ file ảnh.")
-    _emit({"ok": True, "answers": answers})
+    return {"ok": True, "answers": answers}
 
 
 def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict[str, Any]], list[bytes]]:
@@ -72,15 +77,15 @@ def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict
     if not cfg.api_key:
         raise ValueError("Chưa cấu hình GEMINI_API_KEY. Hãy nhập API key trong nút Cài đặt (⚙) ở Sidebar.")
 
-    import fitz
+    import pymupdf
     from google import genai
     from google.genai import types
 
     page_images: list[bytes] = []
     if input_path.suffix.lower() == ".pdf":
-        doc = fitz.open(str(input_path))
+        doc = pymupdf.open(str(input_path))
         try:
-            mat = fitz.Matrix(cfg.figure_dpi / 72.0, cfg.figure_dpi / 72.0)
+            mat = pymupdf.Matrix(cfg.figure_dpi / 72.0, cfg.figure_dpi / 72.0)
             for page in doc:
                 page_images.append(page.get_pixmap(matrix=mat, alpha=False).tobytes("png"))
         finally:
@@ -111,13 +116,12 @@ def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict
     return all_blocks, page_images
 
 
-def cmd_ocr_docx(args: argparse.Namespace, cfg: BackendConfig) -> None:
+def _run_ocr_docx(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from docx_builder import build_docx
 
     input_path = Path(args.input)
     blocks, page_images = _ocr_file_to_blocks(input_path, cfg)
-    summary = build_docx(blocks, args.output, source_page_images=page_images)
-    _emit(summary)
+    return build_docx(blocks, args.output, source_page_images=page_images)
 
 
 def main() -> None:
@@ -144,14 +148,19 @@ def main() -> None:
     args = parser.parse_args()
     cfg = load_config(args.api_key, args.model)
     try:
-        if args.command == "check":
-            cmd_check()
-        elif args.command == "split-pdf":
-            cmd_split_pdf(args, cfg)
-        elif args.command == "ocr-docx":
-            cmd_ocr_docx(args, cfg)
-        elif args.command == "extract-answers":
-            cmd_extract_answers(args, cfg)
+        # Mọi print/warning ngoài ý muốn trong lúc chạy thư viện đều đẩy sang stderr; chỉ _emit() ghi ra stdout
+        with contextlib.redirect_stdout(sys.stderr):
+            if args.command == "check":
+                res = _run_check()
+            elif args.command == "split-pdf":
+                res = _run_split_pdf(args, cfg)
+            elif args.command == "ocr-docx":
+                res = _run_ocr_docx(args, cfg)
+            elif args.command == "extract-answers":
+                res = _run_extract_answers(args, cfg)
+            else:
+                res = {"ok": False, "error": f"Unknown command: {args.command}"}
+        _emit(res, exit_code=0 if res.get("ok", True) else 1)
     except Exception as exc:
         _emit({"ok": False, "error": str(exc)}, exit_code=1)
 

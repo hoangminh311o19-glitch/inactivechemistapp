@@ -1,4 +1,4 @@
-"""Tách trang / từng câu hỏi từ PDF bằng PyMuPDF (fitz) kèm giãn khoảng trắng cho Teach Mode và bóc tách đáp án."""
+"""Tách trang / từng câu hỏi từ PDF bằng PyMuPDF (pymupdf) kèm giãn khoảng trắng cho Teach Mode và bóc tách đáp án."""
 from __future__ import annotations
 
 import base64
@@ -44,11 +44,11 @@ def split_pdf_to_board_pages(
     Cắt PDF thành từng câu hỏi (`Câu 1.`, `Câu 2.`...) hoặc từng trang nếu PDF không có lớp text,
     trả về danh sách ảnh PNG base64 (`dataURL`, `width`, `height`, `title`) sẵn sàng nạp lên Excalidraw.
     """
-    import fitz
+    import pymupdf
 
-    doc = fitz.open(str(pdf_path))
+    doc = pymupdf.open(str(pdf_path))
     zoom = dpi / 72.0
-    mat = fitz.Matrix(zoom, zoom)
+    mat = pymupdf.Matrix(zoom, zoom)
     items: list[dict[str, Any]] = []
 
     try:
@@ -72,7 +72,7 @@ def split_pdf_to_board_pages(
                     y_bot = anchors[idx + 1][0] - 4 if idx + 1 < len(anchors) else rect.y1 - 18
                     if y_bot - y_top < 24:
                         continue
-                    clip = fitz.Rect(rect.x0 + 18, y_top, rect.x1 - 18, y_bot)
+                    clip = pymupdf.Rect(rect.x0 + 18, y_top, rect.x1 - 18, y_bot)
                     pix = page.get_pixmap(matrix=mat, clip=clip, alpha=False)
                     raw_png = pix.tobytes("png")
                     pad_px = max(140, int(pix.height * whitespace_ratio))
@@ -109,9 +109,9 @@ def split_pdf_to_board_pages(
 
 def extract_answers_local(pdf_path: str | Path) -> dict[str, Any]:
     """Bóc tách nhanh bảng đáp án từ lớp text của PDF bằng regex (không tốn API call)."""
-    import fitz
+    import pymupdf
 
-    doc = fitz.open(str(pdf_path))
+    doc = pymupdf.open(str(pdf_path))
     full_text = "\n".join(page.get_text("text") for page in doc)
     doc.close()
 
@@ -151,7 +151,7 @@ def extract_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> d
     if not cfg.api_key:
         raise ValueError("Chưa cấu hình GEMINI_API_KEY trong Cài đặt.")
 
-    import fitz
+    import pymupdf
     from google import genai
     from google.genai import types
 
@@ -160,13 +160,13 @@ def extract_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> d
     parts: list[Any] = [ANSWER_EXTRACT_PROMPT]
 
     if path.suffix.lower() == ".pdf":
-        doc = fitz.open(str(path))
+        doc = pymupdf.open(str(path))
         try:
             # Ưu tiên các trang cuối nếu đề dài (> 4 trang) vì bảng đáp án thường ở cuối
             indices = list(range(len(doc)))
             if len(indices) > 6:
                 indices = indices[-4:]
-            mat = fitz.Matrix(150 / 72.0, 150 / 72.0)
+            mat = pymupdf.Matrix(150 / 72.0, 150 / 72.0)
             for idx in indices:
                 png = doc[idx].get_pixmap(matrix=mat, alpha=False).tobytes("png")
                 parts.append(types.Part.from_bytes(data=png, mime_type="image/png"))
