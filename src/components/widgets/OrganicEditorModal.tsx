@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Eraser, Move, PenLine, Search, Trash2, Type, Undo2, X } from 'lucide-react'
+import { Check, Eraser, HelpCircle, Move, PenLine, Search, Trash2, Type, Undo2, X } from 'lucide-react'
 import { insertImage, insertText, inkColor } from '../canvas/boardApi'
 import {
   COMMON_COMPOUNDS,
@@ -40,36 +40,61 @@ type Tool =
   | { kind: 'move' }
   | { kind: 'erase' }
 
-const BOND_TOOLS: { type: BondType; label: string; glyph: string }[] = [
-  { type: 'single', label: 'Liên kết đơn', glyph: '—' },
-  { type: 'double', label: 'Liên kết đôi', glyph: '=' },
-  { type: 'triple', label: 'Liên kết ba', glyph: '≡' },
-  { type: 'wedge', label: 'Nêm đặc', glyph: '▶' },
-  { type: 'dash', label: 'Nêm đứt', glyph: '┆' },
+const BOND_TOOLS: { type: BondType; label: string; glyph: string; key: string }[] = [
+  { type: 'single', label: 'Liên kết đơn (1)', glyph: '—', key: '1' },
+  { type: 'double', label: 'Liên kết đôi (2)', glyph: '=', key: '2' },
+  { type: 'triple', label: 'Liên kết ba (3)', glyph: '≡', key: '3' },
+  { type: 'wedge', label: 'Nêm đặc (W)', glyph: '▶', key: 'W' },
+  { type: 'dash', label: 'Nêm đứt (D)', glyph: '┆', key: 'D' },
 ]
 
-const RING_TOOLS: { sides: number; aromatic?: boolean; label: string; glyph: string }[] = [
-  { sides: 6, aromatic: true, label: 'Vòng benzen', glyph: '⌬' },
-  { sides: 6, label: 'Cyclohexane', glyph: '⬡' },
-  { sides: 5, label: 'Cyclopentane', glyph: '⬠' },
-  { sides: 4, label: 'Cyclobutane', glyph: '▢' },
-  { sides: 3, label: 'Cyclopropane', glyph: '△' },
+const RING_TOOLS: { sides: number; aromatic?: boolean; label: string; glyph: string; key: string }[] = [
+  { sides: 6, aromatic: true, label: 'Vòng benzen (R / 7)', glyph: '⌬', key: 'R' },
+  { sides: 6, label: 'Cyclohexane (6)', glyph: '⬡', key: '6' },
+  { sides: 5, label: 'Cyclopentane (5)', glyph: '⬠', key: '5' },
+  { sides: 4, label: 'Cyclobutane (4)', glyph: '▢', key: '4' },
+  { sides: 3, label: 'Cyclopropane', glyph: '△', key: '' },
 ]
 
-const ATOM_LABELS = [
-  { label: '', text: 'C (ẩn)' },
-  { label: 'O', text: 'O' },
-  { label: 'N', text: 'N' },
-  { label: 'H', text: 'H' },
-  { label: 'OH', text: 'OH' },
-  { label: 'NH₂', text: 'NH₂' },
-  { label: 'CH₃', text: 'CH₃' },
-  { label: 'COOH', text: 'COOH' },
+const ATOM_LABELS: { label: string; text: string; key?: string }[] = [
+  { label: '', text: 'C (ẩn)', key: 'C' },
+  { label: 'OH', text: 'OH', key: 'O' },
+  { label: 'O', text: 'O', key: 'O' },
+  { label: 'NH₂', text: 'NH₂', key: 'N' },
+  { label: 'N', text: 'N', key: 'N' },
+  { label: 'H', text: 'H', key: 'H' },
+  { label: 'CH₃', text: 'CH₃', key: 'M' },
+  { label: 'COOH', text: 'COOH', key: 'A' },
   { label: 'CHO', text: 'CHO' },
-  { label: 'Cl', text: 'Cl' },
-  { label: 'Br', text: 'Br' },
+  { label: 'Cl', text: 'Cl', key: 'L' },
+  { label: 'Br', text: 'Br', key: 'B' },
+  { label: 'F', text: 'F', key: 'F' },
+  { label: 'I', text: 'I', key: 'I' },
+  { label: 'S', text: 'S', key: 'S' },
+  { label: 'P', text: 'P', key: 'P' },
   { label: 'NO₂', text: 'NO₂' },
 ]
+
+const SIMPLE_ATOM_HOTKEY: Record<string, string> = {
+  c: '',
+  h: 'H',
+  f: 'F',
+  l: 'Cl',
+  b: 'Br',
+  i: 'I',
+  s: 'S',
+  p: 'P',
+  a: 'COOH',
+  m: 'CH₃',
+}
+
+const BOND_HOTKEY: Record<string, BondType> = {
+  '1': 'single',
+  '2': 'double',
+  '3': 'triple',
+  w: 'wedge',
+  d: 'dash',
+}
 
 const CANVAS_W = 760
 const CANVAS_H = 420
@@ -84,6 +109,8 @@ export default function OrganicEditorModal() {
   const [tool, setTool] = useState<Tool>({ kind: 'bond', type: 'single' })
   const [customGroup, setCustomGroup] = useState('')
   const [hoverAtomId, setHoverAtomId] = useState<string | null>(null)
+  const [hoverBondId, setHoverBondId] = useState<string | null>(null)
+  const [showShortcuts, setShowShortcuts] = useState(false)
 
   // Tìm kiếm hợp chất trong từ điển Tên <-> Cấu trúc
   const [searchQuery, setSearchQuery] = useState('')
@@ -145,16 +172,157 @@ export default function OrganicEditorModal() {
     }
   }
 
+  const handleInsert = useCallback(() => {
+    const exported = exportOrganicSvg(graph, inkColor())
+    if (exported && insertImage(exported.dataURL, 'image/svg+xml', exported.width, exported.height)) {
+      closeWidget()
+    }
+  }, [graph, closeWidget])
+
+  // Hệ thống phím tắt chuẩn ChemDraw / Reshiki (chỉ hoạt động khi không gõ trong input/textarea)
   useEffect(() => {
+    const isTypingTarget = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false
+      const tag = el.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable
+    }
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === 'z') {
+      const typing = isTypingTarget(e.target)
+
+      if (e.key === 'Escape') {
+        if (typing) {
+          ;(e.target as HTMLElement).blur()
+          setSearchOpen(false)
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
+        if (showShortcuts) {
+          setShowShortcuts(false)
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
+        if (searchOpen) {
+          setSearchOpen(false)
+          e.preventDefault()
+          e.stopPropagation()
+          return
+        }
+        return
+      }
+
+      if (typing) return
+
+      // Ctrl + Z -> Hoàn tác
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         undo()
+        return
+      }
+
+      // Ctrl + Enter -> Chèn cấu trúc lên bảng Excalidraw
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault()
+        handleInsert()
+        return
+      }
+
+      // Không chặn các phím tắt hệ thống khác (Ctrl+P, Ctrl+Tab, Ctrl+C...)
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      // Delete / Backspace -> Xóa đỉnh hoặc liên kết đang hover
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (hoverAtomId) {
+          e.preventDefault()
+          commit(deleteAtom(graph, hoverAtomId))
+          setHoverAtomId(null)
+        } else if (hoverBondId) {
+          e.preventDefault()
+          commit(deleteBond(graph, hoverBondId))
+          setHoverBondId(null)
+        }
+        return
+      }
+
+      const k = e.key.toLowerCase()
+
+      // ? -> Bật/tắt bảng tra nhanh phím tắt
+      if (e.key === '?') {
+        e.preventDefault()
+        setShowShortcuts((v) => !v)
+        return
+      }
+
+      // Công cụ chỉnh sửa
+      if (k === 'e') {
+        e.preventDefault()
+        setTool({ kind: 'erase' })
+        return
+      }
+      if (k === 'v') {
+        e.preventDefault()
+        setTool({ kind: 'move' })
+        return
+      }
+
+      // Chèn nhanh vòng
+      if (k === '4' || k === '5' || k === '6') {
+        e.preventDefault()
+        setTool({ kind: 'ring', sides: Number(k) })
+        return
+      }
+      if (k === 'r' || k === '7') {
+        e.preventDefault()
+        setTool({ kind: 'ring', sides: 6, aromatic: true })
+        return
+      }
+
+      // Đổi nhanh bậc liên kết (hover liên kết -> đổi ngay; ngược lại -> đổi công cụ)
+      if (k in BOND_HOTKEY) {
+        e.preventDefault()
+        const nextType = BOND_HOTKEY[k]
+        if (hoverBondId) {
+          commit({
+            ...graph,
+            bonds: graph.bonds.map((b) => (b.id === hoverBondId ? { ...b, type: nextType } : b)),
+          })
+        } else {
+          setTool({ kind: 'bond', type: nextType })
+        }
+        return
+      }
+
+      // Đổi nhanh nguyên tử / nhóm chức (xoay vòng O: OH <-> O, N: NH₂ <-> N)
+      if (k === 'o' || k === 'n' || k in SIMPLE_ATOM_HOTKEY) {
+        e.preventDefault()
+        const resolveCycle = (cur: string | null) => {
+          if (k === 'o') return cur === 'OH' || cur === 'HO' ? 'O' : 'OH'
+          if (k === 'n') return cur === 'NH₂' || cur === 'H₂N' ? 'N' : 'NH₂'
+          return SIMPLE_ATOM_HOTKEY[k]
+        }
+
+        if (hoverAtomId) {
+          const targetAtom = graph.atoms.find((a) => a.id === hoverAtomId)
+          if (targetAtom) {
+            const nextLabel = resolveCycle(targetAtom.label)
+            commit({
+              ...graph,
+              atoms: graph.atoms.map((a) => (a.id === hoverAtomId ? { ...a, label: nextLabel } : a)),
+            })
+          }
+        } else {
+          const curToolLabel = tool.kind === 'atom' ? tool.label : null
+          setTool({ kind: 'atom', label: resolveCycle(curToolLabel) })
+        }
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [undo])
+
+    // Dùng capture phase để Escape trong input/popover không lan ra đóng cả modal
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [undo, handleInsert, commit, graph, hoverAtomId, hoverBondId, tool, showShortcuts, searchOpen])
 
   const svgPoint = (e: React.PointerEvent<SVGSVGElement>) => {
     const rect = svgRef.current!.getBoundingClientRect()
@@ -262,8 +430,10 @@ export default function OrganicEditorModal() {
       }
       return
     }
-    const near = findNearestAtom(graph, x, y)
-    setHoverAtomId(near?.id ?? null)
+    const nearAtom = findNearestAtom(graph, x, y)
+    setHoverAtomId(nearAtom?.id ?? null)
+    const nearBond = nearAtom ? null : findNearestBond(graph, x, y)
+    setHoverBondId(nearBond?.id ?? null)
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -299,13 +469,6 @@ export default function OrganicEditorModal() {
       const p = snapAnglePoint(from.x, from.y, x, y)
       const newAtom: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: p.x, y: p.y, label: '' }
       commit(addOrUpdateBond({ ...graph, atoms: [...graph.atoms, newAtom] }, from.id, newAtom.id, tool.type))
-    }
-  }
-
-  const handleInsert = () => {
-    const exported = exportOrganicSvg(graph, inkColor())
-    if (exported && insertImage(exported.dataURL, 'image/svg+xml', exported.width, exported.height)) {
-      closeWidget()
     }
   }
 
@@ -418,16 +581,17 @@ export default function OrganicEditorModal() {
         </div>
 
         {/* Toolbar */}
-        <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+        <div className="relative mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
           <div className="flex items-center gap-1">
             {BOND_TOOLS.map((b) => (
               <button
                 key={b.type}
                 title={b.label}
                 onClick={() => setTool({ kind: 'bond', type: b.type })}
-                className={toolBtn(isSelected({ kind: 'bond', type: b.type }))}
+                className={`relative ${toolBtn(isSelected({ kind: 'bond', type: b.type }))}`}
               >
                 {b.glyph}
+                <span className="ml-1 text-[10px] opacity-60">{b.key}</span>
               </button>
             ))}
           </div>
@@ -440,6 +604,7 @@ export default function OrganicEditorModal() {
               return (
                 <button key={r.label} title={r.label} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
                   {r.glyph}
+                  {r.key && <span className="ml-1 text-[10px] opacity-60">{r.key}</span>}
                 </button>
               )
             })}
@@ -449,18 +614,20 @@ export default function OrganicEditorModal() {
 
           <div className="flex items-center gap-1">
             <button
-              title="Di chuyển nguyên tử"
+              title="Di chuyển nguyên tử (V)"
               onClick={() => setTool({ kind: 'move' })}
-              className={toolBtn(tool.kind === 'move')}
+              className={`flex items-center gap-1 ${toolBtn(tool.kind === 'move')}`}
             >
               <Move size={14} />
+              <span className="text-[10px] opacity-60">V</span>
             </button>
             <button
-              title="Xóa nguyên tử / liên kết"
+              title="Tẩy nguyên tử / liên kết (E hoặc Delete khi hover)"
               onClick={() => setTool({ kind: 'erase' })}
-              className={toolBtn(tool.kind === 'erase')}
+              className={`flex items-center gap-1 ${toolBtn(tool.kind === 'erase')}`}
             >
               <Eraser size={14} />
+              <span className="text-[10px] opacity-60">E</span>
             </button>
             <button
               title="Hoàn tác (Ctrl+Z)"
@@ -479,15 +646,70 @@ export default function OrganicEditorModal() {
               <Trash2 size={14} />
             </button>
           </div>
+
+          <button
+            title="Xem bảng phím tắt (?)"
+            onClick={() => setShowShortcuts((v) => !v)}
+            className={`ml-auto flex items-center gap-1 ${toolBtn(showShortcuts)}`}
+          >
+            <HelpCircle size={14} />
+            <span>Phím tắt</span>
+          </button>
+
+          {showShortcuts && (
+            <div className="absolute right-2 top-full z-50 mt-1 w-96 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-2xl">
+              <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-1.5">
+                <span className="font-semibold text-slate-800">Phím tắt nhanh (chuẩn ChemDraw)</span>
+                <button onClick={() => setShowShortcuts(false)} className="rounded p-0.5 hover:bg-slate-100">
+                  <X size={14} />
+                </button>
+              </div>
+              <div className="space-y-1.5 leading-relaxed">
+                <div>
+                  <strong className="text-slate-900">Nguyên tử / Nhóm chức</strong>{' '}
+                  <span className="text-slate-500">(hover đỉnh + bấm để đổi ngay):</span>
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                    C: ẩn · O: OH↔O · N: NH₂↔N · H · F · L: Cl · B: Br · I · S · P · A: COOH · M: CH₃
+                  </div>
+                </div>
+                <div>
+                  <strong className="text-slate-900">Liên kết</strong>{' '}
+                  <span className="text-slate-500">(hover liên kết + bấm để đổi ngay):</span>
+                  <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                    1: đơn · 2: đôi · 3: ba · W: nêm đặc · D: nêm đứt
+                  </div>
+                </div>
+                <div>
+                  <strong className="text-slate-900">Vòng:</strong>{' '}
+                  <span className="font-mono text-[11px] text-slate-600">4, 5, 6: vòng 4/5/6 · R / 7: Benzen</span>
+                </div>
+                <div>
+                  <strong className="text-slate-900">Chỉnh sửa:</strong>{' '}
+                  <span className="font-mono text-[11px] text-slate-600">
+                    V: Di chuyển · E: Tẩy · Del/Bksp: Xóa đối tượng hover · Ctrl+Z: Hoàn tác · Ctrl+Enter: Chèn lên bảng
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Atom / Functional Group Bar */}
         <div className="mb-3 flex flex-wrap items-center gap-1">
           {ATOM_LABELS.map((a) => {
             const t: Tool = { kind: 'atom', label: a.label }
+            const hint =
+              a.key === 'O'
+                ? `${a.text} (phím O: xoay OH ↔ O)`
+                : a.key === 'N'
+                  ? `${a.text} (phím N: xoay NH₂ ↔ N)`
+                  : a.key
+                    ? `${a.text} (phím ${a.key})`
+                    : a.text
             return (
-              <button key={a.text} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
+              <button key={a.text} title={hint} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
                 {a.text}
+                {a.key && <span className="ml-1 text-[10px] opacity-55">{a.key}</span>}
               </button>
             )
           })}
@@ -522,6 +744,10 @@ export default function OrganicEditorModal() {
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerLeave={() => {
+              setHoverAtomId(null)
+              setHoverBondId(null)
+            }}
           >
             {/* Lưới chấm mờ */}
             <defs>
@@ -536,8 +762,21 @@ export default function OrganicEditorModal() {
               {graph.bonds.map((b) => {
                 const geom = computeBondGeometry(graph, b, labelMap, atomMap)
                 if (!geom) return null
+                const isHover = hoverBondId === b.id
+                const a1 = atomMap.get(b.from)
+                const a2 = atomMap.get(b.to)
                 return (
                   <g key={b.id}>
+                    {isHover && a1 && a2 && (
+                      <line
+                        x1={a1.x}
+                        y1={a1.y}
+                        x2={a2.x}
+                        y2={a2.y}
+                        stroke="rgba(99,102,241,0.32)"
+                        strokeWidth={9}
+                      />
+                    )}
                     {geom.lines.map((l, idx) => (
                       <line key={idx} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
                     ))}
@@ -621,11 +860,13 @@ export default function OrganicEditorModal() {
         {/* Footer */}
         <div className="mt-2.5 flex items-center justify-between gap-2">
           <p className="text-xs text-slate-500">
-            Click đỉnh để nối nhánh 120° · Kéo từ đỉnh để chọn hướng · Click liên kết để đổi đơn/đôi/ba · Màu nét tự theo nền bảng.
+            Hover đỉnh + phím (O, N, A, M...) hoặc hover liên kết + phím (1, 2, 3, W, D, Del) để đổi nhanh · Bấm{' '}
+            <strong>?</strong> xem toàn bộ phím tắt.
           </p>
           <button
             onClick={handleInsert}
             disabled={graph.atoms.length === 0}
+            title="Chèn cấu trúc lên bảng (Ctrl + Enter)"
             className="flex shrink-0 items-center gap-1.5 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
           >
             <PenLine size={16} /> Chèn lên bảng
