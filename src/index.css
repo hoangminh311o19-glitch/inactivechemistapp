@@ -1,0 +1,15 @@
+@import 'tailwindcss';
+
+/* Để màu nền (trắng / bảng đen) do wrapper điều khiển, Excalidraw trong suốt */
+.chem-canvas .excalidraw,
+.chem-canvas .excalidraw .excalidraw-container {
+  background: transparent !important;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}

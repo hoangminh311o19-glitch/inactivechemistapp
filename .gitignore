@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.tmp/
+.env
+credentials.json
+token.json
+__pycache__/
+.venv/
+.DS_Store
+Thumbs.db
