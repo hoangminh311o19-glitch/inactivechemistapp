@@ -14,9 +14,9 @@ QUY TẮC BẮT BUỘC:
 7. Với bảng dữ liệu thật trong đề (bảng nhiệt độ sôi, bảng số liệu thí nghiệm...): trích xuất vào block `table`, KHÔNG chụp ảnh bảng.
    - TUYỆT ĐỐI KHÔNG bỏ trống bất kỳ ô nào có chứa số, dấu âm, đơn vị hoặc số mũ âm (ví dụ `-352 kJ mol^{-1}`, `-204,3 kJ mol^{-1}`). Số hàng × số cột phải khớp 100% với bảng gốc.
 8. Với hình vẽ thí nghiệm, đồ thị, sơ đồ cấu tạo phức tạp: trích xuất block `figure` với tọa độ `bbox: [x0, y0, x1, y1]` chuẩn hóa theo thang 0..1000 của trang ảnh.
-   - Với **chu trình / sơ đồ có hộp 2 bên**: `x0` phải lấy từ mép ngoài cùng bên trái (ôm trọn hộp đầu tiên + nhãn mũi tên nghiêng như `ΔfH°298 = x`, `CH4(g) + 2O2(g)`), `x1` tới mép ngoài cùng bên phải (ôm trọn nhãn `R`, `S`...).
-   - Với **hình vẽ thí nghiệm nằm trên văn bản**: `y1` (đáy hộp) phải dừng ngay dưới đáy cốc/chân đế, TUYỆT ĐỐI KHÔNG kéo dài xuống dòng chữ câu hỏi phía dưới (như `"Cho biết trong thí nghiệm..."`).
-   - Trong điều kiện mũi tên `\\xrightarrow{...}`: GIỮ NGUYÊN 100% dấu tiếng Việt (vd `\\xrightarrow{+dd H_2SO_4 loãng}`, `\\xrightarrow{kết tinh}`), KHÔNG bỏ dấu thành `loang`, `ket tinh`.
+   - Với **chu trình / sơ đồ có hộp 2 bên**: `x0` phải lấy từ mép ngoài cùng bên trái (ôm trọn toàn bộ khung hộp bên trái và nhãn mũi tên nghiêng như `ΔfH°298 = x`, `CH4(g) + 2O2(g)`), `x1` tới mép ngoài cùng bên phải (ôm trọn nhãn `R`, `S`...).
+   - `y0` (đỉnh hộp) TUYỆT ĐỐI KHÔNG chạm vào dòng chữ câu hỏi phía trên hình (như `"như hình vẽ sau"`, `"Cho chu trình enthalpy sau:"`); `y1` (đáy hộp) dừng ngay dưới đáy cốc/chân đế, TUYỆT ĐỐI KHÔNG kéo dài xuống dòng chữ câu hỏi phía dưới (như `"Cho biết trong thí nghiệm..."`).
+   - Trong sơ đồ phản ứng dùng `\\xrightarrow{...}`: GIỮ NGUYÊN 100% dấu tiếng Việt (vd `\\xrightarrow{+dd H_2SO_4 loãng}`, `\\xrightarrow{kết tinh}`) VÀ giữ nguyên ký hiệu trạng thái `(s)`, `(l)`, `(g)`, `(aq)` đi kèm từng chất (vd `CuO(s)`, `CuSO4(aq)`, `CuSO4.5H2O(s)`).
 9. Với trang đầu tiên có quốc hiệu / tên Sở / tên Trường / tên Kỳ thi ở phía trên: trích xuất vào object `"header"` (`left_lines`, `right_lines`, `candidate_line`) để dựng lại thành bảng 2 cột không viền.
 10. Mọi công thức hóa học / toán học / phương trình phản ứng / biến có chỉ số (`M_X`, `M_Y`, `C_{17}H_{33}COONa`, `C_2H_5OH`...) phải tách vào segment `{"type": "formula", "latex": "...", "category": "...", "state": ""}`:
    - `polyatomic_ion`: ion đa nguyên tử như `SO4^{2-}`, `NO3^-`, `PO4^{3-}`, `MnO4^-`, `NH4^+`, `CO3^{2-}`, `HCO3^-`, `Cr2O7^{2-}`, `[Fe(CN)6]^{3-}`, `OH^-`, `CH3COO^-`, `S2O3^{2-}`.

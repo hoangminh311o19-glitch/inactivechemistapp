@@ -69,6 +69,7 @@ def _clean_spacing(s: str) -> str:
     s = re.sub(r"\s+=(?=[^\s=])", " = ", s)
     # Căn khoảng trắng quanh dấu `+` giữa 2 chất (không phá điện tích kiểu Na+, Fe3+, Cu2+)
     s = re.sub(r"(\((?:s|l|g|aq)\))\s*\+\s*", r"\1 + ", s)
+    s = re.sub(r"([a-zà-ỹ]{2,})([A-Z][a-z]?(?:\(|[A-Z0-9]))", r"\1 \2", s)
     s = re.sub(r"([a-zà-ỹ\)])([.:])([A-ZÀ-Ỹ])", r"\1\2 \3", s)
     s = re.sub(r"(\((?:s|l|g|aq)\))([A-ZÀ-Ỹ])", r"\1 \2", s)
     s = re.sub(r"[ \t]{2,}", " ", s)
@@ -257,7 +258,17 @@ def append_plain_formula(paragraph: Any, latex: str, bold: bool = False) -> None
             if STATE_RE.match(sp):
                 append_state_symbol(paragraph, sp)
             else:
-                append_plain_formula(paragraph, sp, bold=bold)
+                stripped = sp.strip()
+                lead_sp = sp.startswith(" ") and not stripped.startswith(("→", "⇌", "↔"))
+                trail_sp = sp.endswith(" ") and not stripped.endswith(("→", "⇌", "↔"))
+                if lead_sp:
+                    r_sp = paragraph.add_run(" ")
+                    _style_run(r_sp, bold=bold)
+                if stripped:
+                    append_plain_formula(paragraph, stripped, bold=bold)
+                if trail_sp and stripped:
+                    r_sp = paragraph.add_run(" ")
+                    _style_run(r_sp, bold=bold)
         if trailing_state:
             append_state_symbol(paragraph, trailing_state)
         return
@@ -670,10 +681,15 @@ def _append_rich_text_string(paragraph: Any, txt: str, bold: bool = False, itali
 
 
 def append_segments(paragraph: Any, segments: list[dict[str, Any]], default_bold: bool = False) -> None:
+    prev_tail = ""
     for seg in segments:
         stype = seg.get("type", "text")
         if stype == "formula":
             latex = seg.get("latex", "")
+            # Chống dính chữ giữa đoạn text trước (vd "hòa tan") và công thức tiếp theo (vd "Cu(OH)2")
+            if prev_tail and prev_tail[-1].isalpha():
+                r_sp = paragraph.add_run(" ")
+                _style_run(r_sp, bold=default_bold)
             cat = classify_formula(latex, seg.get("category"))
             if cat in ("polyatomic_ion", "math_complex"):
                 append_omml_equation(paragraph, latex)
@@ -681,13 +697,19 @@ def append_segments(paragraph: Any, segments: list[dict[str, Any]], default_bold
                 append_plain_formula(paragraph, latex, bold=default_bold or bool(seg.get("bold")))
             if seg.get("state"):
                 append_state_symbol(paragraph, seg.get("state"))
+            prev_tail = ")" if seg.get("state") else (latex[-1:] if latex else "")
         else:
+            txt = seg.get("text", "")
+            if prev_tail and prev_tail[-1] in ")]0123456789" and txt and txt[0].isalpha():
+                r_sp = paragraph.add_run(" ")
+                _style_run(r_sp, bold=default_bold)
             _append_rich_text_string(
                 paragraph,
-                seg.get("text", ""),
+                txt,
                 bold=default_bold or bool(seg.get("bold")),
                 italic=bool(seg.get("italic")),
             )
+            prev_tail = txt[-1:] if txt else prev_tail
 
 
 def _crop_figure(
