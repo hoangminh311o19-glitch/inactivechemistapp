@@ -236,7 +236,19 @@ export function nextBondAngle(graph: OrgGraph, atom: OrgAtom): number {
         : Math.round(incoming / Math.PI) * Math.PI
     const c1 = incoming + Math.PI / 3
     const c2 = incoming - Math.PI / 3
-    return angleDiff(c1, preferred) <= angleDiff(c2, preferred) + 1e-4 ? c1 : c2
+    const scoreCand = (ang: number) => {
+      const tx = atom.x + Math.cos(ang) * BOND_LEN
+      const ty = atom.y + Math.sin(ang) * BOND_LEN
+      let minClear = 999
+      for (const a of graph.atoms) {
+        if (a.id === atom.id || a.id === nb.id) continue
+        minClear = Math.min(minClear, dist(tx, ty, a.x, a.y))
+      }
+      // Ưu tiên: (1) không đè vào nhóm khác, (2) tiếp nối zigzag preferred, (3) hướng lên trên (sin < 0) khi cân bằng
+      const collisionPenalty = minClear < BOND_LEN * 0.9 ? 10 : 0
+      return collisionPenalty + angleDiff(ang, preferred) + Math.sin(ang) * 0.02
+    }
+    return scoreCand(c1) <= scoreCand(c2) ? c1 : c2
   }
   return openGapAngle(graph, atom)
 }
@@ -259,21 +271,126 @@ export function snapAnglePoint(
   }
 }
 
+/**
+ * Tự động chuẩn hóa nhãn H trên dị tố / nhóm thế khi tổng bậc liên kết tại đỉnh tăng lên:
+ * - OH / HO (bậc >= 2) -> O
+ * - NH₂ / H₂N (bậc = 2 -> NH; bậc >= 3 -> N)
+ * - NH / HN (bậc >= 3) -> N
+ * - SH / HS (bậc >= 2) -> S
+ * - CH₃ / H₃C / CH₂ / CH (bậc >= 2) -> '' (Carbon ẩn khung xương)
+ */
+export function normalizeHeteroLabel(graph: OrgGraph, atomIds: string[]): OrgGraph {
+  const idSet = new Set(atomIds)
+  let changed = false
+  const nextAtoms = graph.atoms.map((a) => {
+    if (!idSet.has(a.id)) return a
+    const raw = a.label.trim()
+    if (!raw) return a
+    const used = graph.bonds
+      .filter((b) => b.type !== 'hbond' && b.type !== 'partial' && (b.from === a.id || b.to === a.id))
+      .reduce((s, b) => s + bondOrder(b.type), 0)
+
+    let nextLabel = raw
+    if ((raw === 'OH' || raw === 'HO') && used >= 2) nextLabel = 'O'
+    else if (raw === 'NH₂' || raw === 'H₂N') {
+      if (used >= 3) nextLabel = 'N'
+      else if (used === 2) nextLabel = 'NH'
+    } else if ((raw === 'NH' || raw === 'HN') && used >= 3) nextLabel = 'N'
+    else if ((raw === 'SH' || raw === 'HS') && used >= 2) nextLabel = 'S'
+    else if ((raw === 'CH₃' || raw === 'H₃C' || raw === 'CH₂' || raw === 'CH') && used >= 2) nextLabel = ''
+
+    if (nextLabel !== a.label) {
+      changed = true
+      return { ...a, label: nextLabel }
+    }
+    return a
+  })
+  return changed ? { ...graph, atoms: nextAtoms } : graph
+}
+
 export function addOrUpdateBond(graph: OrgGraph, fromId: string, toId: string, type: BondType): OrgGraph {
   if (fromId === toId) return graph
   const existing = graph.bonds.find(
     (b) => (b.from === fromId && b.to === toId) || (b.from === toId && b.to === fromId),
   )
-  if (existing) {
-    return {
-      ...graph,
-      bonds: graph.bonds.map((b) => (b.id === existing.id ? { ...b, type } : b)),
+  const next: OrgGraph = existing
+    ? {
+        ...graph,
+        bonds: graph.bonds.map((b) => (b.id === existing.id ? { ...b, type } : b)),
+      }
+    : {
+        ...graph,
+        bonds: [...graph.bonds, { id: uid(), from: fromId, to: toId, type }],
+      }
+  return normalizeHeteroLabel(next, [fromId, toId])
+}
+
+/**
+ * Gắn vòng n cạnh (3, 4, 5, 6, Benzen) lên một đỉnh có sẵn theo đúng góc `nextBondAngle`:
+ * - Tâm vòng luôn nằm thẳng hàng trên tia kéo dài của liên kết nối ra vòng (0° lệch trục).
+ * - Đỉnh C đầu mạch (`orderSum <= 1`, không thơm, không ép `forceSingleBond`): dùng chính đỉnh đó làm 1 đỉnh của vòng.
+ * - Dị tố (`OH`, `O`, `NH₂`, `S`...) hoặc đỉnh trong vòng/bậc cao: mọc liên kết đơn từ đỉnh ra `C_ring` thẳng hàng với tâm vòng,
+ *   và tự động chuẩn hóa nhãn dị tố (`OH` -> `O`, `NH₂` -> `NH`...).
+ */
+export function attachRingToAtom(
+  graph: OrgGraph,
+  atomId: string,
+  sides: number,
+  aromatic = false,
+  forceSingleBond = false,
+): OrgGraph {
+  const atom = graph.atoms.find((a) => a.id === atomId)
+  if (!atom) return graph
+
+  const covBonds = graph.bonds.filter(
+    (b) => b.type !== 'hbond' && b.type !== 'partial' && (b.from === atomId || b.to === atomId),
+  )
+  const orderSum = covBonds.reduce((s, b) => s + bondOrder(b.type), 0)
+  const isCarbon = !atom.label.trim() || atom.label === 'C' || atom.label === 'CH₃' || atom.label === 'H₃C'
+  const isArom = isAtomInAromaticRing(graph, atomId)
+
+  const baseAng = nextBondAngle(graph, atom)
+  const r = BOND_LEN / (2 * Math.sin(Math.PI / sides))
+  const nextAtoms = graph.atoms.map((a) => ({ ...a }))
+  let next: OrgGraph = { ...graph, atoms: nextAtoms, bonds: [...graph.bonds] }
+
+  if (!forceSingleBond && isCarbon && !isArom && orderSum <= 1) {
+    const target = nextAtoms.find((a) => a.id === atomId)
+    if (target) target.label = ''
+    const rcx = atom.x + Math.cos(baseAng) * r
+    const rcy = atom.y + Math.sin(baseAng) * r
+    const startAng = baseAng + Math.PI
+    const ringIds: string[] = [atomId]
+    for (let k = 1; k < sides; k++) {
+      const ang = startAng + (k * 2 * Math.PI) / sides
+      const id = uid()
+      nextAtoms.push({ id, x: Math.round(rcx + Math.cos(ang) * r), y: Math.round(rcy + Math.sin(ang) * r), label: '' })
+      ringIds.push(id)
     }
+    for (let i = 0; i < sides; i++) {
+      next = addOrUpdateBond(next, ringIds[i], ringIds[(i + 1) % sides], aromatic && i % 2 === 0 ? 'double' : 'single')
+    }
+    return next
   }
-  return {
-    ...graph,
-    bonds: [...graph.bonds, { id: uid(), from: fromId, to: toId, type }],
+
+  // Nối qua 1 liên kết đơn từ `atomId` -> `C_ring`, tâm vòng nằm chính xác trên tia `atomId -> C_ring`
+  const c1x = atom.x + Math.cos(baseAng) * BOND_LEN
+  const c1y = atom.y + Math.sin(baseAng) * BOND_LEN
+  const rcx = c1x + Math.cos(baseAng) * r
+  const rcy = c1y + Math.sin(baseAng) * r
+  const startAng = baseAng + Math.PI
+  const ringIds: string[] = []
+  for (let k = 0; k < sides; k++) {
+    const ang = startAng + (k * 2 * Math.PI) / sides
+    const id = uid()
+    nextAtoms.push({ id, x: Math.round(rcx + Math.cos(ang) * r), y: Math.round(rcy + Math.sin(ang) * r), label: '' })
+    ringIds.push(id)
   }
+  next = addOrUpdateBond(next, atomId, ringIds[0], 'single')
+  for (let i = 0; i < sides; i++) {
+    next = addOrUpdateBond(next, ringIds[i], ringIds[(i + 1) % sides], aromatic && i % 2 === 0 ? 'double' : 'single')
+  }
+  return next
 }
 
 /** Thêm vòng n cạnh (3, 4, 5, 6); tự ghép đỉnh nếu trùng đỉnh cũ (<14px). */
@@ -737,45 +854,7 @@ export function applyReShikiAtomHotkey(graph: OrgGraph, atomId: string, key: str
   if (key === '3' || key === 'a' || key === 'P' || key === '6' || key === '7' || key === 'u') {
     const sides = key === 'u' ? 4 : key === '7' ? 5 : 6
     const isArom = key === '3' || key === 'a' || key === 'P'
-    // Đỉnh C đầu mạch/rời (orderSum <= 1) có thể làm luôn 1 đỉnh của vòng (share atom như ReShiki `ring_edit`),
-    // ngược lại (đỉnh trong vòng/bậc cao) nối qua 1 liên kết đơn ra ngoài!
-    const baseAng = nextBondAngle(next, getA(atomId))
-    const r = BOND_LEN / (2 * Math.sin(Math.PI / sides))
-    if (isCarbon && !aromatic && orderSum <= 1 && key !== 'P') {
-      getA(atomId).label = ''
-      const rcx = atom.x + Math.cos(baseAng) * r
-      const rcy = atom.y + Math.sin(baseAng) * r
-      const startAng = baseAng + Math.PI
-      const ringIds: string[] = [atomId]
-      for (let k = 1; k < sides; k++) {
-        const ang = startAng + (k * 2 * Math.PI) / sides
-        const id = uid()
-        nextAtoms.push({ id, x: Math.round(rcx + Math.cos(ang) * r), y: Math.round(rcy + Math.sin(ang) * r), label: '' })
-        ringIds.push(id)
-      }
-      for (let i = 0; i < sides; i++) {
-        next = addOrUpdateBond(next, ringIds[i], ringIds[(i + 1) % sides], isArom && i % 2 === 0 ? 'double' : 'single')
-      }
-      return next
-    }
-    // Gắn vòng thế qua 1 liên kết đơn hướng thẳng ra ngoài
-    const c1x = atom.x + Math.cos(baseAng) * BOND_LEN
-    const c1y = atom.y + Math.sin(baseAng) * BOND_LEN
-    const rcx = c1x + Math.cos(baseAng) * r
-    const rcy = c1y + Math.sin(baseAng) * r
-    const startAng = baseAng + Math.PI
-    const ringIds: string[] = []
-    for (let k = 0; k < sides; k++) {
-      const ang = startAng + (k * 2 * Math.PI) / sides
-      const id = uid()
-      nextAtoms.push({ id, x: Math.round(rcx + Math.cos(ang) * r), y: Math.round(rcy + Math.sin(ang) * r), label: '' })
-      ringIds.push(id)
-    }
-    next = addOrUpdateBond(next, atomId, ringIds[0], 'single')
-    for (let i = 0; i < sides; i++) {
-      next = addOrUpdateBond(next, ringIds[i], ringIds[(i + 1) % sides], isArom && i % 2 === 0 ? 'double' : 'single')
-    }
-    return next
+    return attachRingToAtom(graph, atomId, sides, isArom, false)
   }
 
   return null

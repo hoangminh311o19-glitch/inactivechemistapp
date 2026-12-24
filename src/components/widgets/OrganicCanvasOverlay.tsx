@@ -52,6 +52,7 @@ import {
   addRing,
   analyzeFormula,
   applyReShikiAtomHotkey,
+  attachRingToAtom,
   BOND_LEN,
   computeBondGeometry,
   computeCurvedArrowGeometry,
@@ -1053,9 +1054,7 @@ export default function OrganicCanvasOverlay() {
       } else if (hitBond) {
         commit(fuseRingOnBond(graph, hitBond.id, tool.sides, tool.aromatic))
       } else if (hitAtom) {
-        const ang = nextBondAngle(graph, hitAtom)
-        const r = BOND_LEN / (2 * Math.sin(Math.PI / tool.sides))
-        commit(addRing(graph, tool.sides, hitAtom.x + Math.cos(ang) * r, hitAtom.y + Math.sin(ang) * r, tool.aromatic))
+        commit(attachRingToAtom(graph, hitAtom.id, tool.sides, tool.aromatic))
       } else {
         commit(addRing(graph, tool.sides, x, y, tool.aromatic))
       }
@@ -1363,11 +1362,7 @@ export default function OrganicCanvasOverlay() {
     } else if (hoverBondId) {
       preview = fuseRingOnBond(graph, hoverBondId, tool.sides, tool.aromatic)
     } else if (hoverAtomId) {
-      const ha = atomMap.get(hoverAtomId)
-      if (!ha) return null
-      const ang = nextBondAngle(graph, ha)
-      const r = BOND_LEN / (2 * Math.sin(Math.PI / tool.sides))
-      preview = addRing(graph, tool.sides, ha.x + Math.cos(ang) * r, ha.y + Math.sin(ang) * r, tool.aromatic)
+      preview = attachRingToAtom(graph, hoverAtomId, tool.sides, tool.aromatic)
     } else {
       preview = addRing(graph, tool.sides, x, y, tool.aromatic)
     }
