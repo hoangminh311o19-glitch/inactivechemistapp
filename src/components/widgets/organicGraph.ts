@@ -245,28 +245,166 @@ export function makePreset(kind: 'benzene' | 'ethanol' | 'acetic' | 'phenol' | '
 
 const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
+/* ==================== ĐỊNH VỊ NHÃN NGUYÊN TỬ CHUẨN CHEMDRAW ==================== */
+
+/** Bảng đảo chiều chuẩn hóa học cho các nhóm chức phổ biến (thuận <-> nghịch). */
+const FLIP_PAIRS: [string, string][] = [
+  ['OH', 'HO'],
+  ['NH₂', 'H₂N'],
+  ['NH', 'HN'],
+  ['SH', 'HS'],
+  ['CH₃', 'H₃C'],
+  ['CH₂', 'H₂C'],
+  ['CH', 'HC'],
+  ['CH₂OH', 'HOCH₂'],
+  ['COOH', 'HOOC'],
+  ['CHO', 'OHC'],
+  ['NO₂', 'O₂N'],
+  ['SO₃H', 'HO₃S'],
+  ['CN', 'NC'],
+  ['OCH₃', 'H₃CO'],
+  ['C₂H₅', 'H₅C₂'],
+  ['COOCH₃', 'H₃COOC'],
+  ['CONH₂', 'H₂NOC'],
+  ['CH₂NH₂', 'H₂NCH₂'],
+]
+
+const TO_FORWARD = new Map<string, string>()
+const TO_REVERSED = new Map<string, string>()
+for (const [fwd, rev] of FLIP_PAIRS) {
+  TO_FORWARD.set(fwd, fwd)
+  TO_FORWARD.set(rev, fwd)
+  TO_REVERSED.set(fwd, rev)
+  TO_REVERSED.set(rev, rev)
+}
+
+/** Ước lượng độ rộng ký tự trong font "Times New Roman", Times, serif theo tỷ lệ fontSize. */
+function charWidthRatio(ch: string): number {
+  if ('MW'.includes(ch)) return 0.89
+  if ('ONHGQDU'.includes(ch)) return 0.72
+  if ('CBRKAVXY'.includes(ch)) return 0.67
+  if ('SPEFLTZJ'.includes(ch)) return 0.58
+  if (ch === 'I') return 0.33
+  if ('lirtfj'.includes(ch)) return 0.3
+  if (/[a-z]/.test(ch)) return 0.48
+  if (/[0-9]/.test(ch)) return 0.5
+  if (/[₀-₉⁰-⁹⁺⁻]/.test(ch)) return 0.42
+  return 0.55
+}
+
+export function measureTextWidth(text: string, fontSize = ACS_FONT_SIZE): number {
+  let sum = 0
+  for (const ch of text) sum += charWidthRatio(ch)
+  return sum * fontSize
+}
+
+export interface AtomLabelLayout {
+  /** Chuỗi hiển thị cuối cùng (đã tự đảo chiều nếu liên kết đến từ bên phải) */
+  text: string
+  /** Tọa độ x đặt <text> */
+  textX: number
+  /** Tọa độ baseline y (đặt sao cho tâm cap-height chữ hoa nằm đúng atom.y) */
+  baselineY: number
+  textAnchor: 'start' | 'end'
+  /** Hộp chữ thực tế (chưa cộng margin) để cắt đầu liên kết chính xác */
+  boxLeft: number
+  boxRight: number
+  boxTop: number
+  boxBottom: number
+}
+
 /**
- * Tính điểm đầu/cuối của liên kết sau khi rút ngắn theo chuẩn ACS marginWidth (1.6 pt = 4px)
- * để đầu liên kết không chạm sát chữ mà vẫn giữ nền trong suốt.
+ * Tính vị trí hiển thị nhãn nguyên tử/nhóm chức sao cho TÂM NGUYÊN TỬ NEO
+ * nằm đúng tọa độ (atom.x, atom.y), tự đảo chiều khi liên kết đến từ bên phải,
+ * và căn dọc theo tâm cap-height (alphabetic baseline).
  */
-export function trimBondEnds(a1: OrgAtom, a2: OrgAtom) {
+export function layoutAtomLabel(graph: OrgGraph, atom: OrgAtom): AtomLabelLayout | null {
+  const raw = atom.label.trim()
+  if (!raw) return null
+
+  const map = new Map(graph.atoms.map((a) => [a.id, a]))
+  let sumDx = 0
+  let deg = 0
+  for (const b of graph.bonds) {
+    const otherId = b.from === atom.id ? b.to : b.to === atom.id ? b.from : null
+    if (!otherId) continue
+    const other = map.get(otherId)
+    if (!other) continue
+    const d = dist(atom.x, atom.y, other.x, other.y) || 1
+    sumDx += (other.x - atom.x) / d
+    deg++
+  }
+  const avgDx = deg > 0 ? sumDx / deg : 0
+  const flipRight = avgDx > 0.15
+
+  const forward = TO_FORWARD.get(raw) ?? raw
+  const display = flipRight ? (TO_REVERSED.get(forward) ?? raw) : forward
+  const totalW = measureTextWidth(display)
+
+  let textAnchor: 'start' | 'end' = 'start'
+  let textX: number
+
+  // Kiểm tra nhãn chỉ có 1 ký hiệu nguyên tố (vd O, N, Cl, Br)
+  const singleElem = /^[A-Z][a-z]?$/.test(display)
+  if (singleElem) {
+    textAnchor = 'start'
+    textX = atom.x - totalW / 2
+  } else if (flipRight && TO_REVERSED.has(forward)) {
+    // Liên kết từ bên phải -> căn tâm nguyên tử neo ở CUỐI (O trong HO, N trong H₂N, C trong HOOC/H₃C...)
+    const trailingElem = display.match(/([A-Z][a-z]?)[₀-₉]*$/)?.[1] ?? display[display.length - 1]
+    const anchorW = measureTextWidth(trailingElem)
+    textAnchor = 'end'
+    textX = atom.x + anchorW / 2
+  } else {
+    // Liên kết từ bên trái hoặc thẳng đứng -> căn tâm nguyên tử neo ở ĐẦU (O trong OH, N trong NH₂, C trong COOH...)
+    const leadingElem = display.match(/^([A-Z][a-z]?)/)?.[1] ?? display[0]
+    const anchorW = measureTextWidth(leadingElem)
+    textAnchor = 'start'
+    textX = atom.x - anchorW / 2
+  }
+
+  const boxLeft = textAnchor === 'start' ? textX : textX - totalW
+  const boxRight = textAnchor === 'start' ? textX + totalW : textX
+  // Cap-height Times New Roman ~ 0.66*fontSize => dịch baseline xuống 0.34*fontSize để tâm chữ hoa trùng atom.y
+  const baselineY = atom.y + ACS_FONT_SIZE * 0.34
+  const hasSub = /[₀-₉]/.test(display)
+  const boxTop = atom.y - ACS_FONT_SIZE * 0.35
+  const boxBottom = atom.y + ACS_FONT_SIZE * (hasSub ? 0.46 : 0.35)
+
+  return { text: display, textX, baselineY, textAnchor, boxLeft, boxRight, boxTop, boxBottom }
+}
+
+/**
+ * Cắt đầu liên kết theo giao điểm tia với hộp chữ thực tế (+ ACS_MARGIN_WIDTH = 4.0px).
+ * Đầu liên kết luôn hướng thẳng vào tâm nguyên tử neo và dừng cách chữ đúng 4px.
+ */
+export function trimBondEnds(
+  a1: OrgAtom,
+  a2: OrgAtom,
+  l1: AtomLabelLayout | null = null,
+  l2: AtomLabelLayout | null = null,
+) {
   const dx = a2.x - a1.x
   const dy = a2.y - a1.y
   const len = Math.hypot(dx, dy) || 1
   const ux = dx / len
   const uy = dy / len
+  const m = ACS_MARGIN_WIDTH
 
-  const calcTrim = (label: string) => {
-    if (!label) return 0
-    // Bán trục dọc theo chiều cao chữ hoa (~0.34*fontSize) + margin; bán trục ngang theo độ dài nhãn
-    const ry = ACS_FONT_SIZE * 0.34 + ACS_MARGIN_WIDTH
-    const rx = ACS_FONT_SIZE * 0.28 * Math.min(label.length, 3.2) + ACS_MARGIN_WIDTH
-    const ellipseR = 1 / Math.hypot(ux / rx, uy / ry)
-    return Math.min(ellipseR, len * 0.38)
+  const rayBoxExit = (originX: number, originY: number, dirX: number, dirY: number, box: AtomLabelLayout | null) => {
+    if (!box) return 0
+    const L = box.boxLeft - m
+    const R = box.boxRight + m
+    const T = box.boxTop - m
+    const B = box.boxBottom + m
+    const tx = dirX > 1e-6 ? (R - originX) / dirX : dirX < -1e-6 ? (L - originX) / dirX : Infinity
+    const ty = dirY > 1e-6 ? (B - originY) / dirY : dirY < -1e-6 ? (T - originY) / dirY : Infinity
+    const t = Math.min(tx, ty)
+    return t > 0 && Number.isFinite(t) ? Math.min(t, len * 0.44) : 0
   }
 
-  const t1 = calcTrim(a1.label)
-  const t2 = calcTrim(a2.label)
+  const t1 = rayBoxExit(a1.x, a1.y, ux, uy, l1)
+  const t2 = rayBoxExit(a2.x, a2.y, -ux, -uy, l2)
   return {
     x1: a1.x + ux * t1,
     y1: a1.y + uy * t1,
@@ -274,28 +412,186 @@ export function trimBondEnds(a1: OrgAtom, a2: OrgAtom) {
     y2: a2.y - uy * t2,
     ux,
     uy,
+    len,
+    t1,
+    t2,
   }
 }
 
-/** Xuất đồ thị thành SVG vector chuẩn ACS Document 1996, font Times New Roman, nền trong suốt. */
+/** Tìm hướng tâm vòng nhỏ nhất (3–8 cạnh) chứa liên kết `bond` (trả về +1/-1 theo pháp tuyến, hoặc 0 nếu không nằm trong vòng). */
+function ringInteriorSide(graph: OrgGraph, bond: OrgBond, nx: number, ny: number): number {
+  const adj = new Map<string, string[]>()
+  for (const b of graph.bonds) {
+    if (b.id === bond.id) continue
+    const l1 = adj.get(b.from) ?? []
+    l1.push(b.to)
+    adj.set(b.from, l1)
+    const l2 = adj.get(b.to) ?? []
+    l2.push(b.from)
+    adj.set(b.to, l2)
+  }
+
+  // BFS tìm đường đi ngắn nhất từ bond.from -> bond.to không đi qua bond (vòng <= 8 đỉnh)
+  const queue: string[][] = [[bond.from]]
+  const visited = new Set<string>([bond.from])
+  let ringPath: string[] | null = null
+  while (queue.length > 0) {
+    const path = queue.shift()!
+    if (path.length > 7) continue
+    const cur = path[path.length - 1]
+    for (const nxt of adj.get(cur) ?? []) {
+      if (nxt === bond.to) {
+        ringPath = [...path, nxt]
+        break
+      }
+      if (!visited.has(nxt)) {
+        visited.add(nxt)
+        queue.push([...path, nxt])
+      }
+    }
+    if (ringPath) break
+  }
+  if (!ringPath) return 0
+
+  const map = new Map(graph.atoms.map((a) => [a.id, a]))
+  let cx = 0
+  let cy = 0
+  let n = 0
+  for (const id of ringPath) {
+    const a = map.get(id)
+    if (a) {
+      cx += a.x
+      cy += a.y
+      n++
+    }
+  }
+  if (n === 0) return 0
+  cx /= n
+  cy /= n
+
+  const a1 = map.get(bond.from)!
+  const a2 = map.get(bond.to)!
+  const mx = (a1.x + a2.x) / 2
+  const my = (a1.y + a2.y) / 2
+  const dot = (cx - mx) * nx + (cy - my) * ny
+  return dot >= 0 ? 1 : -1
+}
+
+export interface BondDrawPrimitives {
+  lines: { x1: number; y1: number; x2: number; y2: number }[]
+  polygon?: string
+}
+
+/** Tính hình học vẽ liên kết dùng chung cho cả canvas React và xuất SVG (100% đồng nhất). */
+export function computeBondGeometry(
+  graph: OrgGraph,
+  bond: OrgBond,
+  labels: Map<string, AtomLabelLayout | null>,
+  atomMap: Map<string, OrgAtom>,
+): BondDrawPrimitives | null {
+  const a1 = atomMap.get(bond.from)
+  const a2 = atomMap.get(bond.to)
+  if (!a1 || !a2) return null
+
+  const { x1, y1, x2, y2, ux, uy, len, t1, t2 } = trimBondEnds(
+    a1,
+    a2,
+    labels.get(a1.id) ?? null,
+    labels.get(a2.id) ?? null,
+  )
+  const nx = -uy
+  const ny = ux
+
+  if (bond.type === 'single') {
+    return { lines: [{ x1, y1, x2, y2 }] }
+  }
+
+  if (bond.type === 'double') {
+    const ringSide = ringInteriorSide(graph, bond, nx, ny)
+    if (ringSide !== 0) {
+      // Chuẩn ChemDraw: nét chính nằm trên cạnh vòng, nét phụ dịch vào trong tâm vòng và thụt mỗi đầu ~18%
+      const offset = ACS_BOND_SPACING * 0.85 * ringSide
+      const inset1 = Math.max(t1, len * 0.18)
+      const inset2 = Math.max(t2, len * 0.18)
+      return {
+        lines: [
+          { x1, y1, x2, y2 },
+          {
+            x1: a1.x + ux * inset1 + nx * offset,
+            y1: a1.y + uy * inset1 + ny * offset,
+            x2: a2.x - ux * inset2 + nx * offset,
+            y2: a2.y - uy * inset2 + ny * offset,
+          },
+        ],
+      }
+    }
+    const o = ACS_BOND_SPACING / 2
+    return {
+      lines: [
+        { x1: x1 + nx * o, y1: y1 + ny * o, x2: x2 + nx * o, y2: y2 + ny * o },
+        { x1: x1 - nx * o, y1: y1 - ny * o, x2: x2 - nx * o, y2: y2 - ny * o },
+      ],
+    }
+  }
+
+  if (bond.type === 'triple') {
+    const o = ACS_BOND_SPACING * 0.85
+    return {
+      lines: [
+        { x1, y1, x2, y2 },
+        { x1: x1 + nx * o, y1: y1 + ny * o, x2: x2 + nx * o, y2: y2 + ny * o },
+        { x1: x1 - nx * o, y1: y1 - ny * o, x2: x2 - nx * o, y2: y2 - ny * o },
+      ],
+    }
+  }
+
+  const wedgeHalf = ACS_BOLD_WIDTH / 2
+  if (bond.type === 'wedge') {
+    return {
+      lines: [],
+      polygon: `${x1.toFixed(1)},${y1.toFixed(1)} ${(x2 + nx * wedgeHalf).toFixed(1)},${(y2 + ny * wedgeHalf).toFixed(1)} ${(x2 - nx * wedgeHalf).toFixed(1)},${(y2 - ny * wedgeHalf).toFixed(1)}`,
+    }
+  }
+
+  // dash
+  const lines: { x1: number; y1: number; x2: number; y2: number }[] = []
+  const steps = 6
+  for (let i = 1; i <= steps; i++) {
+    const t = i / (steps + 1)
+    const cx = x1 + (x2 - x1) * t
+    const cy = y1 + (y2 - y1) * t
+    const w = 0.8 + t * (wedgeHalf - 0.5)
+    lines.push({ x1: cx + nx * w, y1: cy + ny * w, x2: cx - nx * w, y2: cy - ny * w })
+  }
+  return { lines }
+}
+
+/** Xuất đồ thị thành SVG vector chuẩn ACS Document 1996 + ChemDraw label anchor, font Times New Roman. */
 export function exportOrganicSvg(
   graph: OrgGraph,
   color: string,
 ): { dataURL: string; width: number; height: number } | null {
   if (graph.atoms.length === 0) return null
-  const map = new Map(graph.atoms.map((a) => [a.id, a]))
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+  const labels = new Map<string, AtomLabelLayout | null>(graph.atoms.map((a) => [a.id, layoutAtomLabel(graph, a)]))
 
   let minX = Infinity
   let minY = Infinity
   let maxX = -Infinity
   let maxY = -Infinity
   for (const a of graph.atoms) {
-    const padX = a.label ? Math.max(18, a.label.length * (ACS_FONT_SIZE * 0.42)) : 8
-    const padY = a.label ? ACS_FONT_SIZE * 0.65 : 8
-    minX = Math.min(minX, a.x - padX)
-    maxX = Math.max(maxX, a.x + padX)
-    minY = Math.min(minY, a.y - padY)
-    maxY = Math.max(maxY, a.y + padY)
+    const lbl = labels.get(a.id)
+    if (lbl) {
+      minX = Math.min(minX, lbl.boxLeft)
+      maxX = Math.max(maxX, lbl.boxRight)
+      minY = Math.min(minY, lbl.boxTop)
+      maxY = Math.max(maxY, lbl.boxBottom)
+    } else {
+      minX = Math.min(minX, a.x - 6)
+      maxX = Math.max(maxX, a.x + 6)
+      minY = Math.min(minY, a.y - 6)
+      maxY = Math.max(maxY, a.y + 6)
+    }
   }
 
   const pad = 12
@@ -305,55 +601,22 @@ export function exportOrganicSvg(
   const vh = Math.max(50, Math.ceil(maxY - minY + pad * 2))
 
   const parts: string[] = []
-  const doubleOffset = ACS_BOND_SPACING / 2
-  const tripleOffset = ACS_BOND_SPACING * 0.85
-  const wedgeHalf = ACS_BOLD_WIDTH / 2
-
   for (const b of graph.bonds) {
-    const a1 = map.get(b.from)
-    const a2 = map.get(b.to)
-    if (!a1 || !a2) continue
-    const { x1, y1, x2, y2, ux, uy } = trimBondEnds(a1, a2)
-    const nx = -uy
-    const ny = ux
-
-    if (b.type === 'single') {
-      parts.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`)
-    } else if (b.type === 'double') {
-      const o = doubleOffset
-      parts.push(
-        `<line x1="${(x1 + nx * o).toFixed(1)}" y1="${(y1 + ny * o).toFixed(1)}" x2="${(x2 + nx * o).toFixed(1)}" y2="${(y2 + ny * o).toFixed(1)}"/>`,
-        `<line x1="${(x1 - nx * o).toFixed(1)}" y1="${(y1 - ny * o).toFixed(1)}" x2="${(x2 - nx * o).toFixed(1)}" y2="${(y2 - ny * o).toFixed(1)}"/>`,
-      )
-    } else if (b.type === 'triple') {
-      const o = tripleOffset
-      parts.push(
-        `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`,
-        `<line x1="${(x1 + nx * o).toFixed(1)}" y1="${(y1 + ny * o).toFixed(1)}" x2="${(x2 + nx * o).toFixed(1)}" y2="${(y2 + ny * o).toFixed(1)}"/>`,
-        `<line x1="${(x1 - nx * o).toFixed(1)}" y1="${(y1 - ny * o).toFixed(1)}" x2="${(x2 - nx * o).toFixed(1)}" y2="${(y2 - ny * o).toFixed(1)}"/>`,
-      )
-    } else if (b.type === 'wedge') {
-      parts.push(
-        `<polygon fill="${color}" stroke="none" points="${x1.toFixed(1)},${y1.toFixed(1)} ${(x2 + nx * wedgeHalf).toFixed(1)},${(y2 + ny * wedgeHalf).toFixed(1)} ${(x2 - nx * wedgeHalf).toFixed(1)},${(y2 - ny * wedgeHalf).toFixed(1)}"/>`,
-      )
-    } else if (b.type === 'dash') {
-      const steps = 6
-      for (let i = 1; i <= steps; i++) {
-        const t = i / (steps + 1)
-        const cx = x1 + (x2 - x1) * t
-        const cy = y1 + (y2 - y1) * t
-        const w = 0.8 + t * (wedgeHalf - 0.5)
-        parts.push(
-          `<line x1="${(cx + nx * w).toFixed(1)}" y1="${(cy + ny * w).toFixed(1)}" x2="${(cx - nx * w).toFixed(1)}" y2="${(cy - ny * w).toFixed(1)}"/>`,
-        )
-      }
+    const geom = computeBondGeometry(graph, b, labels, atomMap)
+    if (!geom) continue
+    for (const l of geom.lines) {
+      parts.push(`<line x1="${l.x1.toFixed(1)}" y1="${l.y1.toFixed(1)}" x2="${l.x2.toFixed(1)}" y2="${l.y2.toFixed(1)}"/>`)
+    }
+    if (geom.polygon) {
+      parts.push(`<polygon fill="${color}" stroke="none" points="${geom.polygon}"/>`)
     }
   }
 
   for (const a of graph.atoms) {
-    if (!a.label) continue
+    const lbl = labels.get(a.id)
+    if (!lbl) continue
     parts.push(
-      `<text x="${a.x.toFixed(1)}" y="${a.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${color}" stroke="none">${escapeXml(a.label)}</text>`,
+      `<text x="${lbl.textX.toFixed(1)}" y="${lbl.baselineY.toFixed(1)}" text-anchor="${lbl.textAnchor}" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${color}" stroke="none">${escapeXml(lbl.text)}</text>`,
     )
   }
 

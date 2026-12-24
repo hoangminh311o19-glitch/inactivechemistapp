@@ -10,8 +10,6 @@ import {
 import { useAppStore } from '../../store/useAppStore'
 import { toUnicodeFormula } from './chemText'
 import {
-  ACS_BOLD_WIDTH,
-  ACS_BOND_SPACING,
   ACS_FONT_FAMILY,
   ACS_FONT_SIZE,
   ACS_LINE_WIDTH,
@@ -19,16 +17,17 @@ import {
   addRing,
   analyzeFormula,
   BOND_LEN,
+  computeBondGeometry,
   deleteAtom,
   deleteBond,
   EMPTY_GRAPH,
   exportOrganicSvg,
   findNearestAtom,
   findNearestBond,
+  layoutAtomLabel,
   makePreset,
   nextBondAngle,
   snapAnglePoint,
-  trimBondEnds,
   type BondType,
   type OrgAtom,
   type OrgGraph,
@@ -317,7 +316,11 @@ export default function OrganicEditorModal() {
   }
 
   const stroke = isDark ? '#f5f5f0' : '#1e1e1e'
-  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+  const atomMap = useMemo(() => new Map(graph.atoms.map((a) => [a.id, a])), [graph.atoms])
+  const labelMap = useMemo(
+    () => new Map(graph.atoms.map((a) => [a.id, layoutAtomLabel(graph, a)])),
+    [graph],
+  )
 
   const isSelected = (t: Tool) => JSON.stringify(t) === JSON.stringify(tool)
   const toolBtn = (active: boolean) =>
@@ -528,60 +531,17 @@ export default function OrganicEditorModal() {
             </defs>
             <rect width={CANVAS_W} height={CANVAS_H} fill="url(#org-grid)" />
 
-            {/* Các liên kết (chuẩn ACS Document 1996) */}
+            {/* Các liên kết (chuẩn ACS Document 1996 + nét đôi trong vòng thơm kiểu ChemDraw) */}
             <g fill="none" stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeLinecap="round" strokeLinejoin="round">
               {graph.bonds.map((b) => {
-                const a1 = atomMap.get(b.from)
-                const a2 = atomMap.get(b.to)
-                if (!a1 || !a2) return null
-                const { x1, y1, x2, y2, ux, uy } = trimBondEnds(a1, a2)
-                const nx = -uy
-                const ny = ux
-
-                if (b.type === 'single') return <line key={b.id} x1={x1} y1={y1} x2={x2} y2={y2} />
-                if (b.type === 'double') {
-                  const o = ACS_BOND_SPACING / 2
-                  return (
-                    <g key={b.id}>
-                      <line x1={x1 + nx * o} y1={y1 + ny * o} x2={x2 + nx * o} y2={y2 + ny * o} />
-                      <line x1={x1 - nx * o} y1={y1 - ny * o} x2={x2 - nx * o} y2={y2 - ny * o} />
-                    </g>
-                  )
-                }
-                if (b.type === 'triple') {
-                  const o = ACS_BOND_SPACING * 0.85
-                  return (
-                    <g key={b.id}>
-                      <line x1={x1} y1={y1} x2={x2} y2={y2} />
-                      <line x1={x1 + nx * o} y1={y1 + ny * o} x2={x2 + nx * o} y2={y2 + ny * o} />
-                      <line x1={x1 - nx * o} y1={y1 - ny * o} x2={x2 - nx * o} y2={y2 - ny * o} />
-                    </g>
-                  )
-                }
-                if (b.type === 'wedge') {
-                  const w = ACS_BOLD_WIDTH / 2
-                  return (
-                    <polygon
-                      key={b.id}
-                      fill={stroke}
-                      stroke="none"
-                      points={`${x1},${y1} ${x2 + nx * w},${y2 + ny * w} ${x2 - nx * w},${y2 - ny * w}`}
-                    />
-                  )
-                }
-                // dash
-                const wedgeHalf = ACS_BOLD_WIDTH / 2
+                const geom = computeBondGeometry(graph, b, labelMap, atomMap)
+                if (!geom) return null
                 return (
                   <g key={b.id}>
-                    {[1, 2, 3, 4, 5, 6].map((i) => {
-                      const t = i / 7
-                      const cx = x1 + (x2 - x1) * t
-                      const cy = y1 + (y2 - y1) * t
-                      const w = 0.8 + t * (wedgeHalf - 0.5)
-                      return (
-                        <line key={i} x1={cx + nx * w} y1={cy + ny * w} x2={cx - nx * w} y2={cy - ny * w} />
-                      )
-                    })}
+                    {geom.lines.map((l, idx) => (
+                      <line key={idx} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+                    ))}
+                    {geom.polygon && <polygon fill={stroke} stroke="none" points={geom.polygon} />}
                   </g>
                 )
               })}
@@ -599,27 +559,30 @@ export default function OrganicEditorModal() {
               )}
             </g>
 
-            {/* Nhãn nguyên tử + điểm hover */}
-            {graph.atoms.map((a) => (
-              <g key={a.id}>
-                {hoverAtomId === a.id && (
-                  <circle cx={a.x} cy={a.y} r="10" fill="rgba(99,102,241,0.22)" stroke="#6366f1" strokeWidth="1.2" />
-                )}
-                {a.label && (
-                  <text
-                    x={a.x}
-                    y={a.y}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontFamily={ACS_FONT_FAMILY}
-                    fontSize={ACS_FONT_SIZE}
-                    fill={stroke}
-                  >
-                    {a.label}
-                  </text>
-                )}
-              </g>
-            ))}
+            {/* Nhãn nguyên tử (neo đúng tâm nguyên tử đầu mối + auto-orient) & điểm hover */}
+            {graph.atoms.map((a) => {
+              const lbl = labelMap.get(a.id)
+              return (
+                <g key={a.id}>
+                  {hoverAtomId === a.id && (
+                    <circle cx={a.x} cy={a.y} r="10" fill="rgba(99,102,241,0.22)" stroke="#6366f1" strokeWidth="1.2" />
+                  )}
+                  {lbl && (
+                    <text
+                      x={lbl.textX}
+                      y={lbl.baselineY}
+                      textAnchor={lbl.textAnchor}
+                      dominantBaseline="alphabetic"
+                      fontFamily={ACS_FONT_FAMILY}
+                      fontSize={ACS_FONT_SIZE}
+                      fill={stroke}
+                    >
+                      {lbl.text}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
           </svg>
         </div>
 
