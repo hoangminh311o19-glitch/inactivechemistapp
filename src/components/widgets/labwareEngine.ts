@@ -3,16 +3,19 @@
  * Hỗ trợ chỉnh thời gian thực: mực nước (0–100%), màu dung dịch, bọt khí, ngọn lửa đèn cồn, nút đậy, nhãn điện cực.
  */
 
-export type LabwareCategory = 'vessels' | 'measuring' | 'heating' | 'electro'
+import { EXTRA_LABWARE_DEFS, renderExtraLabwareBody } from './labwareExtra'
+
+export type LabwareCategory = 'glassware' | 'gasline' | 'measuring' | 'heating' | 'electro'
 
 export interface LabwareState {
   itemId: string
-  liquidLevel: number // 0..100
+  liquidLevel: number // 0..100 (hoặc pít-tông xy-lanh / độ căng bóng khí)
   liquidColor: string
   liquidOpacity?: number
   hasBubbles?: boolean
   hasFlame?: boolean
   hasStopper?: boolean
+  isValveOpen?: boolean
   electrodeLabel?: 'Cu' | 'Zn' | 'Pt' | 'C'
 }
 
@@ -27,16 +30,19 @@ export interface LabwareDef {
   supportsBubbles?: boolean
   supportsFlame?: boolean
   supportsStopper?: boolean
+  supportsValve?: boolean
   supportsElectrode?: boolean
+  sliderLabel?: string
   defaultState: LabwareState
 }
 
 export const LABWARE_CATEGORIES: { id: 'all' | LabwareCategory; label: string }[] = [
   { id: 'all', label: 'Tất cả' },
-  { id: 'vessels', label: 'Bình & Cốc' },
+  { id: 'glassware', label: 'Glassware (Thủy tinh)' },
+  { id: 'gasline', label: 'Gas line (Dẫn khí)' },
   { id: 'measuring', label: 'Đo lường & Chiết' },
   { id: 'heating', label: 'Gia nhiệt & Giá đỡ' },
-  { id: 'electro', label: 'Điện hóa & Phụ kiện' },
+  { id: 'electro', label: 'Điện hóa' },
 ]
 
 export const SOLUTION_COLORS: { name: string; color: string }[] = [
@@ -58,12 +64,12 @@ export const ELECTRODE_PRESETS: { label: 'Cu' | 'Zn' | 'Pt' | 'C'; fill: string;
 ]
 
 export const BUILTIN_LABWARE: LabwareDef[] = [
-  // Bình & Cốc
+  // Bình & Cốc (Glassware)
   {
     id: 'beaker',
     name: 'Cốc thủy tinh',
     enName: 'Beaker',
-    category: 'vessels',
+    category: 'glassware',
     width: 140,
     height: 160,
     supportsLiquid: true,
@@ -74,7 +80,7 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     id: 'erlenmeyer',
     name: 'Bình tam giác',
     enName: 'Erlenmeyer flask',
-    category: 'vessels',
+    category: 'glassware',
     width: 140,
     height: 175,
     supportsLiquid: true,
@@ -86,7 +92,7 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     id: 'round-flask',
     name: 'Bình cầu đáy tròn',
     enName: 'Round-bottom flask',
-    category: 'vessels',
+    category: 'glassware',
     width: 140,
     height: 185,
     supportsLiquid: true,
@@ -98,7 +104,7 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     id: 'volumetric-flask',
     name: 'Bình định mức',
     enName: 'Volumetric flask',
-    category: 'vessels',
+    category: 'glassware',
     width: 130,
     height: 195,
     supportsLiquid: true,
@@ -109,7 +115,7 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     id: 'test-tube',
     name: 'Ống nghiệm',
     enName: 'Test tube',
-    category: 'vessels',
+    category: 'glassware',
     width: 72,
     height: 195,
     supportsLiquid: true,
@@ -121,7 +127,7 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     id: 'reagent-bottle',
     name: 'Lọ hóa chất có nắp',
     enName: 'Reagent bottle',
-    category: 'vessels',
+    category: 'glassware',
     width: 120,
     height: 175,
     supportsLiquid: true,
@@ -215,12 +221,12 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     defaultState: { itemId: 'tripod', liquidLevel: 0, liquidColor: '#bae6fd' },
   },
 
-  // Điện hóa & Phụ kiện
+  // Đường dẫn khí & Điện hóa
   {
     id: 'gas-tube',
-    name: 'Ống dẫn khí 90°',
-    enName: 'Delivery tube',
-    category: 'electro',
+    name: 'Ống dẫn khí chữ L (90°)',
+    enName: '90° elbow delivery tube',
+    category: 'gasline',
     width: 165,
     height: 135,
     supportsLiquid: false,
@@ -228,9 +234,9 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
   },
   {
     id: 'rubber-stopper',
-    name: 'Nút cao su',
-    enName: 'Rubber stopper',
-    category: 'electro',
+    name: 'Nút cao su đặc',
+    enName: 'Solid rubber stopper',
+    category: 'gasline',
     width: 90,
     height: 70,
     supportsLiquid: false,
@@ -247,6 +253,7 @@ export const BUILTIN_LABWARE: LabwareDef[] = [
     supportsElectrode: true,
     defaultState: { itemId: 'electrode', liquidLevel: 0, liquidColor: '#bae6fd', electrodeLabel: 'Cu' },
   },
+  ...EXTRA_LABWARE_DEFS,
 ]
 
 export function getLabwareDef(itemId: string): LabwareDef | undefined {
@@ -586,6 +593,19 @@ export function renderLabwareSvg(
         <line x1="36" y1="10" x2="36" y2="34" stroke="${stroke}" stroke-width="2.4" stroke-linecap="round"/>
         <rect x="22" y="34" width="28" height="126" rx="3" fill="${preset.fill}" fill-opacity="0.88" stroke="${stroke}" stroke-width="2.2"/>
         <text x="36" y="104" text-anchor="middle" font-family="Times New Roman, Times, serif" font-size="18" font-weight="bold" fill="#ffffff">${lbl}</text>`
+      break
+    }
+
+    default: {
+      body =
+        renderExtraLabwareBody(def.id, state, {
+          clipId,
+          stroke,
+          glassFill,
+          innerBg: dark ? '#1f2d28' : '#ffffff',
+          renderClippedLiquid,
+          renderStopper,
+        }) ?? ''
       break
     }
   }

@@ -1,4 +1,4 @@
-import { Droplets, Flame, Lock, Sparkles, X } from 'lucide-react'
+import { Droplets, Flame, Lock, Sparkles, ToggleLeft, ToggleRight, X } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
 import { updateLabwareElement } from '../canvas/boardApi'
 import {
@@ -40,10 +40,10 @@ export default function LabwareInspector() {
         <span>{def.name}</span>
       </div>
 
-      {/* Thanh trượt Mực nước 0% -> 100% */}
+      {/* Thanh trượt Mực nước / Pít-tông xy-lanh / Độ căng bóng 0% -> 100% */}
       {def.supportsLiquid && (
         <div className="flex items-center gap-2 text-xs">
-          <span className="text-[11px] opacity-75">Mực nước:</span>
+          <span className="text-[11px] opacity-75">{def.sliderLabel ?? 'Mực nước'}:</span>
           <input
             type="range"
             min={0}
@@ -117,6 +117,22 @@ export default function LabwareInspector() {
           }`}
         >
           <Flame size={12} /> {selected.state.hasFlame ? 'Đang cháy' : 'Tắt lửa'}
+        </button>
+      )}
+
+      {/* Trạng thái: Khóa thủy tinh / Van (Đóng / Mở) */}
+      {def.supportsValve && (
+        <button
+          type="button"
+          onClick={() => applyPatch({ isValveOpen: !(selected.state.isValveOpen !== false) })}
+          className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+            selected.state.isValveOpen !== false
+              ? 'bg-emerald-600 text-white'
+              : 'bg-red-600 text-white'
+          }`}
+        >
+          {selected.state.isValveOpen !== false ? <ToggleRight size={13} /> : <ToggleLeft size={13} />}
+          {selected.state.isValveOpen !== false ? 'Khóa: Mở' : 'Khóa: Đóng'}
         </button>
       )}
 
