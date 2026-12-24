@@ -54,6 +54,7 @@ import {
   applyReShikiAtomHotkey,
   attachRingToAtom,
   BOND_LEN,
+  buildFormulaTspans,
   computeBondGeometry,
   computeCurvedArrowGeometry,
   computeZigzagChain,
@@ -75,8 +76,10 @@ import {
   layoutAtomMarks,
   mergeAtomPair,
   nextBondAngle,
+  normalizeHeteroLabel,
   snapAnglePoint,
   straightenTripleBond,
+  tokenizeFormulaRuns,
   transformAtoms,
   type BondType,
   type OrgAtom,
@@ -194,6 +197,28 @@ const ATOM_TOOL_HOTKEY: Record<string, string> = {
 
 const EMPTY_SAVED: SavedOrganicItem[] = []
 
+/** Render công thức hóa học chuẩn Word bằng thẻ `<sub>`/`<sup>` (font Times New Roman, 0.72em). */
+function FormulaText({ text, className = '' }: { text: string; className?: string }) {
+  const runs = tokenizeFormulaRuns(text)
+  return (
+    <span className={className} style={{ fontFamily: ACS_FONT_FAMILY }}>
+      {runs.map((r, i) =>
+        r.kind === 'sub' ? (
+          <sub key={i} style={{ fontSize: '0.72em', lineHeight: 0, verticalAlign: '-0.22em' }}>
+            {r.text}
+          </sub>
+        ) : r.kind === 'sup' ? (
+          <sup key={i} style={{ fontSize: '0.72em', lineHeight: 0, verticalAlign: '0.36em' }}>
+            {r.text}
+          </sup>
+        ) : (
+          <span key={i}>{r.text}</span>
+        ),
+      )}
+    </span>
+  )
+}
+
 /**
  * Lớp vẽ cấu tạo hữu cơ trong suốt phủ trực tiếp 100% mặt bảng Excalidraw.
  * Đồng bộ hoàn toàn tọa độ (scrollX, scrollY, zoom) với Excalidraw để chèn ảnh SVG
@@ -302,6 +327,8 @@ export default function OrganicCanvasOverlay() {
   const [dragReaction, setDragReaction] = useState<OrgReactionArrow | null>(null)
   const [dragCurved, setDragCurved] = useState<OrgCurvedArrow | null>(null)
   const dragMove = useRef<{ ids: Set<string>; lastX: number; lastY: number } | null>(null)
+  const dragChargeRef = useRef<{ atomId: string } | null>(null)
+  const [draggingChargeId, setDraggingChargeId] = useState<string | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
 
   const hasContent =
@@ -455,21 +482,22 @@ export default function OrganicCanvasOverlay() {
 
   const applyCharge = useCallback(
     (atomId: string, delta: 1 | -1) => {
-      commit({
+      const updated: OrgGraph = {
         ...graph,
         atoms: graph.atoms.map((a) => {
           if (a.id !== atomId) return a
           const next = Math.max(-2, Math.min(2, (a.charge ?? 0) + delta))
           return { ...a, charge: next === 0 ? undefined : next }
         }),
-      })
+      }
+      commit(normalizeHeteroLabel(updated, [atomId]))
     },
     [commit, graph],
   )
 
   const cycleElectrons = useCallback(
     (atomId: string) => {
-      commit({
+      const updated: OrgGraph = {
         ...graph,
         atoms: graph.atoms.map((a) => {
           if (a.id !== atomId) return a
@@ -478,7 +506,8 @@ export default function OrganicCanvasOverlay() {
           if (a.lonePairs === 1) return { ...a, lonePairs: 2 }
           return { ...a, radical: undefined, lonePairs: undefined }
         }),
-      })
+      }
+      commit(normalizeHeteroLabel(updated, [atomId]))
     },
     [commit, graph],
   )
@@ -1100,6 +1129,25 @@ export default function OrganicCanvasOverlay() {
     const { x, y } = svgPoint(e)
     setCursorScene({ x, y })
 
+    if (dragChargeRef.current) {
+      const targetId = dragChargeRef.current.atomId
+      setGraph((g) => ({
+        ...g,
+        atoms: g.atoms.map((a) => {
+          if (a.id !== targetId) return a
+          let dx = x - a.x
+          let dy = y - a.y
+          const d = Math.hypot(dx, dy)
+          if (d > 56) {
+            dx = (dx / d) * 56
+            dy = (dy / d) * 56
+          }
+          return { ...a, chargeOffset: { dx: Math.round(dx), dy: Math.round(dy) } }
+        }),
+      }))
+      return
+    }
+
     if (dragScissor) {
       setDragScissor({ ...dragScissor, x2: x, y2: y })
       return
@@ -1205,6 +1253,11 @@ export default function OrganicCanvasOverlay() {
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragChargeRef.current) {
+      dragChargeRef.current = null
+      setDraggingChargeId(null)
+      return
+    }
     if (dragScissor) {
       const sc = dragScissor
       setDragScissor(null)
@@ -1598,12 +1651,20 @@ export default function OrganicCanvasOverlay() {
               )}
               {ra.above && (
                 <text x={mx} y={my - 10} textAnchor="middle" dominantBaseline="alphabetic" fontFamily={ACS_FONT_FAMILY} fontSize={16} fill={stroke} stroke="none">
-                  {ra.above}
+                  {buildFormulaTspans(ra.above, 16).map((sp, idx) => (
+                    <tspan key={idx} fontSize={sp.fontSize} dy={sp.dy}>
+                      {sp.text}
+                    </tspan>
+                  ))}
                 </text>
               )}
               {ra.below && (
                 <text x={mx} y={my + 20} textAnchor="middle" dominantBaseline="alphabetic" fontFamily={ACS_FONT_FAMILY} fontSize={16} fill={stroke} stroke="none">
-                  {ra.below}
+                  {buildFormulaTspans(ra.below, 16).map((sp, idx) => (
+                    <tspan key={idx} fontSize={sp.fontSize} dy={sp.dy}>
+                      {sp.text}
+                    </tspan>
+                  ))}
                 </text>
               )}
             </g>
@@ -1658,24 +1719,55 @@ export default function OrganicCanvasOverlay() {
                   fontSize={ACS_FONT_SIZE}
                   fill={atomColor}
                 >
-                  {lbl.text}
+                  {buildFormulaTspans(lbl.text, ACS_FONT_SIZE).map((sp, idx) => (
+                    <tspan key={idx} fontSize={sp.fontSize} dy={sp.dy}>
+                      {sp.text}
+                    </tspan>
+                  ))}
                 </text>
               )}
               {mk && (
                 <>
-                  {mk.chargeCircle ? (
-                    <>
-                      <circle cx={mk.chargeCircle.cx} cy={mk.chargeCircle.cy} r={mk.chargeCircle.r} fill="none" stroke={atomColor} strokeWidth="1.1" />
-                      <text x={mk.chargeCircle.cx} y={mk.chargeCircle.cy + 4.5} textAnchor="middle" dominantBaseline="alphabetic" fontFamily={ACS_FONT_FAMILY} fontSize={13} fontWeight="600" fill={atomColor}>
-                        {mk.chargeText}
-                      </text>
-                    </>
-                  ) : (
-                    mk.chargeText && (
-                      <text x={mk.chargeX} y={mk.chargeY} textAnchor="start" dominantBaseline="alphabetic" fontFamily={ACS_FONT_FAMILY} fontSize={16} fontWeight="600" fill={atomColor}>
-                        {mk.chargeText}
-                      </text>
-                    )
+                  {(mk.chargeCircle || mk.chargeText) && (
+                    <g
+                      className={draggingChargeId === a.id ? 'cursor-grabbing' : 'cursor-grab'}
+                      onPointerDown={(ev) => {
+                        if (ev.button !== 0) return
+                        ev.stopPropagation()
+                        setHistory((h) => [...h.slice(-29), graph])
+                        setFuture([])
+                        dragChargeRef.current = { atomId: a.id }
+                        setDraggingChargeId(a.id)
+                        svgRef.current?.setPointerCapture(ev.pointerId)
+                      }}
+                      onDoubleClick={(ev) => {
+                        ev.stopPropagation()
+                        commit({
+                          ...graph,
+                          atoms: graph.atoms.map((at) => (at.id === a.id ? { ...at, chargeOffset: undefined } : at)),
+                        })
+                      }}
+                    >
+                      <title>Kéo thả để đặt vị trí điện tích · Double-click để đặt lại mặc định</title>
+                      <circle
+                        cx={mk.chargeCircle ? mk.chargeCircle.cx : mk.chargeX + mk.chargeText.length * 4.5}
+                        cy={mk.chargeCircle ? mk.chargeCircle.cy : mk.chargeY - 5}
+                        r={11}
+                        fill="transparent"
+                      />
+                      {mk.chargeCircle ? (
+                        <>
+                          <circle cx={mk.chargeCircle.cx} cy={mk.chargeCircle.cy} r={mk.chargeCircle.r} fill="none" stroke={atomColor} strokeWidth="1.1" />
+                          <text x={mk.chargeCircle.cx} y={mk.chargeCircle.cy + 4.5} textAnchor="middle" dominantBaseline="alphabetic" fontFamily={ACS_FONT_FAMILY} fontSize={13} fontWeight="600" fill={atomColor}>
+                            {mk.chargeText}
+                          </text>
+                        </>
+                      ) : (
+                        <text x={mk.chargeX} y={mk.chargeY} textAnchor="start" dominantBaseline="alphabetic" fontFamily={ACS_FONT_FAMILY} fontSize={16} fontWeight="600" fill={atomColor}>
+                          {mk.chargeText}
+                        </text>
+                      )}
+                    </g>
                   )}
                   {mk.dots.map((d, idx) => (
                     <circle key={idx} cx={d.x} cy={d.y} r={d.r} fill={atomColor} />
@@ -1769,7 +1861,11 @@ export default function OrganicCanvasOverlay() {
                   fontWeight="600"
                   fill={f.color}
                 >
-                  {`${f.formulaUnicode} · ${f.exactMass.toFixed(2)}`}
+                  {buildFormulaTspans(`${f.formulaUnicode} · ${f.exactMass.toFixed(2)}`, 12).map((sp, idx) => (
+                    <tspan key={idx} fontSize={sp.fontSize} dy={sp.dy}>
+                      {sp.text}
+                    </tspan>
+                  ))}
                 </text>
               </g>
             ))}
@@ -1982,8 +2078,8 @@ export default function OrganicCanvasOverlay() {
                       <div className="truncate text-xs font-semibold text-emerald-800">SMILES: {parsedSmiles.raw}</div>
                       <div className="text-[10px] text-emerald-700">M = {parsedSmiles.info.mw.toFixed(2)} g/mol</div>
                     </div>
-                    <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800">
-                      {parsedSmiles.info.formulaUnicode}
+                    <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                      <FormulaText text={parsedSmiles.info.formulaUnicode} />
                     </span>
                   </button>
                 </li>
@@ -2005,8 +2101,8 @@ export default function OrganicCanvasOverlay() {
                         <div className="truncate text-xs font-medium text-slate-800">{c.commonName}</div>
                         <div className="truncate text-[10px] text-slate-500">{c.iupac}</div>
                       </div>
-                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                        {toUnicodeFormula(c.formula)}
+                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                        <FormulaText text={c.formula} />
                       </span>
                     </button>
                   </li>
@@ -2229,7 +2325,7 @@ export default function OrganicCanvasOverlay() {
             const t: Tool = { kind: 'atom', label: a.label }
             return (
               <button key={a.text} title={a.key ? `${a.text} (${a.key})` : a.text} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
-                {a.text}
+                <FormulaText text={a.text} />
               </button>
             )
           })}
@@ -2254,7 +2350,9 @@ export default function OrganicCanvasOverlay() {
       >
         {formulaInfo ? (
           <div className="flex items-center gap-2 text-xs">
-            <span className={`font-semibold ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`}>{formulaInfo.formulaUnicode}</span>
+            <span className={`text-sm font-semibold ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`}>
+              <FormulaText text={formulaInfo.formulaUnicode} />
+            </span>
             <span
               className={isDark ? 'text-slate-300' : 'text-slate-600'}
               title={

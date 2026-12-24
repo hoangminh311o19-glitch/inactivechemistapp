@@ -10,6 +10,8 @@ export interface OrgAtom {
   label: string
   /** Điện tích hình thức (-2..+2), mặc định 0 */
   charge?: number
+  /** Độ lệch vị trí tùy chỉnh của điện tích so với tâm nguyên tử (kéo thả tự do) */
+  chargeOffset?: { dx: number; dy: number }
   /** Gốc tự do (1 electron độc thân •) */
   radical?: boolean
   /** Số cặp electron tự do (0..3, vẽ dạng cặp chấm :) */
@@ -271,12 +273,41 @@ export function snapAnglePoint(
   }
 }
 
+/** Nhận diện nhãn dị tố đơn giản (O/OH/OH₂, S/SH/SH₂, N/NH/NH₂/NH₃/NH₄) ở cả chiều thuận & đảo. */
+function parseSimpleHetero(raw: string): { sym: 'O' | 'S' | 'N'; baseValence: number; explicitH: number } | null {
+  const s = raw.trim()
+  const table: Record<string, { sym: 'O' | 'S' | 'N'; baseValence: number; explicitH: number }> = {
+    O: { sym: 'O', baseValence: 2, explicitH: 0 },
+    OH: { sym: 'O', baseValence: 2, explicitH: 1 },
+    HO: { sym: 'O', baseValence: 2, explicitH: 1 },
+    'OH₂': { sym: 'O', baseValence: 2, explicitH: 2 },
+    'H₂O': { sym: 'O', baseValence: 2, explicitH: 2 },
+    'OH₃': { sym: 'O', baseValence: 2, explicitH: 3 },
+    'H₃O': { sym: 'O', baseValence: 2, explicitH: 3 },
+    S: { sym: 'S', baseValence: 2, explicitH: 0 },
+    SH: { sym: 'S', baseValence: 2, explicitH: 1 },
+    HS: { sym: 'S', baseValence: 2, explicitH: 1 },
+    'SH₂': { sym: 'S', baseValence: 2, explicitH: 2 },
+    'H₂S': { sym: 'S', baseValence: 2, explicitH: 2 },
+    N: { sym: 'N', baseValence: 3, explicitH: 0 },
+    NH: { sym: 'N', baseValence: 3, explicitH: 1 },
+    HN: { sym: 'N', baseValence: 3, explicitH: 1 },
+    'NH₂': { sym: 'N', baseValence: 3, explicitH: 2 },
+    'H₂N': { sym: 'N', baseValence: 3, explicitH: 2 },
+    'NH₃': { sym: 'N', baseValence: 3, explicitH: 3 },
+    'H₃N': { sym: 'N', baseValence: 3, explicitH: 3 },
+    'NH₄': { sym: 'N', baseValence: 3, explicitH: 4 },
+    'H₄N': { sym: 'N', baseValence: 3, explicitH: 4 },
+  }
+  return table[s] ?? null
+}
+
 /**
- * Tự động chuẩn hóa nhãn H trên dị tố / nhóm thế khi tổng bậc liên kết tại đỉnh tăng lên:
- * - OH / HO (bậc >= 2) -> O
- * - NH₂ / H₂N (bậc = 2 -> NH; bậc >= 3 -> N)
- * - NH / HN (bậc >= 3) -> N
- * - SH / HS (bậc >= 2) -> S
+ * Tự động chuẩn hóa số Hydrogen hiển thị trên dị tố / nhóm thế theo cả bậc liên kết lẫn điện tích (`atom.charge`) & gốc tự do:
+ * - O, S (hóa trị nền 2): `targetH = max(0, 2 + charge - radical - bondOrderSum)`
+ *   + `-OH` + `-` -> `O⁻`, `=O` + `+` -> `OH⁺`, `-OH` + `+` -> `OH₂⁺`, `-O⁻` về 0 -> `OH`
+ * - N (hóa trị nền 3): `targetH = max(0, 3 + charge - radical - bondOrderSum)`
+ *   + `-NH₂` + `+` -> `NH₃⁺`, `-NH₂` + `-` -> `NH⁻`, `-NH-` + `+` -> `NH₂⁺`, `>N-` + `+` -> `NH⁺`
  * - CH₃ / H₃C / CH₂ / CH (bậc >= 2) -> '' (Carbon ẩn khung xương)
  */
 export function normalizeHeteroLabel(graph: OrgGraph, atomIds: string[]): OrgGraph {
@@ -291,13 +322,14 @@ export function normalizeHeteroLabel(graph: OrgGraph, atomIds: string[]): OrgGra
       .reduce((s, b) => s + bondOrder(b.type), 0)
 
     let nextLabel = raw
-    if ((raw === 'OH' || raw === 'HO') && used >= 2) nextLabel = 'O'
-    else if (raw === 'NH₂' || raw === 'H₂N') {
-      if (used >= 3) nextLabel = 'N'
-      else if (used === 2) nextLabel = 'NH'
-    } else if ((raw === 'NH' || raw === 'HN') && used >= 3) nextLabel = 'N'
-    else if ((raw === 'SH' || raw === 'HS') && used >= 2) nextLabel = 'S'
-    else if ((raw === 'CH₃' || raw === 'H₃C' || raw === 'CH₂' || raw === 'CH') && used >= 2) nextLabel = ''
+    const hetero = parseSimpleHetero(raw)
+    if (hetero) {
+      const effVal = adjustedValence(hetero.sym, hetero.baseValence, a.charge ?? 0, !!a.radical)
+      const targetH = Math.max(0, effVal - used)
+      nextLabel = targetH === 0 ? hetero.sym : targetH === 1 ? `${hetero.sym}H` : `${hetero.sym}H${toSubscript(targetH)}`
+    } else if ((raw === 'CH₃' || raw === 'H₃C' || raw === 'CH₂' || raw === 'CH') && used >= 2) {
+      nextLabel = ''
+    }
 
     if (nextLabel !== a.label) {
       changed = true
@@ -355,11 +387,14 @@ export function attachRingToAtom(
   let next: OrgGraph = { ...graph, atoms: nextAtoms, bonds: [...graph.bonds] }
 
   if (!forceSingleBond && isCarbon && !isArom && orderSum <= 1) {
+    // Khi đỉnh đầu mạch trở thành Đỉnh 0 của vòng: trục tâm vòng phải thẳng hàng theo tia tới `prev -> atom` (`openGapAngle`),
+    // để 2 cạnh vòng tại đỉnh này đối xứng đúng 120° / 120° so với liên kết cũ (không bị lệch 60° tạo góc bẹt 180°)!
+    const ringAxis = openGapAngle(graph, atom)
     const target = nextAtoms.find((a) => a.id === atomId)
     if (target) target.label = ''
-    const rcx = atom.x + Math.cos(baseAng) * r
-    const rcy = atom.y + Math.sin(baseAng) * r
-    const startAng = baseAng + Math.PI
+    const rcx = atom.x + Math.cos(ringAxis) * r
+    const rcy = atom.y + Math.sin(ringAxis) * r
+    const startAng = ringAxis + Math.PI
     const ringIds: string[] = [atomId]
     for (let k = 1; k < sides; k++) {
       const ang = startAng + (k * 2 * Math.PI) / sides
@@ -1110,14 +1145,32 @@ export function transformAtoms(
     ...graph,
     atoms: graph.atoms.map((a) => {
       if (!targetSet.has(a.id)) return a
-      if (kind === 'flipH') return { ...a, x: Math.round(2 * cx - a.x) }
-      if (kind === 'flipV') return { ...a, y: Math.round(2 * cy - a.y) }
+      if (kind === 'flipH') {
+        return {
+          ...a,
+          x: Math.round(2 * cx - a.x),
+          chargeOffset: a.chargeOffset ? { dx: -a.chargeOffset.dx, dy: a.chargeOffset.dy } : undefined,
+        }
+      }
+      if (kind === 'flipV') {
+        return {
+          ...a,
+          y: Math.round(2 * cy - a.y),
+          chargeOffset: a.chargeOffset ? { dx: a.chargeOffset.dx, dy: -a.chargeOffset.dy } : undefined,
+        }
+      }
       const rx = a.x - cx
       const ry = a.y - cy
       return {
         ...a,
         x: Math.round(cx + rx * cos - ry * sin),
         y: Math.round(cy + rx * sin + ry * cos),
+        chargeOffset: a.chargeOffset
+          ? {
+              dx: Math.round(a.chargeOffset.dx * cos - a.chargeOffset.dy * sin),
+              dy: Math.round(a.chargeOffset.dx * sin + a.chargeOffset.dy * cos),
+            }
+          : undefined,
       }
     }),
   }
@@ -1187,9 +1240,14 @@ const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').
 /** Bảng đảo chiều chuẩn hóa học cho các nhóm chức phổ biến (thuận <-> nghịch). */
 const FLIP_PAIRS: [string, string][] = [
   ['OH', 'HO'],
+  ['OH₂', 'H₂O'],
+  ['OH₃', 'H₃O'],
+  ['NH₃', 'H₃N'],
+  ['NH₄', 'H₄N'],
   ['NH₂', 'H₂N'],
   ['NH', 'HN'],
   ['SH', 'HS'],
+  ['SH₂', 'H₂S'],
   ['CH₃', 'H₃C'],
   ['CH₂', 'H₂C'],
   ['CH', 'HC'],
@@ -1225,8 +1283,97 @@ function charWidthRatio(ch: string): number {
   if ('lirtfj'.includes(ch)) return 0.3
   if (/[a-z]/.test(ch)) return 0.48
   if (/[0-9]/.test(ch)) return 0.5
-  if (/[₀-₉⁰-⁹⁺⁻]/.test(ch)) return 0.42
+  if (/[₀-₉⁰-⁹⁺⁻]/.test(ch)) return 0.38
   return 0.55
+}
+
+export interface FormulaRun {
+  kind: 'normal' | 'sub' | 'sup'
+  text: string
+}
+
+const SUP_TO_ASCII: Record<string, string> = {
+  '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4',
+  '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9',
+  '⁺': '+', '⁻': '-',
+}
+
+/**
+ * Tách chuỗi công thức/nhãn nguyên tử thành các đoạn `normal` / `sub` / `sup` chuẩn Word:
+ * - Chuyển các ký tự chỉ số dưới Unicode `₀–₉` sang chữ số thường `'0'–'9'` ở chế độ `sub`.
+ * - Chuyển chỉ số trên Unicode `⁰–⁹⁺⁻` sang ký tự thường ở chế độ `sup`.
+ * - Tự nhận diện cả chữ số ASCII đứng sau nguyên tố / ngoặc đóng (vd `C9H8O4`, `CH3`) thành `sub`.
+ */
+export function tokenizeFormulaRuns(input: string): FormulaRun[] {
+  const runs: FormulaRun[] = []
+  const push = (kind: FormulaRun['kind'], ch: string) => {
+    const last = runs[runs.length - 1]
+    if (last && last.kind === kind) last.text += ch
+    else runs.push({ kind, text: ch })
+  }
+
+  let prevWasFormulaUnit = false
+  for (const ch of input) {
+    if (ch in SUB_MAP) {
+      push('sub', SUB_MAP[ch])
+      prevWasFormulaUnit = true
+    } else if (ch in SUP_TO_ASCII) {
+      push('sup', SUP_TO_ASCII[ch])
+      prevWasFormulaUnit = false
+    } else if (/[0-9]/.test(ch) && prevWasFormulaUnit) {
+      push('sub', ch)
+    } else {
+      push('normal', ch)
+      prevWasFormulaUnit = /[A-Za-z)\]]/.test(ch)
+    }
+  }
+  return runs
+}
+
+export interface SvgTspanRun {
+  text: string
+  fontSize?: number
+  dy?: number
+}
+
+/**
+ * Sinh danh sách `<tspan>` chuẩn SVG với `dy` tính theo đơn vị px tuyệt đối so với baseline gốc:
+ * - Chỉ số dưới (`sub`): cỡ `72%`, hạ baseline `+0.22 * fontSize`.
+ * - Chỉ số trên (`sup`): cỡ `72%`, nâng baseline `-0.34 * fontSize`.
+ * - Luôn hoàn trả `dy` về chính xác `0` cho đoạn `normal` kế tiếp (không bao giờ lệch độ cao trên `CH₂OH`, `CO₂CH₃`, `SO₃H`...).
+ */
+export function buildFormulaTspans(text: string, baseFontSize: number): SvgTspanRun[] {
+  const runs = tokenizeFormulaRuns(text)
+  const subSize = +(baseFontSize * 0.72).toFixed(2)
+  const subShift = +(baseFontSize * 0.22).toFixed(2)
+  const supShift = -(+(baseFontSize * 0.34).toFixed(2))
+
+  let curShift = 0
+  return runs.map((r) => {
+    const targetShift = r.kind === 'sub' ? subShift : r.kind === 'sup' ? supShift : 0
+    const delta = +(targetShift - curShift).toFixed(2)
+    curShift = targetShift
+    return {
+      text: r.text,
+      fontSize: r.kind === 'normal' ? undefined : subSize,
+      dy: delta !== 0 ? delta : undefined,
+    }
+  })
+}
+
+/** Render chuỗi `<tspan>` XML chuẩn Word cho `exportOrganicSvg`. */
+export function renderFormulaTspansSvg(text: string, baseFontSize: number): string {
+  const spans = buildFormulaTspans(text, baseFontSize)
+  if (spans.length === 1 && !spans[0].fontSize && !spans[0].dy) {
+    return escapeXml(spans[0].text)
+  }
+  return spans
+    .map((s) => {
+      const fs = s.fontSize ? ` font-size="${s.fontSize}"` : ''
+      const dy = s.dy ? ` dy="${s.dy}"` : ''
+      return `<tspan${fs}${dy}>${escapeXml(s.text)}</tspan>`
+    })
+    .join('')
 }
 
 export function measureTextWidth(text: string, fontSize = ACS_FONT_SIZE): number {
@@ -1597,9 +1744,15 @@ export function layoutAtomMarks(
 
   const chargeText = formatCharge(charge)
   const isUnitCircled = !!opts?.circledCharge && (charge === 1 || charge === -1)
-  const chargeX = lbl ? lbl.boxRight + (isUnitCircled ? 7 : 2) : atom.x + (isUnitCircled ? 12 : 8)
-  const chargeY = lbl ? lbl.boxTop + 5 : atom.y - 6
-  const chargeCircle = isUnitCircled ? { cx: chargeX, cy: chargeY - 4.5, r: 6.5 } : undefined
+  let chargeX = lbl ? lbl.boxRight + (isUnitCircled ? 7 : 2) : atom.x + (isUnitCircled ? 12 : 8)
+  let chargeY = lbl ? lbl.boxTop + 5 : atom.y - 6
+  if (atom.chargeOffset) {
+    chargeX = atom.x + atom.chargeOffset.dx - (isUnitCircled ? 0 : (chargeText.length * 4.5))
+    chargeY = atom.y + atom.chargeOffset.dy + 5
+  }
+  const chargeCircle = isUnitCircled
+    ? { cx: atom.chargeOffset ? atom.x + atom.chargeOffset.dx : chargeX, cy: atom.chargeOffset ? atom.y + atom.chargeOffset.dy : chargeY - 4.5, r: 6.5 }
+    : undefined
 
   const dots: { x: number; y: number; r: number }[] = []
   if (radical || lonePairs > 0) {
@@ -1691,8 +1844,10 @@ export function exportOrganicSvg(
     }
     if (mk) {
       if (mk.chargeText) {
-        maxX = Math.max(maxX, mk.chargeX + mk.chargeText.length * 10 + 6)
+        minX = Math.min(minX, mk.chargeX - 10)
+        maxX = Math.max(maxX, mk.chargeX + mk.chargeText.length * 10 + 8)
         minY = Math.min(minY, mk.chargeY - 14)
+        maxY = Math.max(maxY, mk.chargeY + 8)
       }
       for (const d of mk.dots) {
         minX = Math.min(minX, d.x - d.r - 2)
@@ -1771,7 +1926,7 @@ export function exportOrganicSvg(
     const atomColor = elementInkColor(lbl?.text ?? a.label, color, opts)
     if (lbl) {
       parts.push(
-        `<text x="${lbl.textX.toFixed(1)}" y="${lbl.baselineY.toFixed(1)}" text-anchor="${lbl.textAnchor}" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${atomColor}" stroke="none">${escapeXml(lbl.text)}</text>`,
+        `<text x="${lbl.textX.toFixed(1)}" y="${lbl.baselineY.toFixed(1)}" text-anchor="${lbl.textAnchor}" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${atomColor}" stroke="none">${renderFormulaTspansSvg(lbl.text, ACS_FONT_SIZE)}</text>`,
       )
     }
     const mk = marks.get(a.id)
@@ -1868,12 +2023,12 @@ export function exportOrganicSvg(
     }
     if (ra.above) {
       parts.push(
-        `<text x="${mx.toFixed(1)}" y="${(my - 10).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" fill="${color}" stroke="none">${escapeXml(ra.above)}</text>`,
+        `<text x="${mx.toFixed(1)}" y="${(my - 10).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" fill="${color}" stroke="none">${renderFormulaTspansSvg(ra.above, 16)}</text>`,
       )
     }
     if (ra.below) {
       parts.push(
-        `<text x="${mx.toFixed(1)}" y="${(my + 20).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" fill="${color}" stroke="none">${escapeXml(ra.below)}</text>`,
+        `<text x="${mx.toFixed(1)}" y="${(my + 20).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" fill="${color}" stroke="none">${renderFormulaTspansSvg(ra.below, 16)}</text>`,
       )
     }
   }
@@ -2141,6 +2296,14 @@ export function findValenceErrors(graph: OrgGraph): Map<string, string> {
     if (!raw) {
       const maxC = adjustedValence('C', 4, charge, radical)
       if (used > maxC) errors.set(a.id, `C vượt hóa trị ${maxC} (hiện có ${used} liên kết)`)
+      continue
+    }
+    const hetero = parseSimpleHetero(raw)
+    if (hetero) {
+      const maxH = adjustedValence(hetero.sym, hetero.sym === 'S' ? 6 : hetero.baseValence, charge, radical)
+      if (used + hetero.explicitH > maxH) {
+        errors.set(a.id, `${raw} vượt hóa trị ${maxH} (hiện có ${used + hetero.explicitH} liên kết)`)
+      }
       continue
     }
     if (MONOVALENT_GROUPS.has(raw)) {
