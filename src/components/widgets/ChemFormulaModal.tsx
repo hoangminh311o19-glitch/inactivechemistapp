@@ -110,7 +110,10 @@ export default function ChemFormulaModal({ initialTab }: { initialTab: Tab }) {
               Số sau chữ cái/dấu ngoặc đóng thành chỉ số dưới. Điện tích: <code>SO4^2-</code> → SO₄²⁻. Mũi tên:{' '}
               <code>-&gt;</code> → →, <code>&lt;=&gt;</code> → ⇌.
             </p>
-            <div className="mt-3 min-h-16 rounded-md border border-dashed border-slate-300 p-3 text-2xl text-slate-900">
+            <div
+              className="mt-3 min-h-16 rounded-md border border-dashed border-slate-300 p-3 text-2xl text-slate-900"
+              style={{ fontFamily: '"Times New Roman", Times, serif' }}
+            >
               {unicode || <span className="text-base text-slate-400">Kết quả hiện ở đây</span>}
             </div>
             <div className="mt-4 flex justify-end gap-2">

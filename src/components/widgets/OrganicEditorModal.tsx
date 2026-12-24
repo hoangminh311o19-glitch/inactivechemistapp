@@ -10,6 +10,11 @@ import {
 import { useAppStore } from '../../store/useAppStore'
 import { toUnicodeFormula } from './chemText'
 import {
+  ACS_BOLD_WIDTH,
+  ACS_BOND_SPACING,
+  ACS_FONT_FAMILY,
+  ACS_FONT_SIZE,
+  ACS_LINE_WIDTH,
   addOrUpdateBond,
   addRing,
   analyzeFormula,
@@ -523,8 +528,8 @@ export default function OrganicEditorModal() {
             </defs>
             <rect width={CANVAS_W} height={CANVAS_H} fill="url(#org-grid)" />
 
-            {/* Các liên kết */}
-            <g fill="none" stroke={stroke} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            {/* Các liên kết (chuẩn ACS Document 1996) */}
+            <g fill="none" stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeLinecap="round" strokeLinejoin="round">
               {graph.bonds.map((b) => {
                 const a1 = atomMap.get(b.from)
                 const a2 = atomMap.get(b.to)
@@ -535,7 +540,7 @@ export default function OrganicEditorModal() {
 
                 if (b.type === 'single') return <line key={b.id} x1={x1} y1={y1} x2={x2} y2={y2} />
                 if (b.type === 'double') {
-                  const o = 3.2
+                  const o = ACS_BOND_SPACING / 2
                   return (
                     <g key={b.id}>
                       <line x1={x1 + nx * o} y1={y1 + ny * o} x2={x2 + nx * o} y2={y2 + ny * o} />
@@ -544,7 +549,7 @@ export default function OrganicEditorModal() {
                   )
                 }
                 if (b.type === 'triple') {
-                  const o = 4.6
+                  const o = ACS_BOND_SPACING * 0.85
                   return (
                     <g key={b.id}>
                       <line x1={x1} y1={y1} x2={x2} y2={y2} />
@@ -554,7 +559,7 @@ export default function OrganicEditorModal() {
                   )
                 }
                 if (b.type === 'wedge') {
-                  const w = 5.5
+                  const w = ACS_BOLD_WIDTH / 2
                   return (
                     <polygon
                       key={b.id}
@@ -565,13 +570,14 @@ export default function OrganicEditorModal() {
                   )
                 }
                 // dash
+                const wedgeHalf = ACS_BOLD_WIDTH / 2
                 return (
                   <g key={b.id}>
                     {[1, 2, 3, 4, 5, 6].map((i) => {
                       const t = i / 7
                       const cx = x1 + (x2 - x1) * t
                       const cy = y1 + (y2 - y1) * t
-                      const w = 1.5 + t * 4
+                      const w = 0.8 + t * (wedgeHalf - 0.5)
                       return (
                         <line key={i} x1={cx + nx * w} y1={cy + ny * w} x2={cx - nx * w} y2={cy - ny * w} />
                       )
@@ -605,9 +611,8 @@ export default function OrganicEditorModal() {
                     y={a.y}
                     textAnchor="middle"
                     dominantBaseline="central"
-                    fontFamily="Arial, Helvetica, sans-serif"
-                    fontSize="16"
-                    fontWeight="600"
+                    fontFamily={ACS_FONT_FAMILY}
+                    fontSize={ACS_FONT_SIZE}
                     fill={stroke}
                   >
                     {a.label}

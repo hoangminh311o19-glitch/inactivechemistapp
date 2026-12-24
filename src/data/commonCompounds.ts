@@ -82,7 +82,7 @@ class MolBuilder {
       const ang = rad(startDeg + (i * 360) / sides)
       const x = cx + Math.cos(ang) * r
       const y = cy + Math.sin(ang) * r
-      const hitIdx = this.atoms.findIndex((a) => dist(a.x, a.y, x, y) < 12)
+      const hitIdx = this.atoms.findIndex((a) => dist(a.x, a.y, x, y) < 10)
       if (hitIdx >= 0) ids.push(hitIdx)
       else ids.push(this.atom(x, y, ''))
     }
@@ -136,11 +136,11 @@ const fattyAcid = (carbons: number, doubleAt?: number[]) =>
     if (doubleAt) {
       for (const pos of doubleAt) bonds[pos] = 'double'
     }
-    const ids = b.zigzag(labels, bonds, true, 42)
+    const ids = b.zigzag(labels, bonds, true, BOND_LEN)
     const last = ids[ids.length - 1]
     const lastUp = (ids.length - 1) % 2 === 1
-    b.ext(last, lastUp ? -90 : 90, 'O', 'double', 42)
-    b.ext(last, lastUp ? 30 : -30, 'OH', 'single', 42)
+    b.ext(last, lastUp ? -90 : 90, 'O', 'double', BOND_LEN)
+    b.ext(last, lastUp ? 30 : -30, 'OH', 'single', BOND_LEN)
   })
 
 export const COMMON_COMPOUNDS: CompoundEntry[] = [
@@ -638,8 +638,8 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
     formula: 'C2H2O4',
     mw: 90.03,
     buildGraph: make((b) => {
-      const c1 = b.atom(-26, 0, '')
-      const c2 = b.atom(26, 0, '')
+      const c1 = b.atom(-BOND_LEN / 2, 0, '')
+      const c2 = b.atom(BOND_LEN / 2, 0, '')
       b.bond(c1, c2, 'single')
       b.ext(c1, -120, 'O', 'double')
       b.ext(c1, 120, 'OH')
@@ -817,11 +817,11 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
     formula: 'C6H14O6',
     mw: 182.17,
     buildGraph: make((b) => {
-      const ids = b.zigzag(['HO', '', '', '', '', '', '', 'OH'], undefined, true, 46)
-      b.ext(ids[2], 90, 'OH', 'single', 40)
-      b.ext(ids[3], -90, 'OH', 'single', 40)
-      b.ext(ids[4], 90, 'OH', 'single', 40)
-      b.ext(ids[5], -90, 'OH', 'single', 40)
+      const ids = b.zigzag(['HO', '', '', '', '', '', '', 'OH'], undefined, true, BOND_LEN)
+      b.ext(ids[2], 90, 'OH', 'single', BOND_LEN)
+      b.ext(ids[3], -90, 'OH', 'single', BOND_LEN)
+      b.ext(ids[4], 90, 'OH', 'single', BOND_LEN)
+      b.ext(ids[5], -90, 'OH', 'single', BOND_LEN)
     }),
   },
 
@@ -960,8 +960,8 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
     formula: 'C6H14N2O2',
     mw: 146.19,
     buildGraph: make((b) => {
-      const ids = b.zigzag(['H₂N', '', '', '', '', '', 'COOH'], undefined, true, 46)
-      b.ext(ids[5], -90, 'NH₂', 'single', 42)
+      const ids = b.zigzag(['H₂N', '', '', '', '', '', 'COOH'], undefined, true, BOND_LEN)
+      b.ext(ids[5], -90, 'NH₂', 'single', BOND_LEN)
     }),
   },
   {
@@ -1061,9 +1061,9 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
       const p1 = b.atoms[r6[1]]
       const p2 = b.atoms[r6[2]]
       const midY = (p1.y + p2.y) / 2
-      const n7 = b.atom(p1.x + 48, p1.y - 14, 'N')
-      const n9 = b.atom(p2.x + 48, p2.y + 14, 'N')
-      const c8 = b.atom(p1.x + 76, midY, '')
+      const n7 = b.atom(p1.x + BOND_LEN * 0.92, p1.y - BOND_LEN * 0.27, 'N')
+      const n9 = b.atom(p2.x + BOND_LEN * 0.92, p2.y + BOND_LEN * 0.27, 'N')
+      const c8 = b.atom(p1.x + BOND_LEN * 1.46, midY, '')
       b.bond(r6[1], n7, 'single')
       b.bond(n7, c8, 'single')
       b.bond(c8, n9, 'double')

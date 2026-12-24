@@ -2,9 +2,23 @@ import katex from 'katex'
 import 'katex/contrib/mhchem' // bật \ce{...} và \pu{...}
 import katexCssRaw from 'katex/dist/katex.min.css?inline'
 
+// Ưu tiên font Times New Roman (hệ thống offline) cho chữ & số trong công thức Hóa học KaTeX,
+// vẫn giữ fallback KaTeX_Main cho ký hiệu đặc biệt / mũi tên phản ứng.
+const TIMES_OVERRIDE = `
+.katex,
+.katex .mathrm,
+.katex .mord,
+.katex .text,
+.katex .mathnormal,
+.katex .mathbf,
+.katex .mathit {
+  font-family: "Times New Roman", Times, KaTeX_Main, serif !important;
+}
+`
+
 // Chỉ giữ font woff2 cho nhẹ (Chromium/Electron luôn hỗ trợ). Font được Vite nhúng sẵn dạng data URI
 // (build.assetsInlineLimit) => chạy offline và nhúng được thẳng vào SVG.
-const katexCss = katexCssRaw.replace(/,url\([^)]*\)\s*format\("(?:woff|truetype)"\)/g, '')
+const katexCss = katexCssRaw.replace(/,url\([^)]*\)\s*format\("(?:woff|truetype)"\)/g, '') + TIMES_OVERRIDE
 
 let styleInjected = false
 export function ensureKatexStyle() {
@@ -59,14 +73,14 @@ export async function renderFormulaImage(tex: string, color: string): Promise<Re
 
   const box = document.createElement('div')
   box.setAttribute('xmlns', 'http://www.w3.org/1999/xhtml')
-  box.style.cssText = `position:fixed;left:-99999px;top:0;display:inline-block;padding:14px 18px;font-size:34px;line-height:1.3;white-space:nowrap;color:${color}`
+  box.style.cssText = `position:fixed;left:-99999px;top:0;display:inline-block;padding:14px 18px;font-family:"Times New Roman",Times,serif;font-size:34px;line-height:1.3;white-space:nowrap;color:${color}`
   box.innerHTML = renderHtml(tex)
   document.body.appendChild(box)
   await document.fonts.ready
   const { width: w, height: h } = box.getBoundingClientRect()
   const width = Math.ceil(w)
   const height = Math.ceil(h)
-  box.style.cssText = `display:inline-block;padding:14px 18px;font-size:34px;line-height:1.3;white-space:nowrap;color:${color};width:${width}px;height:${height}px;box-sizing:border-box`
+  box.style.cssText = `display:inline-block;padding:14px 18px;font-family:"Times New Roman",Times,serif;font-size:34px;line-height:1.3;white-space:nowrap;color:${color};width:${width}px;height:${height}px;box-sizing:border-box`
   const body = new XMLSerializer().serializeToString(box)
   box.remove()
 

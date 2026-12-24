@@ -22,8 +22,24 @@ export interface OrgGraph {
   bonds: OrgBond[]
 }
 
-export const BOND_LEN = 52
-export const SNAP_DIST = 18
+/**
+ * Hằng số hình học theo chuẩn ACS Document 1996 (hệ số phóng x2.5 từ gốc 14.4 pt => 1 pt = 2.5 px):
+ * - Góc liên kết mặc định: 120° (snap bội số 30°)
+ * - Chiều dài liên kết: 14.4 pt -> 36 px
+ * - Độ dày nét (lineWidth): 0.6 pt (4.17%) -> 1.5 px
+ * - Khoảng cách nét đôi/ba (bondSpacing): 18% -> 6.48 px
+ * - Đáy nêm đặc/đứt (boldWidth): 2.0 pt (13.9%) -> 5.0 px
+ * - Độ hở quanh nhãn (marginWidth): 1.6 pt (11.1%) -> 4.0 px
+ * - Cỡ chữ nhãn nguyên tử: 10 pt (69.4%) -> 25 px, font Times New Roman
+ */
+export const BOND_LEN = 36
+export const ACS_LINE_WIDTH = 1.5
+export const ACS_BOND_SPACING = BOND_LEN * 0.18 // 6.48px
+export const ACS_BOLD_WIDTH = 5.0
+export const ACS_MARGIN_WIDTH = 4.0
+export const ACS_FONT_SIZE = 25
+export const ACS_FONT_FAMILY = '"Times New Roman", Times, serif'
+export const SNAP_DIST = 14
 
 const uid = () => Math.random().toString(36).slice(2, 9)
 
@@ -143,7 +159,7 @@ export function addRing(graph: OrgGraph, sides: number, cx: number, cy: number, 
     const ang = startAngle + (i * 2 * Math.PI) / sides
     const x = Math.round(cx + Math.cos(ang) * r)
     const y = Math.round(cy + Math.sin(ang) * r)
-    const hit = nextAtoms.find((a) => dist(a.x, a.y, x, y) < 14)
+    const hit = nextAtoms.find((a) => dist(a.x, a.y, x, y) < 10)
     if (hit) {
       ringIds.push(hit.id)
     } else {
@@ -229,15 +245,28 @@ export function makePreset(kind: 'benzene' | 'ethanol' | 'acetic' | 'phenol' | '
 
 const escapeXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-/** Tính điểm đầu/cuối của liên kết sau khi rút ngắn nếu đầu mút có nhãn nguyên tử (tránh đè chữ). */
+/**
+ * Tính điểm đầu/cuối của liên kết sau khi rút ngắn theo chuẩn ACS marginWidth (1.6 pt = 4px)
+ * để đầu liên kết không chạm sát chữ mà vẫn giữ nền trong suốt.
+ */
 export function trimBondEnds(a1: OrgAtom, a2: OrgAtom) {
   const dx = a2.x - a1.x
   const dy = a2.y - a1.y
   const len = Math.hypot(dx, dy) || 1
   const ux = dx / len
   const uy = dy / len
-  const t1 = a1.label ? Math.min(15 + Math.max(0, a1.label.length - 1) * 3, len * 0.42) : 0
-  const t2 = a2.label ? Math.min(15 + Math.max(0, a2.label.length - 1) * 3, len * 0.42) : 0
+
+  const calcTrim = (label: string) => {
+    if (!label) return 0
+    // Bán trục dọc theo chiều cao chữ hoa (~0.34*fontSize) + margin; bán trục ngang theo độ dài nhãn
+    const ry = ACS_FONT_SIZE * 0.34 + ACS_MARGIN_WIDTH
+    const rx = ACS_FONT_SIZE * 0.28 * Math.min(label.length, 3.2) + ACS_MARGIN_WIDTH
+    const ellipseR = 1 / Math.hypot(ux / rx, uy / ry)
+    return Math.min(ellipseR, len * 0.38)
+  }
+
+  const t1 = calcTrim(a1.label)
+  const t2 = calcTrim(a2.label)
   return {
     x1: a1.x + ux * t1,
     y1: a1.y + uy * t1,
@@ -248,7 +277,7 @@ export function trimBondEnds(a1: OrgAtom, a2: OrgAtom) {
   }
 }
 
-/** Xuất đồ thị thành SVG vector sắc nét, nền trong suốt, cắt sát bounding box. */
+/** Xuất đồ thị thành SVG vector chuẩn ACS Document 1996, font Times New Roman, nền trong suốt. */
 export function exportOrganicSvg(
   graph: OrgGraph,
   color: string,
@@ -261,20 +290,25 @@ export function exportOrganicSvg(
   let maxX = -Infinity
   let maxY = -Infinity
   for (const a of graph.atoms) {
-    const padX = a.label ? Math.max(18, a.label.length * 7) : 10
+    const padX = a.label ? Math.max(18, a.label.length * (ACS_FONT_SIZE * 0.42)) : 8
+    const padY = a.label ? ACS_FONT_SIZE * 0.65 : 8
     minX = Math.min(minX, a.x - padX)
     maxX = Math.max(maxX, a.x + padX)
-    minY = Math.min(minY, a.y - 16)
-    maxY = Math.max(maxY, a.y + 16)
+    minY = Math.min(minY, a.y - padY)
+    maxY = Math.max(maxY, a.y + padY)
   }
 
-  const pad = 16
+  const pad = 12
   const vx = Math.floor(minX - pad)
   const vy = Math.floor(minY - pad)
-  const vw = Math.max(60, Math.ceil(maxX - minX + pad * 2))
-  const vh = Math.max(60, Math.ceil(maxY - minY + pad * 2))
+  const vw = Math.max(50, Math.ceil(maxX - minX + pad * 2))
+  const vh = Math.max(50, Math.ceil(maxY - minY + pad * 2))
 
   const parts: string[] = []
+  const doubleOffset = ACS_BOND_SPACING / 2
+  const tripleOffset = ACS_BOND_SPACING * 0.85
+  const wedgeHalf = ACS_BOLD_WIDTH / 2
+
   for (const b of graph.bonds) {
     const a1 = map.get(b.from)
     const a2 = map.get(b.to)
@@ -286,22 +320,21 @@ export function exportOrganicSvg(
     if (b.type === 'single') {
       parts.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`)
     } else if (b.type === 'double') {
-      const o = 3.2
+      const o = doubleOffset
       parts.push(
         `<line x1="${(x1 + nx * o).toFixed(1)}" y1="${(y1 + ny * o).toFixed(1)}" x2="${(x2 + nx * o).toFixed(1)}" y2="${(y2 + ny * o).toFixed(1)}"/>`,
         `<line x1="${(x1 - nx * o).toFixed(1)}" y1="${(y1 - ny * o).toFixed(1)}" x2="${(x2 - nx * o).toFixed(1)}" y2="${(y2 - ny * o).toFixed(1)}"/>`,
       )
     } else if (b.type === 'triple') {
-      const o = 4.6
+      const o = tripleOffset
       parts.push(
         `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}"/>`,
         `<line x1="${(x1 + nx * o).toFixed(1)}" y1="${(y1 + ny * o).toFixed(1)}" x2="${(x2 + nx * o).toFixed(1)}" y2="${(y2 + ny * o).toFixed(1)}"/>`,
         `<line x1="${(x1 - nx * o).toFixed(1)}" y1="${(y1 - ny * o).toFixed(1)}" x2="${(x2 - nx * o).toFixed(1)}" y2="${(y2 - ny * o).toFixed(1)}"/>`,
       )
     } else if (b.type === 'wedge') {
-      const w = 5.5
       parts.push(
-        `<polygon fill="${color}" stroke="none" points="${x1.toFixed(1)},${y1.toFixed(1)} ${(x2 + nx * w).toFixed(1)},${(y2 + ny * w).toFixed(1)} ${(x2 - nx * w).toFixed(1)},${(y2 - ny * w).toFixed(1)}"/>`,
+        `<polygon fill="${color}" stroke="none" points="${x1.toFixed(1)},${y1.toFixed(1)} ${(x2 + nx * wedgeHalf).toFixed(1)},${(y2 + ny * wedgeHalf).toFixed(1)} ${(x2 - nx * wedgeHalf).toFixed(1)},${(y2 - ny * wedgeHalf).toFixed(1)}"/>`,
       )
     } else if (b.type === 'dash') {
       const steps = 6
@@ -309,7 +342,7 @@ export function exportOrganicSvg(
         const t = i / (steps + 1)
         const cx = x1 + (x2 - x1) * t
         const cy = y1 + (y2 - y1) * t
-        const w = 1.5 + t * 4
+        const w = 0.8 + t * (wedgeHalf - 0.5)
         parts.push(
           `<line x1="${(cx + nx * w).toFixed(1)}" y1="${(cy + ny * w).toFixed(1)}" x2="${(cx - nx * w).toFixed(1)}" y2="${(cy - ny * w).toFixed(1)}"/>`,
         )
@@ -320,20 +353,20 @@ export function exportOrganicSvg(
   for (const a of graph.atoms) {
     if (!a.label) continue
     parts.push(
-      `<text x="${a.x.toFixed(1)}" y="${a.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600" fill="${color}" stroke="none">${escapeXml(a.label)}</text>`,
+      `<text x="${a.x.toFixed(1)}" y="${a.y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${color}" stroke="none">${escapeXml(a.label)}</text>`,
     )
   }
 
   const svg =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}" fill="none" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}" stroke-linecap="round" stroke-linejoin="round">` +
     parts.join('') +
     `</svg>`
 
-  // Phóng nhẹ 1.25x khi dán vào Excalidraw để dễ nhìn khi giảng dạy
+  // Phóng 1.6x khi dán lên Excalidraw để rõ nét khi giảng dạy (vẫn giữ nguyên 100% tỷ lệ ACS 1996)
   return {
     dataURL: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
-    width: Math.round(vw * 1.25),
-    height: Math.round(vh * 1.25),
+    width: Math.round(vw * 1.6),
+    height: Math.round(vh * 1.6),
   }
 }
 
