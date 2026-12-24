@@ -28,6 +28,7 @@ src/
   index.css          # Tailwind + override nền Excalidraw
   data/
     elements.ts      # dữ liệu 118 nguyên tố hóa học (Z, ký hiệu, tên EN/VI, M, độ âm điện, cấu hình e)
+    commonCompounds.ts # thư viện 76 hợp chất hữu cơ phổ biến (Tên thông thường, IUPAC, CTPT, M, buildGraph 2D)
   store/
     useAppStore.ts   # TOÀN BỘ state: mode, background, showFrame169, pages, currentPageId, widget
   components/

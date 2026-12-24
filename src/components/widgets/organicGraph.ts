@@ -1,3 +1,5 @@
+import { ELEMENTS } from '../../data/elements'
+
 export type BondType = 'single' | 'double' | 'triple' | 'wedge' | 'dash'
 
 export interface OrgAtom {
@@ -332,5 +334,160 @@ export function exportOrganicSvg(
     dataURL: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
     width: Math.round(vw * 1.25),
     height: Math.round(vh * 1.25),
+  }
+}
+
+/* ==================== PHÂN TÍCH CTPT & PHÂN TỬ KHỐI ==================== */
+
+const ATOMIC_MASS = new Map<string, number>(ELEMENTS.map((e) => [e.symbol, e.mass]))
+
+/** Hóa trị chuẩn dùng để suy ra số nguyên tử H ẩn trên nguyên tử đơn lẻ. */
+const STANDARD_VALENCE: Record<string, number> = {
+  C: 4,
+  Si: 4,
+  N: 3,
+  P: 3,
+  O: 2,
+  S: 2,
+  F: 1,
+  Cl: 1,
+  Br: 1,
+  I: 1,
+  B: 3,
+}
+
+const SUB_MAP: Record<string, string> = {
+  '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4',
+  '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9',
+}
+const TO_SUB = '₀₁₂₃₄₅₆₇₈₉'
+
+function toSubscript(n: number): string {
+  return String(n).replace(/\d/g, (d) => TO_SUB[+d])
+}
+
+/** Tách chuỗi nhãn nguyên tử / nhóm chức (vd: "COOH", "NH₂", "CH(CH3)2", "SO₃H") thành số lượng từng nguyên tố. */
+export function parseLabelCounts(raw: string): Record<string, number> {
+  const clean = raw
+    .trim()
+    .replace(/[₀-₉]/g, (c) => SUB_MAP[c] ?? c)
+    .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻+\-\s·•]/g, '')
+
+  const stack: Record<string, number>[] = [{}]
+  let i = 0
+  while (i < clean.length) {
+    const ch = clean[i]
+    if (ch === '(' || ch === '[') {
+      stack.push({})
+      i++
+    } else if (ch === ')' || ch === ']') {
+      i++
+      let numStr = ''
+      while (i < clean.length && /\d/.test(clean[i])) numStr += clean[i++]
+      const mult = numStr ? Number(numStr) : 1
+      const group = stack.pop() ?? {}
+      const top = stack[stack.length - 1] ?? {}
+      for (const [el, cnt] of Object.entries(group)) {
+        top[el] = (top[el] ?? 0) + cnt * mult
+      }
+    } else if (/[A-Z]/.test(ch)) {
+      let sym = ch
+      i++
+      if (i < clean.length && /[a-z]/.test(clean[i])) {
+        const two = sym + clean[i]
+        if (ATOMIC_MASS.has(two)) {
+          sym = two
+          i++
+        }
+      }
+      let numStr = ''
+      while (i < clean.length && /\d/.test(clean[i])) numStr += clean[i++]
+      const cnt = numStr ? Number(numStr) : 1
+      const top = stack[stack.length - 1]
+      top[sym] = (top[sym] ?? 0) + cnt
+    } else {
+      i++
+    }
+  }
+  return stack[0]
+}
+
+export interface FormulaAnalysis {
+  /** CTPT dạng ASCII chuẩn hệ Hill (vd: "C6H6", "C2H4O2") để so khớp từ điển */
+  formula: string
+  /** CTPT định dạng chỉ số dưới Unicode (vd: "C₆H₆", "C₂H₄O₂") */
+  formulaUnicode: string
+  /** Phân tử khối (g/mol), làm tròn 2 chữ số thập phân */
+  mw: number
+  counts: Record<string, number>
+}
+
+function bondOrder(type: BondType): number {
+  if (type === 'double') return 2
+  if (type === 'triple') return 3
+  return 1
+}
+
+/** Phân tích đồ thị phân tử (tính cả H ẩn theo hóa trị chuẩn + tách nhãn nhóm chức). */
+export function analyzeFormula(graph: OrgGraph): FormulaAnalysis | null {
+  if (graph.atoms.length === 0) return null
+
+  const orderSum = new Map<string, number>()
+  for (const b of graph.bonds) {
+    const o = bondOrder(b.type)
+    orderSum.set(b.from, (orderSum.get(b.from) ?? 0) + o)
+    orderSum.set(b.to, (orderSum.get(b.to) ?? 0) + o)
+  }
+
+  const counts: Record<string, number> = {}
+  const add = (el: string, n: number) => {
+    if (n > 0) counts[el] = (counts[el] ?? 0) + n
+  }
+
+  for (const a of graph.atoms) {
+    const used = orderSum.get(a.id) ?? 0
+    if (!a.label.trim()) {
+      add('C', 1)
+      add('H', Math.max(0, 4 - used))
+      continue
+    }
+
+    const parsed = parseLabelCounts(a.label)
+    const keys = Object.keys(parsed)
+    for (const [el, cnt] of Object.entries(parsed)) add(el, cnt)
+
+    // Nếu nhãn chỉ là 1 ký hiệu nguyên tố đơn lẻ (vd "O", "N", "Cl", "C") -> tự cộng H ẩn theo hóa trị chuẩn.
+    // Nhãn nhóm chức nhiều nguyên tử (OH, NH₂, CH₃, COOH, CHO, NO₂, SO₃H...) đã ghi rõ H nên không cộng thêm.
+    if (keys.length === 1 && parsed[keys[0]] === 1 && keys[0] in STANDARD_VALENCE) {
+      const val = STANDARD_VALENCE[keys[0]]
+      add('H', Math.max(0, val - used))
+    }
+  }
+
+  const elements = Object.keys(counts)
+  if (elements.length === 0) return null
+
+  // Sắp xếp theo hệ Hill: C trước, rồi H, các nguyên tố còn lại theo bảng chữ cái
+  const ordered = elements.includes('C')
+    ? [
+        'C',
+        ...(elements.includes('H') ? ['H'] : []),
+        ...elements.filter((e) => e !== 'C' && e !== 'H').sort(),
+      ]
+    : elements.sort()
+
+  const formula = ordered.map((e) => (counts[e] === 1 ? e : `${e}${counts[e]}`)).join('')
+  const formulaUnicode = ordered.map((e) => (counts[e] === 1 ? e : `${e}${toSubscript(counts[e])}`)).join('')
+
+  let rawMw = 0
+  for (const [el, cnt] of Object.entries(counts)) {
+    rawMw += (ATOMIC_MASS.get(el) ?? 0) * cnt
+  }
+
+  return {
+    formula,
+    formulaUnicode,
+    mw: Math.round(rawMw * 100) / 100,
+    counts,
   }
 }

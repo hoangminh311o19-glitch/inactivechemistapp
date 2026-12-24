@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Eraser, Move, PenLine, Trash2, Undo2, X } from 'lucide-react'
-import { insertImage, inkColor } from '../canvas/boardApi'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Check, Eraser, Move, PenLine, Search, Trash2, Type, Undo2, X } from 'lucide-react'
+import { insertImage, insertText, inkColor } from '../canvas/boardApi'
+import {
+  COMMON_COMPOUNDS,
+  findCompoundsByFormula,
+  searchCompounds,
+  type CompoundEntry,
+} from '../../data/commonCompounds'
 import { useAppStore } from '../../store/useAppStore'
 import { toUnicodeFormula } from './chemText'
 import {
   addOrUpdateBond,
   addRing,
+  analyzeFormula,
   BOND_LEN,
   deleteAtom,
   deleteBond,
@@ -74,16 +81,25 @@ export default function OrganicEditorModal() {
   const [customGroup, setCustomGroup] = useState('')
   const [hoverAtomId, setHoverAtomId] = useState<string | null>(null)
 
+  // Tìm kiếm hợp chất trong từ điển Tên <-> Cấu trúc
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [loadedCompound, setLoadedCompound] = useState<CompoundEntry | null>(
+    () => COMMON_COMPOUNDS.find((c) => c.id === 'benzene') ?? null,
+  )
+  const [formulaInserted, setFormulaInserted] = useState(false)
+
   // Trạng thái kéo vẽ liên kết hoặc di chuyển nguyên tử
   const [dragBond, setDragBond] = useState<{ from: OrgAtom; toX: number; toY: number } | null>(null)
   const dragMoveId = useRef<string | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
 
-  const commit = useCallback((next: OrgGraph) => {
+  const commit = useCallback((next: OrgGraph, compound: CompoundEntry | null = null) => {
     setGraph((prev) => {
       setHistory((h) => [...h.slice(-29), prev])
       return next
     })
+    setLoadedCompound(compound)
   }, [])
 
   const undo = useCallback(() => {
@@ -91,9 +107,39 @@ export default function OrganicEditorModal() {
       if (h.length === 0) return h
       const last = h[h.length - 1]
       setGraph(last)
+      setLoadedCompound(null)
       return h.slice(0, -1)
     })
   }, [])
+
+  const formulaInfo = useMemo(() => analyzeFormula(graph), [graph])
+  const searchResults = useMemo(() => searchCompounds(searchQuery), [searchQuery])
+  const matchedByFormula = useMemo(
+    () => (formulaInfo ? findCompoundsByFormula(formulaInfo.formula) : []),
+    [formulaInfo],
+  )
+
+  const activeCompound =
+    loadedCompound && formulaInfo && loadedCompound.formula === formulaInfo.formula
+      ? loadedCompound
+      : matchedByFormula.length === 1
+        ? matchedByFormula[0]
+        : null
+
+  const loadCompound = (c: CompoundEntry) => {
+    commit(c.buildGraph(CANVAS_W / 2, CANVAS_H / 2), c)
+    setSearchQuery('')
+    setSearchOpen(false)
+  }
+
+  const handleInsertFormulaText = () => {
+    if (!formulaInfo) return
+    const text = `${formulaInfo.formulaUnicode} (M = ${formulaInfo.mw.toFixed(2)} g/mol)`
+    if (insertText(text)) {
+      setFormulaInserted(true)
+      setTimeout(() => setFormulaInserted(false), 1500)
+    }
+  }
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -282,22 +328,76 @@ export default function OrganicEditorModal() {
       onMouseDown={(e) => e.target === e.currentTarget && closeWidget()}
     >
       <div className="flex max-h-full w-full max-w-4xl flex-col rounded-xl bg-white p-4 shadow-2xl">
-        {/* Header */}
-        <div className="mb-3 flex items-center gap-2">
-          <h2 className="text-lg font-semibold text-slate-800">Vẽ công thức cấu tạo hữu cơ</h2>
-          <div className="ml-3 flex flex-wrap gap-1">
+        {/* Header + Ô tìm kiếm Tên <-> Cấu trúc */}
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <h2 className="text-lg font-semibold text-slate-800">Vẽ cấu tạo hữu cơ</h2>
+          <div className="relative ml-1 w-72">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-2.5 text-slate-400" />
+            <input
+              value={searchQuery}
+              onFocus={() => setSearchOpen(true)}
+              onBlur={() => setTimeout(() => setSearchOpen(false), 150)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setSearchOpen(true)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchResults.length > 0) {
+                  e.preventDefault()
+                  loadCompound(searchResults[0])
+                } else if (e.key === 'Escape') {
+                  setSearchOpen(false)
+                }
+              }}
+              placeholder="Tìm chất (vd: paracetamol, vitamin C...)"
+              className="w-full rounded-md border border-slate-300 py-1.5 pl-8 pr-2.5 text-xs outline-none focus:border-indigo-500"
+            />
+            {searchOpen && (
+              <ul className="absolute left-0 right-0 top-full z-50 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-xl">
+                {searchResults.length === 0 ? (
+                  <li className="px-3 py-2 text-xs text-slate-400">Không tìm thấy hợp chất phù hợp</li>
+                ) : (
+                  searchResults.slice(0, 20).map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          loadCompound(c)
+                        }}
+                        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left hover:bg-indigo-50"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-medium text-slate-800">{c.commonName}</div>
+                          <div className="truncate text-[11px] text-slate-500">{c.iupac}</div>
+                        </div>
+                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600">
+                          {toUnicodeFormula(c.formula)}
+                        </span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1">
             {(
               [
                 ['benzene', 'Benzen'],
                 ['phenol', 'Phenol'],
                 ['aniline', 'Anilin'],
                 ['ethanol', 'Etanol'],
-                ['acetic', 'CH₃COOH'],
+                ['acetic-acid', 'CH₃COOH'],
               ] as const
-            ).map(([k, name]) => (
+            ).map(([id, name]) => (
               <button
-                key={k}
-                onClick={() => commit(makePreset(k, CANVAS_W / 2, CANVAS_H / 2))}
+                key={id}
+                onClick={() => {
+                  const found = COMMON_COMPOUNDS.find((c) => c.id === id)
+                  if (found) loadCompound(found)
+                  else commit(makePreset('benzene', CANVAS_W / 2, CANVAS_H / 2))
+                }}
                 className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
               >
                 {name}
@@ -518,8 +618,40 @@ export default function OrganicEditorModal() {
           </svg>
         </div>
 
+        {/* Thanh thông tin CTPT, Phân tử khối M & Tên hợp chất (thời gian thực) */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+          {formulaInfo ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <span className="font-semibold text-indigo-700">{formulaInfo.formulaUnicode}</span>
+              <span className="text-slate-600">
+                M = <strong className="text-slate-800">{formulaInfo.mw.toFixed(2)}</strong> g/mol
+              </span>
+              {activeCompound ? (
+                <span className="truncate text-xs text-slate-600">
+                  · <strong className="text-slate-800">{activeCompound.commonName}</strong>{' '}
+                  <span className="text-slate-500">({activeCompound.iupac})</span>
+                </span>
+              ) : matchedByFormula.length > 1 ? (
+                <span className="truncate text-xs text-slate-600">
+                  · Khớp CTPT: {matchedByFormula.map((m) => m.commonName).join(' / ')}
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            <span className="text-xs text-slate-400">Vẽ cấu trúc hoặc tìm tên hợp chất để xem CTPT và phân tử khối M.</span>
+          )}
+          <button
+            onClick={handleInsertFormulaText}
+            disabled={!formulaInfo}
+            className="flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+          >
+            {formulaInserted ? <Check size={14} className="text-emerald-600" /> : <Type size={14} />}
+            {formulaInserted ? 'Đã chèn CTPT!' : 'Chèn CTPT & M lên bảng'}
+          </button>
+        </div>
+
         {/* Footer */}
-        <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="mt-2.5 flex items-center justify-between gap-2">
           <p className="text-xs text-slate-500">
             Click đỉnh để nối nhánh 120° · Kéo từ đỉnh để chọn hướng · Click liên kết để đổi đơn/đôi/ba · Màu nét tự theo nền bảng.
           </p>
