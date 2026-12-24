@@ -72,7 +72,9 @@ def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[s
     return {"ok": True, "answers": answers}
 
 
-def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict[str, Any]], list[bytes]]:
+def _ocr_file_to_blocks(
+    input_path: Path, cfg: BackendConfig
+) -> tuple[list[dict[str, Any]], list[bytes], dict[str, Any] | None]:
     """Chuyển từng trang PDF / ảnh qua Gemini Vision API (300 DPI để crop hình sắc nét)."""
     if not cfg.api_key:
         raise ValueError("Chưa cấu hình GEMINI_API_KEY. Hãy nhập API key trong nút Cài đặt (⚙) ở Sidebar.")
@@ -95,6 +97,7 @@ def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict
 
     client = genai.Client(api_key=cfg.api_key)
     all_blocks: list[dict[str, Any]] = []
+    doc_header: dict[str, Any] | None = None
     mime = "image/png" if input_path.suffix.lower() in (".pdf", ".png") else "image/jpeg"
 
     for p_idx, img_bytes in enumerate(page_images):
@@ -109,20 +112,25 @@ def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict
         )
         raw = (resp.text or "{}").strip()
         data = safe_parse_llm_json(raw)
+        if p_idx == 0 and isinstance(data.get("header"), dict):
+            doc_header = data["header"]
         for blk in data.get("blocks") or []:
             if blk.get("type") == "figure" and "page_index" not in blk:
                 blk["page_index"] = p_idx
+            for mb in blk.get("middle_blocks") or []:
+                if isinstance(mb, dict) and mb.get("type") == "figure" and "page_index" not in mb:
+                    mb["page_index"] = p_idx
             all_blocks.append(blk)
 
-    return all_blocks, page_images
+    return all_blocks, page_images, doc_header
 
 
 def _run_ocr_docx(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from docx_builder import build_docx
 
     input_path = Path(args.input)
-    blocks, page_images = _ocr_file_to_blocks(input_path, cfg)
-    return build_docx(blocks, args.output, source_page_images=page_images)
+    blocks, page_images, doc_header = _ocr_file_to_blocks(input_path, cfg)
+    return build_docx(blocks, args.output, source_page_images=page_images, header=doc_header)
 
 
 def main() -> None:

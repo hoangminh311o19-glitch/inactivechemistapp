@@ -38,18 +38,86 @@ POLYATOMIC_CORE_RE = re.compile(
 
 STATE_RE = re.compile(r"^\(\s*(s|l|g|aq)\s*\)$")
 TRAILING_STATE_RE = re.compile(r"\s*\(\s*(s|l|g|aq)\s*\)\s*$")
+INLINE_STATE_SPACE_RE = re.compile(r"\s+(\((?:s|l|g|aq)\))")
+CONTINUATION_LABEL_RE = re.compile(r"\(\s*tiếp\s+theo\s*\)", re.IGNORECASE)
+RAW_LATEX_AUDIT_RE = re.compile(r"(\$|\\rightarrow|\\xrightarrow|\\rightleftharpoons|\\frac|\\sqrt|\\text\{|\\mathrm\{|\\,|[_^]\{)")
 UNICODE_SUB_MAP = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
 UNICODE_SUP_MAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻", "0123456789+-")
 
 
-def _clean_latex_wrappers(latex: str) -> str:
+def _unwrap_cmd(s: str, cmd: str) -> str:
+    """Bóc bỏ wrapper dạng `\\text{...}`, `\\mathrm{...}`, `\\mathbf{...}` giữ lại nội dung bên trong."""
+    token = "\\" + cmd + "{"
+    while token in s:
+        idx = s.find(token)
+        content, end = _parse_braced(s, idx + len(token) - 1)
+        s = s[:idx] + content + s[end:]
+    return s
+
+
+def _clean_spacing(s: str) -> str:
+    """Chuẩn hóa khoảng trắng: gộp dấu cách lặp, xóa dấu cách trước dấu câu và chống dính chữ sau dấu `.` / `:`."""
+    s = re.sub(r"[ \t]{2,}", " ", s)
+    s = re.sub(r"\s+([.,;:])", r"\1", s)
+    s = re.sub(r"([a-zà-ỹ\)])([.:])([A-ZÀ-Ỹ])", r"\1\2 \3", s)
+    s = re.sub(r"(\((?:s|l|g|aq)\))([A-ZÀ-Ỹ])", r"\1 \2", s)
+    return s
+
+
+def _normalize_latex_symbols(s: str, keep_xrightarrow: bool = False) -> str:
+    """Chuyển các lệnh LaTeX phổ biến sang ký hiệu Unicode sạch (giữ `\\xrightarrow` khi dựng OMML `<m:limUpp>`)."""
+    for cmd in ("text", "mathrm", "mathbf", "mathit", "textbf", "textit"):
+        s = _unwrap_cmd(s, cmd)
+    if not keep_xrightarrow:
+        while r"\xrightarrow{" in s:
+            idx = s.find(r"\xrightarrow{")
+            cond, end = _parse_braced(s, idx + len(r"\xrightarrow"))
+            cond_clean = _normalize_latex_symbols(cond, keep_xrightarrow=False).strip()
+            s = s[:idx] + f" —({cond_clean})→ " + s[end:]
+    replacements = (
+        (r"\rightleftharpoons", "⇌"),
+        (r"\leftrightarrow", "↔"),
+        (r"\longrightarrow", "→"),
+        (r"\rightarrow", "→"),
+        (r"\to ", "→ "),
+        ("<=>", "⇌"),
+        ("->", "→"),
+        (r"\Delta", "Δ"),
+        (r"\alpha", "α"),
+        (r"\beta", "β"),
+        (r"\gamma", "γ"),
+        (r"\cdot", "·"),
+        (r"\times", "×"),
+        (r"\pm", "±"),
+        (r"\leq", "≤"),
+        (r"\le", "≤"),
+        (r"\geq", "≥"),
+        (r"\ge", "≥"),
+        (r"\neq", "≠"),
+        (r"\ne", "≠"),
+        (r"\approx", "≈"),
+        (r"^\circ", "°"),
+        (r"^{\circ}", "°"),
+        (r"\circ", "°"),
+        (r"\,", " "),
+        (r"\;", " "),
+        (r"\:", " "),
+        (r"\!", ""),
+        (r"\ ", " "),
+    )
+    for src, dst in replacements:
+        s = s.replace(src, dst)
+    s = INLINE_STATE_SPACE_RE.sub(r"\1", s)
+    return _clean_spacing(s)
+
+
+def _clean_latex_wrappers(latex: str, keep_xrightarrow: bool = False) -> str:
     s = (latex or "").strip()
     s = re.sub(r"^\$+|\$+$", "", s).strip()
     if s.startswith(r"\ce{") and s.endswith("}"):
         s = s[4:-1].strip()
-    s = s.replace(r"\mathrm{", "").replace(r"\text{", "")
-    # Chuẩn hóa ký tự chỉ số Unicode nếu LLM trả lẫn vào LaTeX
     s = s.translate(UNICODE_SUB_MAP).translate(UNICODE_SUP_MAP)
+    s = _normalize_latex_symbols(s, keep_xrightarrow=keep_xrightarrow)
     return s
 
 
@@ -169,8 +237,19 @@ def append_plain_formula(paragraph: Any, latex: str, bold: bool = False) -> None
     if state_match:
         raw = raw[: state_match.start()].strip()
 
-    # Chuyển mũi tên cơ bản nếu có
-    raw = raw.replace(r"\rightarrow", "→").replace("->", "→").replace(r"\rightleftharpoons", "⇌")
+    # Xử lý các ký hiệu trạng thái (s), (l), (g), (aq) nằm giữa phương trình hóa học (vd 2Na(s) + 2H2O(l) → ...)
+    state_parts = re.split(r"(\((?:s|l|g|aq)\))", raw)
+    if len(state_parts) > 1:
+        for sp in state_parts:
+            if not sp:
+                continue
+            if STATE_RE.match(sp):
+                append_state_symbol(paragraph, sp)
+            else:
+                append_plain_formula(paragraph, sp, bold=bold)
+        if trailing_state:
+            append_state_symbol(paragraph, trailing_state)
+        return
 
     i = 0
     n = len(raw)
@@ -321,14 +400,43 @@ def _parse_braced(s: str, idx: int) -> tuple[str, int]:
     return s[start:], len(s)
 
 
+def _m_xrightarrow(cond_expr: str) -> Any:
+    """Tạo mũi tên phản ứng có điều kiện nằm phía trên bằng thẻ OMML thật `<m:limUpp>`."""
+    lim_upp = _m_el("limUpp")
+    e = _m_el("e")
+    e.append(_m_run("⟶"))
+    lim = _m_el("lim")
+    for x in _build_omml_nodes(cond_expr):
+        lim.append(x)
+    lim_upp.append(e)
+    lim_upp.append(lim)
+    return lim_upp
+
+
 def _build_omml_nodes(expr: str) -> list[Any]:
-    """Chuyển chuỗi LaTeX (ion đa nguyên tử, phân số, căn thức, chỉ số trên/dưới) sang danh sách node OMML."""
+    """Chuyển chuỗi LaTeX (ion đa nguyên tử, sơ đồ `\\xrightarrow`, phân số, căn thức, chỉ số trên/dưới) sang node OMML."""
     nodes: list[Any] = []
-    s = _clean_latex_wrappers(expr)
+    s = _clean_latex_wrappers(expr, keep_xrightarrow=True)
     i = 0
     n = len(s)
 
     while i < n:
+        if s.startswith(r"\xrightarrow{", i):
+            cond, j = _parse_braced(s, i + len(r"\xrightarrow"))
+            nodes.append(_m_run(" "))
+            nodes.append(_m_xrightarrow(cond.strip()))
+            nodes.append(_m_run(" "))
+            i = j
+            continue
+
+        # Ký hiệu trạng thái (s), (l), (g), (aq) trong OMML: '(' ')' thẳng, chữ bên trong in nghiêng
+        m_st = re.match(r"^\(\s*(s|l|g|aq)\s*\)", s[i:])
+        if m_st:
+            nodes.append(_m_run("("))
+            nodes.append(_m_run(m_st.group(1), italic=True))
+            nodes.append(_m_run(")"))
+            i += len(m_st.group(0))
+            continue
         if s.startswith(r"\frac", i):
             num, j = _parse_braced(s, i + 5)
             den, j = _parse_braced(s, j)
@@ -477,8 +585,8 @@ def _build_omml_nodes(expr: str) -> list[Any]:
 
 def append_omml_equation(paragraph: Any, latex: str) -> None:
     """Chèn Word Equation thật (<m:oMath>) vào cuối đoạn văn bản."""
-    raw = _clean_latex_wrappers(latex)
-    state_match = TRAILING_STATE_RE.search(raw)
+    raw = _clean_latex_wrappers(latex, keep_xrightarrow=True)
+    state_match = TRAILING_STATE_RE.search(raw) if r"\xrightarrow{" not in raw else None
     trailing_state = f"({state_match.group(1)})" if state_match else ""
     if state_match:
         raw = raw[: state_match.start()].strip()
@@ -495,6 +603,50 @@ def append_omml_equation(paragraph: Any, latex: str) -> None:
 # ==================== RENDER SEGMENTS & BLOCKS ====================
 
 
+def _append_rich_text_string(paragraph: Any, txt: str, bold: bool = False, italic: bool = False) -> None:
+    """
+    Parse cả văn bản thường có lọt `$...$`, lệnh LaTeX thô (`\\rightarrow`, `\\xrightarrow{...}`, `\\Delta`, `\\,`),
+    ký hiệu chỉ số (`M_X`, `C_2H_5OH`, `C_{17}H_{33}COONa`, `t^0`) và ký hiệu trạng thái `(s)`, `(l)`, `(g)`, `(aq)`.
+    """
+    if not txt:
+        return
+    # 1. Tách các đoạn bọc `$...$` nếu có
+    dollar_parts = re.split(r"(\$[^$]+\$)", txt)
+    if len(dollar_parts) > 1:
+        for dp in dollar_parts:
+            if not dp:
+                continue
+            if dp.startswith("$") and dp.endswith("$") and len(dp) > 2:
+                inner = dp[1:-1]
+                cat = classify_formula(inner)
+                if cat in ("polyatomic_ion", "math_complex"):
+                    append_omml_equation(paragraph, inner)
+                else:
+                    append_plain_formula(paragraph, inner, bold=bold)
+            else:
+                _append_rich_text_string(paragraph, dp, bold=bold, italic=italic)
+        return
+
+    # 2. Chuẩn hóa mọi lệnh LaTeX thô còn sót (\\rightarrow, \\xrightarrow{...}, \\Delta, \\, ...) và xóa dấu cách thừa trước (s)/(l)/(g)/(aq)
+    cleaned = _normalize_latex_symbols(txt)
+
+    # 3. Nếu đoạn có chứa `_` hoặc `^` dạng công thức/chỉ số (M_X, C_{17}H_{33}COONa, t^0...) -> parse bằng append_plain_formula
+    if re.search(r"[A-Za-z0-9\)\]]\s*[_^](?:\{[^}]+\}|[A-Za-z0-9+\-–−]+)", cleaned):
+        append_plain_formula(paragraph, cleaned, bold=bold)
+        return
+
+    # 4. Tách ký hiệu trạng thái (s), (l), (g), (aq) để `(` `)` Regular và chữ bên trong Italic thật
+    parts = re.split(r"(\((?:s|l|g|aq)\))", cleaned)
+    for part in parts:
+        if not part:
+            continue
+        if STATE_RE.match(part):
+            append_state_symbol(paragraph, part)
+        else:
+            r = paragraph.add_run(part)
+            _style_run(r, bold=bold, italic=italic)
+
+
 def append_segments(paragraph: Any, segments: list[dict[str, Any]], default_bold: bool = False) -> None:
     for seg in segments:
         stype = seg.get("type", "text")
@@ -508,39 +660,147 @@ def append_segments(paragraph: Any, segments: list[dict[str, Any]], default_bold
             if seg.get("state"):
                 append_state_symbol(paragraph, seg.get("state"))
         else:
-            txt = seg.get("text", "")
-            # Tự nhận diện ký hiệu trạng thái (s), (l), (g), (aq) nếu nằm lẫn trong text thường
-            parts = re.split(r"(\((?:s|l|g|aq)\))", txt)
-            for part in parts:
-                if not part:
-                    continue
-                if STATE_RE.match(part):
-                    append_state_symbol(paragraph, part)
-                else:
-                    r = paragraph.add_run(part)
-                    _style_run(
-                        r,
-                        bold=default_bold or bool(seg.get("bold")),
-                        italic=bool(seg.get("italic")),
-                    )
+            _append_rich_text_string(
+                paragraph,
+                seg.get("text", ""),
+                bold=default_bold or bool(seg.get("bold")),
+                italic=bool(seg.get("italic")),
+            )
 
 
-def _crop_figure(source_images: list[bytes], page_idx: int, bbox: list[float]) -> bytes | None:
-    """Crop hình vẽ 300 DPI từ trang nguồn theo bbox chuẩn hóa 0..1000, giữ nguyên màu và tỷ lệ."""
+def _crop_figure(
+    source_images: list[bytes],
+    page_idx: int,
+    bbox: list[float],
+    pad_x_pt: float = 12.0,
+    pad_y_pt: float = 6.0,
+) -> bytes | None:
+    """Crop hình vẽ 300 DPI từ trang nguồn theo bbox chuẩn hóa 0..1000 (padding ngang 12 pt, dọc 6 pt)."""
     if page_idx < 0 or page_idx >= len(source_images) or len(bbox) != 4:
         return None
     from PIL import Image
 
     img = Image.open(io.BytesIO(source_images[page_idx]))
     w, h = img.size
-    x0 = max(0, min(w - 1, int(bbox[0] / 1000.0 * w)))
-    y0 = max(0, min(h - 1, int(bbox[1] / 1000.0 * h)))
-    x1 = max(x0 + 4, min(w, int(bbox[2] / 1000.0 * w)))
-    y1 = max(y0 + 4, min(h, int(bbox[3] / 1000.0 * h)))
+    pad_x = int(round(pad_x_pt / 72.0 * 300.0))
+    pad_y = int(round(pad_y_pt / 72.0 * 300.0))
+    x0 = max(0, min(w - 1, int(bbox[0] / 1000.0 * w) - pad_x))
+    y0 = max(0, min(h - 1, int(bbox[1] / 1000.0 * h) - pad_y))
+    x1 = max(x0 + 4, min(w, int(bbox[2] / 1000.0 * w) + pad_x))
+    y1 = max(y0 + 4, min(h, int(bbox[3] / 1000.0 * h) + pad_y))
     cropped = img.crop((x0, y0, x1, y1))
     out = io.BytesIO()
     cropped.save(out, format="PNG")
     return out.getvalue()
+
+
+def _set_table_borderless(table: Any) -> None:
+    tblPr = table._tbl.tblPr
+    borders = parse_xml(
+        f'<w:tblBorders {nsdecls("w")}>'
+        '<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+        '<w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+        '<w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+        '<w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+        '<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+        '<w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+        "</w:tblBorders>"
+    )
+    tblPr.append(borders)
+
+
+def _render_exam_header(doc: Any, header: dict[str, Any]) -> None:
+    """Dựng Header đề thi dạng bảng 2 cột không viền căn giữa từng cột + dòng Họ và tên / SBD / Mã đề."""
+    left_lines = [str(x).strip() for x in (header.get("left_lines") or []) if str(x).strip()]
+    right_lines = [str(x).strip() for x in (header.get("right_lines") or []) if str(x).strip()]
+    if left_lines or right_lines:
+        tbl = doc.add_table(rows=1, cols=2)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _set_table_borderless(tbl)
+        for col_idx, lines in enumerate((left_lines, right_lines)):
+            cell = tbl.cell(0, col_idx)
+            for l_idx, line in enumerate(lines):
+                cp = cell.paragraphs[0] if l_idx == 0 else cell.add_paragraph()
+                _configure_paragraph(cp, "center")
+                low = line.lower()
+                is_italic = line.startswith("(") or "thời gian" in low or "không kể" in low
+                is_bold = not is_italic and (
+                    "trường" in low
+                    or "kỳ thi" in low
+                    or "kiểm tra" in low
+                    or "môn" in low
+                    or "lần" in low
+                    or "năm học" in low
+                    or "mã đề" in low
+                )
+                r = cp.add_run(line)
+                _style_run(r, bold=is_bold, italic=is_italic)
+
+    cand = str(header.get("candidate_line") or "").strip()
+    if cand:
+        pc = doc.add_paragraph()
+        _configure_paragraph(pc, "justify")
+        r = pc.add_run(cand)
+        _style_run(r, bold=False)
+
+
+def _split_bullet_segments(segments: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Tách các dòng gạch đầu dòng `+ Giai đoạn 1:... + Giai đoạn 2:...` hoặc `\\n` thành từng đoạn riêng biệt."""
+    lines: list[list[dict[str, Any]]] = [[]]
+    bullet_split_re = re.compile(r"\n+|(?<=\S)\s+(?=\+\s*(?:Giai đoạn|Bước|Thí nghiệm|Ý))")
+    for seg in segments:
+        if seg.get("type", "text") != "text":
+            lines[-1].append(seg)
+            continue
+        txt = seg.get("text", "")
+        chunks = bullet_split_re.split(txt)
+        for c_idx, chunk in enumerate(chunks):
+            if c_idx > 0:
+                lines.append([])
+            if chunk.strip():
+                lines[-1].append({**seg, "text": chunk.strip() if c_idx > 0 else chunk})
+    return [ln for ln in lines if ln]
+
+
+def _extract_reaction_scheme_from_segments(
+    segments: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], str | None, list[dict[str, Any]]]:
+    """
+    Nếu danh sách segments có chứa sơ đồ phản ứng nhiều bước dùng `\\xrightarrow{...}`,
+    tách riêng thành (trước sơ đồ, chuỗi LaTeX sơ đồ để dựng OMML `<m:limUpp>` căn giữa, sau sơ đồ).
+    """
+    full = ""
+    has_xra = False
+    for seg in segments:
+        val = seg.get("latex", "") if seg.get("type") == "formula" else seg.get("text", "")
+        if r"\xrightarrow{" in val:
+            has_xra = True
+        full += val
+    if not has_xra:
+        return segments, None, []
+
+    # Nếu chỉ là 1 formula segment duy nhất chứa \xrightarrow
+    if len(segments) == 1 and segments[0].get("type") == "formula":
+        return [], segments[0].get("latex", ""), []
+
+    # Tách theo dấu ':' trước sơ đồ (vd "...sơ đồ sau: X \xrightarrow{...} CuSO4.5H2O(s)")
+    first_xra = full.find(r"\xrightarrow{")
+    colon_idx = full.rfind(":", 0, first_xra)
+    before_txt = full[: colon_idx + 1].strip() if colon_idx >= 0 else ""
+    rest = full[colon_idx + 1 :].strip() if colon_idx >= 0 else full.strip()
+
+    # Tách phần câu hỏi sau sơ đồ (thường bắt đầu bằng câu mới tiếng Việt như "Từ ", "Biết ", "Tính ", "Giá trị ")
+    after_m = re.search(r"(?<=\S)\s*(Từ\s+\d|Biết\s+|Tính\s+|Giá trị\s+|Cho\s+biết)", rest)
+    if after_m:
+        scheme_str = rest[: after_m.start()].strip()
+        after_txt = rest[after_m.start() :].strip()
+    else:
+        scheme_str = rest
+        after_txt = ""
+
+    before_segs = [{"type": "text", "text": before_txt}] if before_txt else []
+    after_segs = [{"type": "text", "text": after_txt}] if after_txt else []
+    return before_segs, scheme_str, after_segs
 
 
 def _set_table_borders(table: Any) -> None:
@@ -558,14 +818,85 @@ def _set_table_borders(table: Any) -> None:
     tblPr.append(borders)
 
 
+def _normalize_block_order(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    Chuẩn hóa danh sách blocks trước khi dựng Word:
+    1. Nếu sau một câu `true_false` có các block `table` / `figure` / đoạn dữ kiện phụ (`+ Giai đoạn...`, `Cho biết...`)
+       nằm lạc phía sau -> tự động kéo lên `middle_blocks` (đặt TRƯỚC các ý a), b), c), d))!
+    2. Nếu có block mang nhãn `Câu X (tiếp theo).` -> gỡ nhãn lặp để nối mượt vào câu trước.
+    """
+    out: list[dict[str, Any]] = []
+    i = 0
+    n = len(blocks)
+    while i < n:
+        blk = dict(blocks[i])
+        btype = blk.get("type", "paragraph")
+        lbl = (blk.get("label") or "").strip()
+
+        if lbl and CONTINUATION_LABEL_RE.search(lbl):
+            blk["label"] = ""
+            if btype == "short_answer":
+                blk["type"] = "paragraph"
+                blk["segments"] = blk.get("stem", [])
+                blk["alignment"] = "justify"
+
+        if btype == "true_false":
+            middle = list(blk.get("middle_blocks") or [])
+            for extra_key in ("tables", "figures", "context_after_stem"):
+                for item in blk.get(extra_key) or []:
+                    middle.append(item)
+            j = i + 1
+            while j < n:
+                nxt = blocks[j]
+                nt = nxt.get("type", "paragraph")
+                if nt in ("table", "figure"):
+                    middle.append(nxt)
+                    j += 1
+                elif nt == "paragraph":
+                    ptxt = "".join(s.get("text", "") for s in nxt.get("segments", [])).strip()
+                    if re.match(r"^(\+|Cho biết|Biết rằng|Lưu ý|Bảng|Hình|Giai đoạn)", ptxt, re.IGNORECASE):
+                        middle.append(nxt)
+                        j += 1
+                    else:
+                        break
+                else:
+                    break
+            blk["middle_blocks"] = middle
+            out.append(blk)
+            i = j
+            continue
+
+        out.append(blk)
+        i += 1
+    return out
+
+
+def audit_docx_raw_latex(doc: Any) -> list[str]:
+    """Tự động kiểm tra sau khi xuất .docx: phát hiện bất kỳ lệnh LaTeX thô hoặc `$` nào còn sót."""
+    warnings: list[str] = []
+    for idx, p in enumerate(doc.paragraphs, start=1):
+        m = RAW_LATEX_AUDIT_RE.search(p.text)
+        if m:
+            warnings.append(f"Đoạn {idx} còn ký tự/lệnh thô '{m.group(0)}': {p.text[:90]}")
+    for t_idx, tbl in enumerate(doc.tables, start=1):
+        for r_idx, row in enumerate(tbl.rows, start=1):
+            for c_idx, cell in enumerate(row.cells, start=1):
+                m = RAW_LATEX_AUDIT_RE.search(cell.text)
+                if m:
+                    warnings.append(f"Bảng {t_idx} ({r_idx},{c_idx}) còn '{m.group(0)}': {cell.text[:80]}")
+    return warnings
+
+
 def build_docx(
     blocks: list[dict[str, Any]],
     output_path: str | Path,
     source_page_images: list[bytes] | None = None,
+    header: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Dựng file .docx hoàn chỉnh theo quy chuẩn tuyệt đối từ danh sách blocks JSON."""
     doc = Document()
     source_page_images = source_page_images or []
+    normalized_blocks = _normalize_block_order(blocks)
 
     # 1. Khổ giấy A4 + lề tiêu chuẩn
     for sec in doc.sections:
@@ -586,26 +917,108 @@ def build_docx(
     normal.paragraph_format.line_spacing = 1.08
     normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
+    if header:
+        _render_exam_header(doc, header)
+
     question_count = 0
     figure_count = 0
 
-    for blk in blocks:
+    def render_segments_with_breaks(
+        segments: list[dict[str, Any]],
+        alignment: str = "justify",
+        prefix_label: str = "",
+    ) -> None:
+        """Render đoạn có tự tách sơ đồ `\\xrightarrow` sang OMML căn giữa và tách gạch đầu dòng `+ Giai đoạn` sang từng đoạn."""
+        before_segs, scheme_latex, after_segs = _extract_reaction_scheme_from_segments(segments)
+        if scheme_latex is not None:
+            if prefix_label or before_segs:
+                p_pre = doc.add_paragraph()
+                _configure_paragraph(p_pre, alignment)
+                if prefix_label:
+                    r = p_pre.add_run(prefix_label + " ")
+                    _style_run(r, bold=True)
+                append_segments(p_pre, before_segs)
+            p_eq = doc.add_paragraph()
+            _configure_paragraph(p_eq, "center")
+            append_omml_equation(p_eq, scheme_latex)
+            if after_segs:
+                render_segments_with_breaks(after_segs, alignment=alignment)
+            return
+
+        line_groups = _split_bullet_segments(segments)
+        if not line_groups and prefix_label:
+            p0 = doc.add_paragraph()
+            _configure_paragraph(p0, alignment)
+            r = p0.add_run(prefix_label)
+            _style_run(r, bold=True)
+            return
+        for idx_ln, ln_segs in enumerate(line_groups):
+            pp = doc.add_paragraph()
+            _configure_paragraph(pp, alignment)
+            if idx_ln == 0 and prefix_label:
+                r = pp.add_run(prefix_label + " ")
+                _style_run(r, bold=True)
+            append_segments(pp, ln_segs)
+
+    def render_subblock(sub: dict[str, Any]) -> None:
+        nonlocal figure_count
+        st = sub.get("type", "paragraph")
+        if st == "table":
+            headers = sub.get("headers") or []
+            rows = sub.get("rows") or []
+            all_rows = ([headers] if headers else []) + rows
+            if not all_rows:
+                return
+            ncols = max(len(r) for r in all_rows)
+            tbl = doc.add_table(rows=len(all_rows), cols=ncols)
+            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            _set_table_borders(tbl)
+            for r_idx, row in enumerate(all_rows):
+                is_header = bool(headers) and r_idx == 0
+                for c_idx in range(ncols):
+                    cell = tbl.cell(r_idx, c_idx)
+                    cp = cell.paragraphs[0]
+                    _configure_paragraph(cp, "center" if is_header else "justify")
+                    cell_segs = row[c_idx] if c_idx < len(row) else []
+                    if isinstance(cell_segs, str):
+                        cell_segs = [{"type": "text", "text": cell_segs}]
+                    append_segments(cp, cell_segs, default_bold=is_header)
+        elif st == "figure":
+            bbox = sub.get("bbox") or []
+            p_idx = int(sub.get("page_index", 0))
+            img_bytes = _crop_figure(source_page_images, p_idx, bbox)
+            if img_bytes:
+                from PIL import Image
+
+                figure_count += 1
+                im = Image.open(io.BytesIO(img_bytes))
+                width_in = min(5.6, im.width / 300.0)
+                pf = doc.add_paragraph()
+                _configure_paragraph(pf, sub.get("alignment", "center"))
+                pf.add_run().add_picture(io.BytesIO(img_bytes), width=Inches(max(1.2, width_in)))
+                if sub.get("caption"):
+                    pc = doc.add_paragraph()
+                    _configure_paragraph(pc, "center")
+                    rc = pc.add_run(sub["caption"])
+                    _style_run(rc, italic=True)
+        else:
+            segs = sub.get("segments")
+            if segs is None and isinstance(sub.get("text"), str):
+                segs = [{"type": "text", "text": sub["text"]}]
+            render_segments_with_breaks(segs or [], alignment=sub.get("alignment", "justify"))
+
+    for blk in normalized_blocks:
         btype = blk.get("type", "paragraph")
 
         if btype in ("heading", "paragraph"):
-            p = doc.add_paragraph()
-            _configure_paragraph(p, blk.get("alignment", "justify"))
-            append_segments(p, blk.get("segments", []))
+            render_subblock(blk)
 
         elif btype == "mcq":
             question_count += 1
-            p = doc.add_paragraph()
-            _configure_paragraph(p, "justify")
             lbl = (blk.get("label") or "").strip()
-            if lbl:
-                r = p.add_run(lbl + " ")
-                _style_run(r, bold=True)
-            append_segments(p, blk.get("stem", []))
+            render_segments_with_breaks(blk.get("stem", []), alignment="justify", prefix_label=lbl)
+            for mb in blk.get("middle_blocks") or []:
+                render_subblock(mb)
 
             opts = blk.get("options") or {}
             layout = blk.get("layout", "1row")
@@ -643,15 +1056,13 @@ def build_docx(
                     append_segments(po, opts[k])
 
         elif btype == "true_false":
-            # CHỈ xuất câu dẫn và các ý a), b), c), d) in đậm — TUYỆT ĐỐI KHÔNG tạo bảng kẻ ô Đúng/Sai
+            # Luôn xuất đúng thứ tự: câu dẫn -> bảng / hình / dữ kiện phụ -> sau cùng mới xuất a), b), c), d) in đậm (KHÔNG kẻ bảng Đúng/Sai)
             question_count += 1
-            p = doc.add_paragraph()
-            _configure_paragraph(p, "justify")
             lbl = (blk.get("label") or "").strip()
-            if lbl:
-                r = p.add_run(lbl + " ")
-                _style_run(r, bold=True)
-            append_segments(p, blk.get("stem", []))
+            render_segments_with_breaks(blk.get("stem", []), alignment="justify", prefix_label=lbl)
+
+            for mb in blk.get("middle_blocks") or []:
+                render_subblock(mb)
 
             for st in blk.get("statements", []):
                 ps = doc.add_paragraph()
@@ -662,60 +1073,24 @@ def build_docx(
 
         elif btype == "short_answer":
             question_count += 1
-            p = doc.add_paragraph()
-            _configure_paragraph(p, "justify")
             lbl = (blk.get("label") or "").strip()
-            if lbl:
-                r = p.add_run(lbl + " ")
-                _style_run(r, bold=True)
-            append_segments(p, blk.get("stem", []))
+            render_segments_with_breaks(blk.get("stem", []), alignment="justify", prefix_label=lbl)
+            for mb in blk.get("middle_blocks") or []:
+                render_subblock(mb)
+            if blk.get("after_stem"):
+                render_segments_with_breaks(blk.get("after_stem", []), alignment="justify")
 
-        elif btype == "table":
-            headers = blk.get("headers") or []
-            rows = blk.get("rows") or []
-            all_rows = ([headers] if headers else []) + rows
-            if not all_rows:
-                continue
-            ncols = max(len(r) for r in all_rows)
-            tbl = doc.add_table(rows=len(all_rows), cols=ncols)
-            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-            _set_table_borders(tbl)
-            for r_idx, row in enumerate(all_rows):
-                is_header = bool(headers) and r_idx == 0
-                for c_idx in range(ncols):
-                    cell = tbl.cell(r_idx, c_idx)
-                    cp = cell.paragraphs[0]
-                    _configure_paragraph(cp, "center" if is_header else "justify")
-                    cell_segs = row[c_idx] if c_idx < len(row) else []
-                    if isinstance(cell_segs, str):
-                        cell_segs = [{"type": "text", "text": cell_segs}]
-                    append_segments(cp, cell_segs, default_bold=is_header)
-
-        elif btype == "figure":
-            bbox = blk.get("bbox") or []
-            p_idx = int(blk.get("page_index", 0))
-            img_bytes = _crop_figure(source_page_images, p_idx, bbox)
-            if img_bytes:
-                from PIL import Image
-
-                figure_count += 1
-                im = Image.open(io.BytesIO(img_bytes))
-                width_in = min(5.6, im.width / 300.0)
-                p = doc.add_paragraph()
-                _configure_paragraph(p, blk.get("alignment", "center"))
-                p.add_run().add_picture(io.BytesIO(img_bytes), width=Inches(max(1.2, width_in)))
-                if blk.get("caption"):
-                    pc = doc.add_paragraph()
-                    _configure_paragraph(pc, "center")
-                    rc = pc.add_run(blk["caption"])
-                    _style_run(rc, italic=True)
+        elif btype in ("table", "figure"):
+            render_subblock(blk)
 
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out_path))
+    warnings = audit_docx_raw_latex(doc)
     return {
         "ok": True,
         "outputPath": str(out_path),
         "questionCount": question_count,
         "figureCount": figure_count,
+        "warnings": warnings,
     }
