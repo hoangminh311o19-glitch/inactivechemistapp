@@ -189,6 +189,7 @@ interface AppState {
   setCustomBoardBg: (hex: string | null) => void
   toggleFrame169: () => void
   toggleSidebar: () => void
+  setSidebarCollapsed: (collapsed: boolean) => void
   setProfile: (patch: { profileName?: string; profileSubtitle?: string; profileAvatar?: string | null }) => void
   resetProfile: () => void
   setGeminiApiKey: (key: string) => void
@@ -331,6 +332,7 @@ export const useAppStore = create<AppState>()(
       setCustomBoardBg: (customBoardBg) => set({ customBoardBg }),
       toggleFrame169: () => set({ showFrame169: !get().showFrame169 }),
       toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
+      setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
       setProfile: (patch) => set(patch),
       resetProfile: () =>
         set({

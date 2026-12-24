@@ -1,6 +1,6 @@
-﻿import { lazy, Suspense, useEffect } from 'react'
+﻿import { lazy, Suspense, useEffect, useRef } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { selectAllBoardElements } from './components/canvas/boardApi'
+import { focusPageCenter, selectAllBoardElements } from './components/canvas/boardApi'
 import DrawingCanvas from './components/canvas/DrawingCanvas'
 import PenGallery from './components/canvas/PenGallery'
 import Sidebar from './components/prep-mode/Sidebar'
@@ -12,6 +12,10 @@ import { useAppStore } from './store/useAppStore'
 
 const OrganicCanvasOverlay = lazy(() => import('./components/widgets/OrganicCanvasOverlay'))
 
+const COMPACT_SIDEBAR_BP = 1040
+const RESTORE_SIDEBAR_BP = 1080
+const TOOLBAR_FULL_WIDTH = 1180
+
 export default function App() {
   const mode = useAppStore((s) => s.mode)
   const currentPageId = useAppStore((s) => s.currentPageId)
@@ -20,6 +24,89 @@ export default function App() {
   const organicOpen = useAppStore((s) => s.widget === 'organic')
   const toggleMode = useAppStore((s) => s.toggleMode)
   const toggleSidebar = useAppStore((s) => s.toggleSidebar)
+  const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed)
+
+  const mainRef = useRef<HTMLElement>(null)
+  const autoCollapsedRef = useRef(false)
+  const prevMainSizeRef = useRef<{ width: number; height: number } | null>(null)
+  const firstSidebarEffectRef = useRef(true)
+
+  // Tự động scale các thanh công cụ, tự ẩn Sidebar khi thu nhỏ cửa sổ và căn giữa trang
+  useEffect(() => {
+    let resizeTimer: number | undefined
+
+    const applyResponsiveScale = () => {
+      const w = window.innerWidth
+      const scale = w >= TOOLBAR_FULL_WIDTH ? 1 : Math.max(0.7, Math.min(1, Number((w / TOOLBAR_FULL_WIDTH).toFixed(3))))
+      document.documentElement.style.setProperty('--toolbar-scale', String(scale))
+    }
+
+    const syncSidebarForWidth = () => {
+      const w = window.innerWidth
+      const collapsed = useAppStore.getState().sidebarCollapsed
+      if (w < COMPACT_SIDEBAR_BP && !collapsed) {
+        autoCollapsedRef.current = true
+        setSidebarCollapsed(true)
+      } else if (w >= RESTORE_SIDEBAR_BP && collapsed && autoCollapsedRef.current) {
+        autoCollapsedRef.current = false
+        setSidebarCollapsed(false)
+      }
+    }
+
+    applyResponsiveScale()
+    syncSidebarForWidth()
+    if (mainRef.current) {
+      prevMainSizeRef.current = {
+        width: mainRef.current.clientWidth,
+        height: mainRef.current.clientHeight,
+      }
+    }
+
+    const onResize = () => {
+      const prevSize = prevMainSizeRef.current ?? undefined
+      applyResponsiveScale()
+      syncSidebarForWidth()
+      window.clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(() => {
+        requestAnimationFrame(() => {
+          focusPageCenter(prevSize)
+          if (mainRef.current) {
+            prevMainSizeRef.current = {
+              width: mainRef.current.clientWidth,
+              height: mainRef.current.clientHeight,
+            }
+          }
+        })
+      }, 140)
+    }
+
+    window.addEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      window.clearTimeout(resizeTimer)
+    }
+  }, [setSidebarCollapsed])
+
+  // Khi Sidebar ẩn/hiện (tự động hoặc bấm nút), đợi layout cập nhật rồi căn lại giữa trang
+  useEffect(() => {
+    if (firstSidebarEffectRef.current) {
+      firstSidebarEffectRef.current = false
+      return
+    }
+    const prevSize = prevMainSizeRef.current ?? undefined
+    const raf1 = requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        focusPageCenter(prevSize)
+        if (mainRef.current) {
+          prevMainSizeRef.current = {
+            width: mainRef.current.clientWidth,
+            height: mainRef.current.clientHeight,
+          }
+        }
+      })
+    })
+    return () => cancelAnimationFrame(raf1)
+  }, [sidebarCollapsed])
 
   // Phím tắt toàn cục:
   // - Ctrl + Tab: chuyển Prep <-> Teach
@@ -59,11 +146,14 @@ export default function App() {
       {!teach && <TopToolbar />}
       <div className="flex min-h-0 flex-1">
         {!teach && !sidebarCollapsed && <Sidebar />}
-        <main className="relative min-w-0 flex-1">
+        <main ref={mainRef} className="relative min-w-0 flex-1">
           {!teach && sidebarCollapsed && (
             <button
               type="button"
-              onClick={toggleSidebar}
+              onClick={() => {
+                autoCollapsedRef.current = false
+                toggleSidebar()
+              }}
               title="Hiện thanh bên trái (Sổ tay & Trang)"
               className="pointer-events-auto absolute top-1/2 left-0 z-40 flex h-12 w-5 -translate-y-1/2 items-center justify-center rounded-r-lg border border-l-0 border-[#3E4A44] bg-[#2D3732] text-[#C8925A] shadow-lg transition hover:w-6 hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
             >

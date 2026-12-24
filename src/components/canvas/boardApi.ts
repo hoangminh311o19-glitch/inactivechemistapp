@@ -427,3 +427,98 @@ export function selectAllBoardElements(): boolean {
   useAppStore.getState().setActiveBoardTool('selection')
   return true
 }
+
+/**
+ * Căn giữa góc nhìn (focus vào giữa trang) khi cửa sổ ứng dụng thay đổi kích thước
+ * hoặc khi thanh Sidebar tự động ẩn/hiện:
+ * - Giữ nguyên vị trí cuộn dọc đang đọc (nếu trang PDF dài), hoặc căn giữa cả dọc lẫn ngang nếu nội dung gọn.
+ * - Nếu cửa sổ hẹp hơn chiều rộng nội dung trang hiện tại, tự thu phóng vừa khít để không bị cắt 2 mép.
+ */
+export function focusPageCenter(prevSize?: { width: number; height: number }): boolean {
+  if (!api) return false
+  const before = api.getAppState()
+  const oldW = prevSize?.width ?? (Number.isFinite(before.width) && before.width > 0 ? before.width : window.innerWidth)
+  const oldH = prevSize?.height ?? (Number.isFinite(before.height) && before.height > 0 ? before.height : window.innerHeight)
+  const curZoom = Number.isFinite(before.zoom?.value) && before.zoom.value > 0 ? before.zoom.value : 1
+  const curScrollX = Number.isFinite(before.scrollX) ? before.scrollX : 0
+  const curScrollY = Number.isFinite(before.scrollY) ? before.scrollY : 0
+  const curCenterX = oldW / (2 * curZoom) - curScrollX
+  const curCenterY = oldH / (2 * curZoom) - curScrollY
+
+  if (typeof api.refresh === 'function') {
+    api.refresh()
+  }
+
+  const after = api.getAppState()
+  const vw = Number.isFinite(after.width) && after.width > 80 ? after.width : window.innerWidth
+  const vh = Number.isFinite(after.height) && after.height > 80 ? after.height : window.innerHeight
+
+  const elements = api.getSceneElements() as readonly {
+    x: number
+    y: number
+    width: number
+    height: number
+    isDeleted?: boolean
+  }[]
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let count = 0
+
+  for (const el of elements) {
+    if (!el || el.isDeleted) continue
+    if (!Number.isFinite(el.x) || !Number.isFinite(el.y)) continue
+    const w = Number.isFinite(el.width) ? el.width : 0
+    const h = Number.isFinite(el.height) ? el.height : 0
+    const x1 = Math.min(el.x, el.x + w)
+    const x2 = Math.max(el.x, el.x + w)
+    const y1 = Math.min(el.y, el.y + h)
+    const y2 = Math.max(el.y, el.y + h)
+    if (x1 < minX) minX = x1
+    if (x2 > maxX) maxX = x2
+    if (y1 < minY) minY = y1
+    if (y2 > maxY) maxY = y2
+    count++
+  }
+
+  if (count === 0) {
+    // Trang trắng: giữ đúng tâm cảnh hiện tại ở chính giữa khung nhìn mới
+    const scrollX = vw / (2 * curZoom) - curCenterX
+    const scrollY = vh / (2 * curZoom) - curCenterY
+    api.updateScene({
+      appState: { scrollX, scrollY },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    })
+    return true
+  }
+
+  const contentW = Math.max(1, maxX - minX)
+  const contentH = Math.max(1, maxY - minY)
+  const contentCenterX = (minX + maxX) / 2
+  const contentCenterY = (minY + maxY) / 2
+
+  // Thu nhỏ zoom vừa vặn chiều ngang nếu cửa sổ bị thu hẹp hơn trang hiện tại
+  let nextZoom = curZoom
+  if (contentW * curZoom > vw * 0.94) {
+    nextZoom = Math.max(0.25, Math.min(curZoom, Number(((vw * 0.94) / contentW).toFixed(3))))
+  }
+
+  const scrollX = vw / (2 * nextZoom) - contentCenterX
+  const fitsVertically = contentH * nextZoom <= vh * 0.92
+  const targetY = fitsVertically
+    ? contentCenterY
+    : Math.max(minY + vh / (2 * nextZoom) * 0.3, Math.min(maxY - vh / (2 * nextZoom) * 0.3, curCenterY))
+  const scrollY = vh / (2 * nextZoom) - (Number.isFinite(targetY) ? targetY : contentCenterY)
+
+  api.updateScene({
+    appState: {
+      scrollX,
+      scrollY,
+      zoom: { value: nextZoom as never },
+    },
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
+  return true
+}

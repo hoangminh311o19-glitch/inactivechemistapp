@@ -162,8 +162,12 @@ export default function PenGallery() {
   return (
     <div
       ref={wrapRef}
-      style={{ transform: `translate(calc(-50% + ${Math.round(pos.x)}px), ${Math.round(pos.y)}px)` }}
-      className="pointer-events-auto absolute top-14 left-1/2 z-40 flex flex-col items-center"
+      style={{
+        top: 'calc(10px + 46px * var(--toolbar-scale, 1))',
+        transform: `translate(calc(-50% + ${Math.round(pos.x)}px), ${Math.round(pos.y)}px) scale(var(--toolbar-scale, 1))`,
+        transformOrigin: 'top center',
+      }}
+      className="pointer-events-auto absolute left-1/2 z-40 flex flex-col items-center"
     >
       {/* Thanh Hộp bút OneNote chính có tay nắm kéo di chuyển tự do (nhấp đúp để về giữa) */}
       <div className="flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] px-1.5 py-1 shadow-xl">

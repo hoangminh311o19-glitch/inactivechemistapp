@@ -58,7 +58,7 @@ export default function TopToolbar() {
   }
 
   return (
-    <header className="relative flex h-11 shrink-0 items-center justify-between gap-1.5 overflow-x-auto border-b border-[#3E4A44] bg-[#2D3732] px-2.5 text-[#F5F3EE]">
+    <header className="chem-top-toolbar relative flex h-11 shrink-0 items-center justify-between gap-1.5 overflow-x-auto border-b border-[#3E4A44] bg-[#2D3732] px-2.5 text-[#F5F3EE]">
       <div className="flex shrink-0 items-center gap-1.5">
         <span className="hidden max-w-28 truncate text-xs font-medium text-[#F5F3EE] 2xl:inline">
           {notebookName ? `${notebookName}` : 'Soạn bài'}

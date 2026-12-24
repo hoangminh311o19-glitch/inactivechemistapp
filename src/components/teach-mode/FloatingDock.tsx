@@ -32,7 +32,10 @@ export default function FloatingDock() {
 
   return (
     <div
-      style={{ transform: `translate(calc(-50% + ${Math.round(pos.x)}px), ${Math.round(pos.y)}px)` }}
+      style={{
+        transform: `translate(calc(-50% + ${Math.round(pos.x)}px), ${Math.round(pos.y)}px) scale(var(--toolbar-scale, 1))`,
+        transformOrigin: 'bottom center',
+      }}
       className="pointer-events-auto absolute bottom-4 left-1/2 z-50 flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] p-1.5 shadow-2xl"
     >
       <div

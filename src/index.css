@@ -37,9 +37,15 @@
   z-index: 30 !important;
 }
 
-/* Cho phép di chuyển thanh công cụ trên của Excalidraw tới bất kỳ vị trí nào */
+/* Cho phép di chuyển thanh công cụ trên của Excalidraw tới bất kỳ vị trí nào và tự scale theo kích thước cửa sổ */
 .chem-canvas .App-toolbar-container {
-  transform: translate(var(--ex-tb-x, 0px), var(--ex-tb-y, 0px));
+  transform: translate(var(--ex-tb-x, 0px), var(--ex-tb-y, 0px)) scale(var(--toolbar-scale, 1));
+  transform-origin: top center;
+}
+
+/* Tự động thu nhỏ thanh công cụ trên (TopToolbar) tương ứng khi cửa sổ app hẹp */
+.chem-top-toolbar {
+  zoom: var(--toolbar-scale, 1);
 }
 
 .chem-canvas .chem-ex-grip {
