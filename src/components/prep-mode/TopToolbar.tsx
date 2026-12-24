@@ -3,6 +3,7 @@ import { Check, Hexagon, Loader2, Moon, PenTool, Presentation, Save, Sun, Wand2 
 import { useAppStore } from '../../store/useAppStore'
 import { activateBoardTool } from '../canvas/boardApi'
 import ColorPaletteButton from '../widgets/ColorPaletteButton'
+import PagePatternButton from '../widgets/PagePatternButton'
 import WidgetButtons from '../widgets/WidgetButtons'
 import { renderPdfAnnotationOverlays } from './exportPagePng'
 
@@ -142,6 +143,7 @@ export default function TopToolbar() {
 
         <WidgetButtons variant="dark" />
         <span className="h-5 w-px bg-[#3E4A44]" />
+        <PagePatternButton align="down" />
         <ColorPaletteButton align="down" />
         <button
           onClick={toggleBackground}

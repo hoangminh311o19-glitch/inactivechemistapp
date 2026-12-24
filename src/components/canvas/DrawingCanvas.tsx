@@ -16,7 +16,14 @@ import {
 } from 'lucide-react'
 import { BOARD_BG_PRESETS, FULL_COLOR_PALETTE } from '../../data/colorPalette'
 import { useAppStore, type PageScene } from '../../store/useAppStore'
-import { centerViewportOnRect, resetBoardCanvas, setBoardApi } from './boardApi'
+import {
+  centerViewportOnRect,
+  getViewport,
+  isBoardEditingOrSelected,
+  resetBoardCanvas,
+  scrollBoardBy,
+  setBoardApi,
+} from './boardApi'
 import DirectInkLayer from './DirectInkLayer'
 
 const SAVE_DEBOUNCE_MS = 1500
@@ -38,6 +45,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
   const triggerAppAction = useAppStore((s) => s.triggerAppAction)
 
   const containerRef = useRef<HTMLDivElement>(null)
+  const patternRef = useRef<SVGPatternElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const rafSync = useRef<number | undefined>(undefined)
   const pending = useRef<PageScene | null>(null)
@@ -56,6 +64,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
   } | null>(null)
 
   const currentPage = pages.find((p) => p.id === pageId)
+  const pagePattern = currentPage?.pattern ?? 'none'
   const canOverwritePdf = Boolean(
     currentPage?.sourcePdfPath &&
       currentPage.hasWhiteMargin === false &&
@@ -128,6 +137,66 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     window.addEventListener('beforeunload', flush)
     return () => window.removeEventListener('beforeunload', flush)
   }) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Dùng phím mũi tên (↑ ↓ ← →) & PageUp/PageDown để cuộn trang/hình lên xuống mượt mà:
+  // - Khi ĐANG chọn hình/phần tử trên bảng -> nhường phím mũi tên cho Excalidraw dịch chuyển hình đó.
+  // - Khi KHÔNG chọn phần tử nào -> dùng phím mũi tên cuộn mặt bảng / trang PDF lên xuống (Shift để cuộn nhanh hơn).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      if (useAppStore.getState().widget !== null) return
+
+      const key = e.key
+      if (
+        key !== 'ArrowUp' &&
+        key !== 'ArrowDown' &&
+        key !== 'ArrowLeft' &&
+        key !== 'ArrowRight' &&
+        key !== 'PageUp' &&
+        key !== 'PageDown'
+      ) {
+        return
+      }
+
+      // Nếu đang chọn hình/chữ/dụng cụ hoặc đang gõ text -> giữ nguyên hành vi dịch chuyển phần tử của Excalidraw
+      if (isBoardEditingOrSelected()) return
+
+      const step = e.shiftKey ? 300 : 120
+      const pageStep = Math.round(getViewport().height * 0.78)
+      if (key === 'ArrowDown') {
+        e.preventDefault()
+        scrollBoardBy(0, step)
+      } else if (key === 'ArrowUp') {
+        e.preventDefault()
+        scrollBoardBy(0, -step)
+      } else if (key === 'ArrowRight') {
+        e.preventDefault()
+        scrollBoardBy(step, 0)
+      } else if (key === 'ArrowLeft') {
+        e.preventDefault()
+        scrollBoardBy(-step, 0)
+      } else if (key === 'PageDown') {
+        e.preventDefault()
+        scrollBoardBy(0, pageStep)
+      } else if (key === 'PageUp') {
+        e.preventDefault()
+        scrollBoardBy(0, -pageStep)
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Palm Rejection & bảo vệ ngắt nét an toàn cho các công cụ Excalidraw (Tẩy, Chọn, Laser...)
   useEffect(() => {
@@ -232,6 +301,15 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     if (rafSync.current !== undefined) cancelAnimationFrame(rafSync.current)
     rafSync.current = requestAnimationFrame(() => {
       rafSync.current = undefined
+      // Đồng bộ vị trí/thu phóng lớp dòng kẻ nền (Ngang / Ô li / Lục giác đều) theo góc nhìn Excalidraw (0 re-render)
+      if (patternRef.current) {
+        const st = appState as { scrollX?: number; scrollY?: number; zoom?: { value?: number } } | null
+        const z = Number.isFinite(st?.zoom?.value) && (st?.zoom?.value ?? 0) > 0 ? st!.zoom!.value! : 1
+        const sx = Number.isFinite(st?.scrollX) ? st!.scrollX! : 0
+        const sy = Number.isFinite(st?.scrollY) ? st!.scrollY! : 0
+        patternRef.current.setAttribute('patternTransform', `translate(${sx * z} ${sy * z}) scale(${z})`)
+      }
+
       // Đồng bộ công cụ đang chọn (Laser K, Bút 7, Tẩy 0...) lên store để highlight nút trên Toolbar/Dock
       const activeToolType = (appState as { activeTool?: { type?: string } } | null)?.activeTool?.type
       if (activeToolType && activeToolType !== useAppStore.getState().activeBoardTool) {
@@ -293,6 +371,16 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
   }
 
   const bgColor = customBoardBg ?? (background === 'chalkboard' ? '#232B27' : '#ffffff')
+  const isDarkBg = background === 'chalkboard'
+  const patternStroke =
+    pagePattern === 'hex'
+      ? isDarkBg
+        ? 'rgba(200, 146, 90, 0.24)'
+        : 'rgba(100, 116, 139, 0.26)'
+      : isDarkBg
+        ? 'rgba(245, 243, 238, 0.14)'
+        : 'rgba(59, 130, 246, 0.22)'
+  const patternId = `chem-bg-pat-${pageId}-${pagePattern}`
 
   return (
     <div
@@ -301,6 +389,57 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
       className="chem-canvas relative h-full w-full"
       style={{ backgroundColor: bgColor }}
     >
+      {/* Lớp dòng kẻ nền (Kẻ ngang / Ô li vuông / Lục giác đều hữu cơ) đồng bộ pan & zoom với bảng viết */}
+      {pagePattern !== 'none' && (
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-0 h-full w-full"
+        >
+          <defs>
+            {pagePattern === 'ruled' && (
+              <pattern
+                ref={patternRef}
+                id={patternId}
+                width="36"
+                height="36"
+                patternUnits="userSpaceOnUse"
+              >
+                <path d="M 0 36 H 36" fill="none" stroke={patternStroke} strokeWidth="1" vectorEffect="non-scaling-stroke" />
+              </pattern>
+            )}
+            {pagePattern === 'grid' && (
+              <pattern
+                ref={patternRef}
+                id={patternId}
+                width="28"
+                height="28"
+                patternUnits="userSpaceOnUse"
+              >
+                <path d="M 28 0 H 0 V 28" fill="none" stroke={patternStroke} strokeWidth="1" vectorEffect="non-scaling-stroke" />
+              </pattern>
+            )}
+            {pagePattern === 'hex' && (
+              <pattern
+                ref={patternRef}
+                id={patternId}
+                width="62.354"
+                height="108"
+                patternUnits="userSpaceOnUse"
+              >
+                {/* Lưới tổ ong lục giác đều cạnh 36px (khớp chuẩn chiều dài liên kết ACS 1996) */}
+                <path
+                  d="M 31.177 0 L 62.354 18 L 62.354 54 L 31.177 72 L 0 54 L 0 18 Z M 31.177 72 L 31.177 108"
+                  fill="none"
+                  stroke={patternStroke}
+                  strokeWidth="1"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </pattern>
+            )}
+          </defs>
+          <rect width="100%" height="100%" fill={`url(#${patternId})`} />
+        </svg>
+      )}
       <Excalidraw
         initialData={initialData}
         excalidrawAPI={handleApiReady}

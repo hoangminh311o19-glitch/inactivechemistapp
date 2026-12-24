@@ -6,6 +6,7 @@ import { idbStorage } from './idbStorage'
 
 export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
+export type PagePattern = 'none' | 'ruled' | 'grid' | 'hex'
 /** Widget đang mở (chỉ UI, không lưu). 'subscript' = tab gõ nhanh của ChemFormulaModal. */
 export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'stickers' | 'labware'
 export type AppAction = 'import-pdf' | 'ocr-word' | 'overwrite-pdf' | 'export-pdf' | 'settings'
@@ -132,6 +133,8 @@ export interface Page {
   hasWhiteMargin?: boolean
   /** Tọa độ từng trang PDF gốc trên scene Excalidraw (dùng để lưu đè nét vẽ đúng tọa độ lên PDF gốc) */
   sourcePdfPages?: SourcePdfPageMeta[]
+  /** Kiểu dòng kẻ của trang: không kẻ / kẻ ngang / ô li vuông / lục giác đều hữu cơ */
+  pattern?: PagePattern
   /** Cờ kích hoạt tự động căn giữa viewport vào trang 1 ngay khi vừa import PDF */
   needsAutoCenter?: boolean
 }
@@ -210,6 +213,7 @@ interface AppState {
   clearAutoCenter: (pageId: string) => void
   selectPage: (id: string) => void
   renamePage: (id: string, title: string) => void
+  setPagePattern: (id: string, pattern: PagePattern) => void
   deletePage: (id: string) => void
   stepPage: (delta: 1 | -1) => void
   saveScene: (id: string, scene: PageScene) => void
@@ -497,6 +501,20 @@ export const useAppStore = create<AppState>()(
             ...nb,
             updatedAt: now,
             pages: nb.pages.map((p) => (p.id === pageId ? { ...p, title: clean } : p)),
+          }
+        })
+        set(syncFromNotebooks(nextList, activeNotebookId))
+      },
+
+      setPagePattern: (pageId, pattern) => {
+        const { notebooks, activeNotebookId } = get()
+        const now = Date.now()
+        const nextList = notebooks.map((nb) => {
+          if (!nb.pages.some((p) => p.id === pageId)) return nb
+          return {
+            ...nb,
+            updatedAt: now,
+            pages: nb.pages.map((p) => (p.id === pageId ? { ...p, pattern } : p)),
           }
         })
         set(syncFromNotebooks(nextList, activeNotebookId))

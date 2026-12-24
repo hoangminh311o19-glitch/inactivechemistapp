@@ -380,3 +380,28 @@ export function commitDirectFreedrawStroke(opts: {
   })
   return true
 }
+
+/** Kiểm tra trên bảng Excalidraw hiện có đang chọn phần tử nào hoặc đang nhập chữ hay không. */
+export function isBoardEditingOrSelected(): boolean {
+  if (!api) return false
+  const s = api.getAppState()
+  if (s.editingTextElement) return true
+  const sel = s.selectedElementIds ?? {}
+  return Object.values(sel).some(Boolean)
+}
+
+/**
+ * Cuộn mặt bảng / trang PDF Excalidraw theo pixel màn hình (`dy > 0` = cuộn xuống dưới, `dy < 0` = cuộn lên trên).
+ */
+export function scrollBoardBy(dxScreenPx: number, dyScreenPx: number): boolean {
+  if (!api) return false
+  const s = api.getAppState()
+  const zoom = Number.isFinite(s.zoom?.value) && s.zoom.value > 0 ? s.zoom.value : 1
+  const scrollX = (Number.isFinite(s.scrollX) ? s.scrollX : 0) - dxScreenPx / zoom
+  const scrollY = (Number.isFinite(s.scrollY) ? s.scrollY : 0) - dyScreenPx / zoom
+  api.updateScene({
+    appState: { scrollX, scrollY },
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
+  return true
+}

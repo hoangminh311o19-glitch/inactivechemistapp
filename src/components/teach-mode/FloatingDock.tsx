@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Frame, Hexagon, Moon, PencilRuler, Sun, Wand
 import { useAppStore } from '../../store/useAppStore'
 import { activateBoardTool } from '../canvas/boardApi'
 import ColorPaletteButton from '../widgets/ColorPaletteButton'
+import PagePatternButton from '../widgets/PagePatternButton'
 import WidgetButtons from '../widgets/WidgetButtons'
 
 const btn =
@@ -70,6 +71,7 @@ export default function FloatingDock() {
         {background === 'white' ? <Moon size={18} className="text-[#C8925A]" /> : <Sun size={18} className="text-[#C8925A]" />}
         {background === 'white' ? 'Bảng đen' : 'Nền trắng'}
       </button>
+      <PagePatternButton align="up" />
       <ColorPaletteButton align="up" />
       <span className="mx-1 h-5 w-px bg-[#3E4A44]" />
       <WidgetButtons variant="dark" />
