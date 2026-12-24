@@ -1,4 +1,4 @@
-import { exportToBlob, exportToCanvas } from '@excalidraw/excalidraw'
+import { exportToBlob, exportToCanvas, getCommonBounds } from '@excalidraw/excalidraw'
 import type { Page } from '../../store/useAppStore'
 
 function blobToDataUrl(blob: Blob): Promise<string> {
@@ -117,47 +117,12 @@ export async function renderPdfAnnotationOverlays(
     })
     if (pageEls.length === 0) continue
 
-    // Khung tham chiếu vô hình giúp định vị chính xác gốc (sp.x, sp.y) trên canvas xuất ra
-    const now = Date.now()
-    const frameRect = {
-      id: `__pdf_frame_${sp.pageIndex}`,
-      type: 'rectangle',
-      x: sp.x,
-      y: sp.y,
-      width: sp.width,
-      height: sp.height,
-      angle: 0,
-      strokeColor: 'transparent',
-      backgroundColor: 'transparent',
-      fillStyle: 'solid',
-      strokeWidth: 0,
-      strokeStyle: 'solid',
-      roughness: 0,
-      opacity: 0,
-      groupIds: [],
-      frameId: null,
-      roundness: null,
-      seed: 1,
-      version: 1,
-      versionNonce: 1,
-      isDeleted: false,
-      boundElements: null,
-      updated: now,
-      link: null,
-      locked: false,
-    }
-
-    const combined = [frameRect, ...pageEls]
-    let minX = sp.x
-    let minY = sp.y
-    for (const el of pageEls) {
-      const b = getElementBBox(el)
-      if (b.minX < minX) minX = b.minX
-      if (b.minY < minY) minY = b.minY
-    }
+    // Dùng chính `getCommonBounds` của Excalidraw để xác định chính xác gốc (elMinX, elMinY) của ảnh xuất ra,
+    // tuyệt đối không dùng khung ẩn opacity=0 (vốn có thể bị Excalidraw bỏ qua gây nhảy chữ về góc trên trái).
+    const [elMinX, elMinY] = getCommonBounds(pageEls as unknown as Parameters<typeof getCommonBounds>[0])
 
     const rendered = await exportToCanvas({
-      elements: combined as Parameters<typeof exportToCanvas>[0]['elements'],
+      elements: pageEls as Parameters<typeof exportToCanvas>[0]['elements'],
       files: (page.scene?.files ?? {}) as Parameters<typeof exportToCanvas>[0]['files'],
       appState: {
         exportBackground: false,
@@ -168,7 +133,7 @@ export async function renderPdfAnnotationOverlays(
       exportPadding: 0,
     })
 
-    // Cắt đúng vùng khung trang PDF [sp.x, sp.y, sp.width, sp.height] ở tỷ lệ SCALE
+    // Đặt ảnh nét vẽ/chữ vào đúng tọa độ 1:1 trên trang PDF [sp.x, sp.y, sp.width, sp.height] ở tỷ lệ SCALE
     const outW = Math.max(1, Math.round(sp.width * SCALE))
     const outH = Math.max(1, Math.round(sp.height * SCALE))
     const outCanvas = document.createElement('canvas')
@@ -176,8 +141,8 @@ export async function renderPdfAnnotationOverlays(
     outCanvas.height = outH
     const ctx = outCanvas.getContext('2d')
     if (ctx) {
-      const offsetX = Math.round((minX - sp.x) * SCALE)
-      const offsetY = Math.round((minY - sp.y) * SCALE)
+      const offsetX = Math.round((elMinX - sp.x) * SCALE)
+      const offsetY = Math.round((elMinY - sp.y) * SCALE)
       ctx.drawImage(rendered, offsetX, offsetY)
     }
     overlays.push({

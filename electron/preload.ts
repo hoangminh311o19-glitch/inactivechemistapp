@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 export interface ImportedBoardPage {
   title: string
-  kind?: 'header' | 'section' | 'question' | 'page'
+  kind?: 'header' | 'section' | 'question' | 'continuation' | 'page'
   pageNumber: number
   dataURL: string
   width: number

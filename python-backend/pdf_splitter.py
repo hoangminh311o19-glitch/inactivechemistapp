@@ -13,6 +13,10 @@ from ocr_prompts import ANSWER_EXTRACT_PROMPT
 
 QUESTION_RE = re.compile(r"^\s*(Câu|Bài)\s+(\d+)\s*[\.:]", re.IGNORECASE)
 SECTION_RE = re.compile(r"^\s*PHẦN\s+(I{1,3}|IV|V|\d+)\b", re.IGNORECASE)
+PAGE_FOOTER_RE = re.compile(
+    r"^\s*(?:Trang\s*\d+\s*(?:/\s*\d+)?|Page\s*\d+\s*(?:/\s*\d+)?|\d+\s*\|\s*P\s*a\s*g\s*e|[-–—]\s*\d+\s*[-–—])\s*$",
+    re.IGNORECASE,
+)
 SMALL_MARK_TEXT_RE = re.compile(r"^[\s•·∙⋅◦○●°\+\-–\*'\"`^~]+$")
 MCQ_ANS_RE = re.compile(r"(?:Câu\s*)?(\d+)\s*[\.\-:]\s*([A-D])\b")
 TF_ANS_RE = re.compile(
@@ -36,23 +40,27 @@ def _normalize_png_width(png_bytes: bytes, target_width: int) -> tuple[bytes, in
     return out.getvalue(), target_width, h
 
 
-def _page_content_bottom(page: Any, fallback_y1: float) -> float:
+def _page_content_bottom(page: Any, fallback_y1: float, skip_page_footer: bool = False) -> float:
     """Tìm tọa độ đáy thực tế của nội dung (chữ, hình, vector) trên trang để không cắt kèm khoảng trống thừa cuối trang."""
     max_y = 0.0
+    page_h = float(page.rect.y1)
     text_dict = page.get_text("dict")
     for blk in text_dict.get("blocks", []):
         bbox = blk.get("bbox")
         if not bbox:
             continue
         if blk.get("type", 0) == 0:
-            # Chỉ tính block chữ có nội dung thực
-            has_text = any(
+            # Chỉ tính block chữ có nội dung thực (bỏ qua dòng số trang "Trang 2/6" ở chân trang khi nối câu sang trang)
+            txt = " ".join(
                 (sp.get("text") or "").strip()
                 for ln in blk.get("lines", [])
                 for sp in ln.get("spans", [])
-            )
-            if has_text:
-                max_y = max(max_y, float(bbox[3]))
+            ).strip()
+            if not txt:
+                continue
+            if skip_page_footer and float(bbox[1]) > page_h * 0.82 and PAGE_FOOTER_RE.match(txt):
+                continue
+            max_y = max(max_y, float(bbox[3]))
         else:
             # Block ảnh
             max_y = max(max_y, float(bbox[3]))
@@ -248,7 +256,7 @@ def split_pdf_to_board_pages(
                         continue
                     anchors_row.append((cut_row, label, kind))
 
-            content_bottom_pt = _page_content_bottom(page, rect.y1 - 8.0)
+            content_bottom_pt = _page_content_bottom(page, rect.y1 - 8.0, skip_page_footer=(question_gap_px > 0))
             content_bottom_row = max(1, min(ph_full, round(content_bottom_pt * zoom)))
             top_margin_row = max(0, round((rect.y0 + 8.0) * zoom))
 
@@ -268,7 +276,7 @@ def split_pdf_to_board_pages(
                         raw_items.append(
                             {
                                 "title": f"Tiêu đề trang {page_idx + 1}" if page_idx == 0 else f"Tiếp trang {page_idx + 1}",
-                                "kind": "header" if page_idx == 0 else "question",
+                                "kind": "header" if page_idx == 0 else "continuation",
                                 "pageNumber": page_idx + 1,
                                 "png": raw_png,
                                 "width": rw,
@@ -321,7 +329,7 @@ def split_pdf_to_board_pages(
     items: list[dict[str, Any]] = []
     cursor_y = 0
 
-    for entry in raw_items:
+    for i, entry in enumerate(raw_items):
         if q_gap > 0:
             norm_png, pw, ph = _normalize_png_width(entry["png"], max_raw_w)
         else:
@@ -341,7 +349,12 @@ def split_pdf_to_board_pages(
                 "y": cursor_y,
             }
         )
-        gap_after = header_gap if entry["kind"] in ("header", "section") else q_gap
+        # Nếu khối kế tiếp là phần tiếp nối của chính câu hỏi này ở đầu trang sau -> để liền mạch (0px), không chèn khoảng trắng ở giữa câu
+        next_entry = raw_items[i + 1] if i + 1 < len(raw_items) else None
+        if next_entry is not None and next_entry.get("kind") == "continuation":
+            gap_after = 0
+        else:
+            gap_after = header_gap if entry["kind"] in ("header", "section") else q_gap
         cursor_y += disp_h + gap_after
 
     return items

@@ -2,7 +2,7 @@
   "name": "inactive-chemist",
   "productName": "Inactive Chemist",
   "private": true,
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "Inactive Chemist — Ứng dụng Desktop dạy Hóa học (offline)",
   "author": "Inactive Chemist",
   "main": "dist-electron/main.js",
@@ -17,6 +17,11 @@
   "build": {
     "appId": "com.inactivechemist.app",
     "productName": "Inactive Chemist",
+    "compression": "maximum",
+    "electronLanguages": [
+      "vi",
+      "en-US"
+    ],
     "directories": {
       "buildResources": "build",
       "output": "release"
@@ -46,6 +51,9 @@
           "**/*",
           "!**/__pycache__/**",
           "!**/*.pyc",
+          "!**/*.pyo",
+          "!**/*.pyi",
+          "!**/*.pdb",
           "!**/tests/**",
           "!**/test/**",
           "!Lib/site-packages/pip/**",

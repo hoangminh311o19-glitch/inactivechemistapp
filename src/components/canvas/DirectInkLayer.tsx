@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useAppStore } from '../../store/useAppStore'
-import { commitDirectFreedrawStroke, getActiveStrokeStyle, getViewport } from './boardApi'
+import { activateBoardTool, commitDirectFreedrawStroke, getActiveStrokeStyle, getViewport, scrollBoardBy } from './boardApi'
 
 interface RawSample {
   /** Tọa độ cục bộ trên canvas (CSS px) */
@@ -103,9 +103,12 @@ export default function DirectInkLayer() {
 
     let drawing = false
     let activePointerId: number | null = null
+    let touchPanning: { pointerId: number; lastX: number; lastY: number } | null = null
+    let tempEraserPointerId: number | null = null
     let penDetected = false
     let lastPenTime = 0
     let hasRealPressure = false
+    let smoothedP = 0.5
     let samples: RawSample[] = []
     let style = getActiveStrokeStyle()
     let vp = getViewport()
@@ -128,7 +131,7 @@ export default function DirectInkLayer() {
       else if (style.strokeStyle === 'dotted') ctx.setLineDash([2 * vp.zoom, 4 * vp.zoom])
       else ctx.setLineDash([])
 
-      const pressureMul = hasRealPressure ? 0.45 + 1.15 * curr.p : 1
+      const pressureMul = hasRealPressure ? 0.6 + 0.85 * curr.p : 1
       ctx.lineWidth = Math.max(0.8, style.strokeWidth * 3.0 * vp.zoom * pressureMul)
 
       ctx.beginPath()
@@ -166,13 +169,23 @@ export default function DirectInkLayer() {
       }
 
       const last = samples[samples.length - 1]
-      // Lọc nhiễu vi mô (< 0.4px) để nét mượt mà không bị răng cưa
-      if (last && Math.hypot(lx - last.lx, ly - last.ly) < 0.4) return
+      // Lọc nhiễu vi mô (< 0.35px) và áp bộ lọc làm mượt nhẹ EMA kiểu Scrble Ink (giữ góc nét chữ nhỏ sắc nét, khử rung tay)
+      if (last && Math.hypot(lx - last.lx, ly - last.ly) < 0.35) return
 
-      const p = pointerType === 'pen' && pressure > 0 ? pressure : 0.5
+      if (last) {
+        const alpha = pointerType === 'pen' ? 0.62 : 0.52
+        lx = last.lx + (lx - last.lx) * alpha
+        ly = last.ly + (ly - last.ly) * alpha
+        sx = lx / vp.zoom - vp.scrollX
+        sy = ly / vp.zoom - vp.scrollY
+      }
+
+      const rawP = pointerType === 'pen' && pressure > 0 ? pressure : 0.5
       if (pointerType === 'pen' && pressure > 0 && Math.abs(pressure - 0.5) > 0.01) {
         hasRealPressure = true
       }
+      smoothedP = samples.length === 0 ? rawP : smoothedP + (rawP - smoothedP) * 0.35
+      const p = smoothedP
 
       const next: RawSample = { lx, ly, sx, sy, p }
       const prev1 = samples[samples.length - 1] ?? null
@@ -212,8 +225,17 @@ export default function DirectInkLayer() {
       clearCanvas()
       if (captured.length === 0) return
 
-      // Rút gọn nhẹ (0.25px) để giữ đường cong tròn trịa mà file nhẹ
-      const clean = simplifyPoints(captured, 0.25 / Math.max(0.5, vp.zoom))
+      // Khử móc nhiễu rất nhỏ khi nhấc ngòi bút bảng điện tử (XP-Pen / Wacom / Surface)
+      if (captured.length > 3) {
+        const tail = captured[captured.length - 1]
+        const prev = captured[captured.length - 2]
+        if (tail.p < 0.06 && Math.hypot(tail.lx - prev.lx, tail.ly - prev.ly) < 1.5) {
+          captured.pop()
+        }
+      }
+
+      // Rút gọn siêu nhẹ (0.12px) kiểu Scrble Ink: giữ trọn độ cong mềm mại của nét viết tay nhỏ
+      const clean = simplifyPoints(captured, 0.12 / Math.max(0.5, vp.zoom))
       commitDirectFreedrawStroke({
         points: clean.map((pt) => ({ x: pt.sx, y: pt.sy, p: pt.p })),
         hasRealPressure,
@@ -226,13 +248,32 @@ export default function DirectInkLayer() {
 
     const isPalmTouch = (e: PointerEvent) => {
       if (e.pointerType !== 'touch') return false
-      if (penDetected && (drawing || performance.now() - lastPenTime < 1500)) return true
-      if (e.width > 18 || e.height > 18) return true
+      if (e.width > 24 || e.height > 24) return true
+      // Bỏ qua chạm vô ý trong lúc đang viết hoặc ngay sau khi vừa nhấc ngòi bút (< 250ms)
+      if (penDetected && (drawing || performance.now() - lastPenTime < 250)) return true
       return false
     }
 
+    // Chuyển tiếp nhanh đầu tẩy bút / nút bên thân bút (Scrble Ink style) xuống công cụ Tẩy của Excalidraw
+    const forwardPointerToExcalidraw = (type: string, e: PointerEvent) => {
+      const exCanvas = canvas.parentElement?.querySelector<HTMLCanvasElement>('.excalidraw__canvas.interactive')
+      if (!exCanvas) return
+      exCanvas.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          button: 0,
+          buttons: type === 'pointerup' ? 0 : 1,
+          pressure: e.pressure,
+        }),
+      )
+    }
+
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return
       if (isPalmTouch(e)) {
         e.preventDefault()
         return
@@ -241,6 +282,31 @@ export default function DirectInkLayer() {
         penDetected = true
         lastPenTime = performance.now()
       }
+
+      // Kiểu Scrble Ink: 1 ngón tay chạm kéo để cuộn trang khi đang dùng bút điện tử (trừ lòng bàn tay đã chặn ở trên)
+      if (e.pointerType === 'touch' && penDetected) {
+        e.preventDefault()
+        touchPanning = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY }
+        try {
+          canvas.setPointerCapture(e.pointerId)
+        } catch {
+          // Bỏ qua
+        }
+        return
+      }
+
+      // Kiểu Scrble Ink: nhấn nút bên thân bút (button=2 / buttons&2) hoặc đầu tẩy đuôi bút (button=5 / buttons&32) -> Tẩy tức thời
+      const isStylusEraser =
+        e.pointerType === 'pen' && (e.button === 5 || e.button === 2 || (e.buttons & 32) !== 0 || (e.buttons & 2) !== 0)
+      if (isStylusEraser) {
+        e.preventDefault()
+        tempEraserPointerId = e.pointerId
+        activateBoardTool('eraser')
+        forwardPointerToExcalidraw('pointerdown', e)
+        return
+      }
+
+      if (e.button !== 0) return
       e.preventDefault()
       resize()
       rect = canvas.getBoundingClientRect()
@@ -268,6 +334,7 @@ export default function DirectInkLayer() {
       drawing = true
       activePointerId = e.pointerId
       hasRealPressure = false
+      smoothedP = e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5
       samples = []
       clearCanvas()
       try {
@@ -322,6 +389,18 @@ export default function DirectInkLayer() {
     }
 
     const onPointerMove = (e: PointerEvent) => {
+      if (touchPanning && e.pointerId === touchPanning.pointerId) {
+        const dx = touchPanning.lastX - e.clientX
+        const dy = touchPanning.lastY - e.clientY
+        touchPanning.lastX = e.clientX
+        touchPanning.lastY = e.clientY
+        scrollBoardBy(dx, dy)
+        return
+      }
+      if (tempEraserPointerId !== null && e.pointerId === tempEraserPointerId) {
+        forwardPointerToExcalidraw('pointermove', e)
+        return
+      }
       if (!drawing || e.pointerId !== activePointerId) return
       if (handledByRaw) {
         handledByRaw = false
@@ -343,6 +422,16 @@ export default function DirectInkLayer() {
 
     const onPointerUp = (e: PointerEvent) => {
       if (e.pointerType === 'pen') lastPenTime = performance.now()
+      if (touchPanning && e.pointerId === touchPanning.pointerId) {
+        touchPanning = null
+        return
+      }
+      if (tempEraserPointerId !== null && e.pointerId === tempEraserPointerId) {
+        tempEraserPointerId = null
+        forwardPointerToExcalidraw('pointerup', e)
+        activateBoardTool('freedraw')
+        return
+      }
       if (e.pointerId === activePointerId) finishStroke()
     }
 

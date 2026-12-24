@@ -208,7 +208,7 @@ interface AppState {
   addImportedPages: (
     items: {
       title: string
-      kind?: 'header' | 'section' | 'question' | 'page'
+      kind?: 'header' | 'section' | 'question' | 'continuation' | 'page'
       pageNumber?: number
       dataURL: string
       width: number
@@ -470,7 +470,13 @@ export const useAppStore = create<AppState>()(
               height: h,
             })
           }
-          const gapAfter = item.kind === 'header' || item.kind === 'section' ? HEADER_GAP : QUESTION_GAP
+          const nextItem = items[idx + 1]
+          const gapAfter =
+            nextItem?.kind === 'continuation'
+              ? 0
+              : item.kind === 'header' || item.kind === 'section'
+                ? HEADER_GAP
+                : QUESTION_GAP
           cursorY = y + h + gapAfter
         }
 
