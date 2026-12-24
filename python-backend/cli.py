@@ -50,14 +50,26 @@ def _run_check() -> dict[str, Any]:
 def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from pdf_splitter import extract_answers_local, extract_answers_with_gemini, split_pdf_to_board_pages
 
-    pages = split_pdf_to_board_pages(args.input, dpi=cfg.pdf_dpi)
+    pages = split_pdf_to_board_pages(
+        args.input,
+        dpi=cfg.pdf_dpi,
+        question_gap_px=args.gap_px,
+    )
     answers: dict[str, Any] = {"mcq": [], "true_false": [], "short_answer": []}
     if args.extract_answers:
         if args.use_gemini and cfg.api_key:
             answers = extract_answers_with_gemini(args.input, cfg)
         else:
             answers = extract_answers_local(args.input)
-    return {"ok": True, "pages": pages, "answers": answers}
+    return {"ok": True, "fileName": Path(args.input).stem, "pages": pages, "answers": answers}
+
+
+def _run_export_answers_docx(args: argparse.Namespace) -> dict[str, Any]:
+    from docx_builder import build_answers_docx
+
+    raw = Path(args.input_json).read_text(encoding="utf-8")
+    answers = json.loads(raw)
+    return build_answers_docx(answers, args.output, title=args.title)
 
 
 def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
@@ -143,6 +155,7 @@ def main() -> None:
 
     p_split = sub.add_parser("split-pdf")
     p_split.add_argument("--input", required=True)
+    p_split.add_argument("--gap-px", type=int, default=220)
     p_split.add_argument("--extract-answers", action="store_true")
     p_split.add_argument("--use-gemini", action="store_true")
 
@@ -153,6 +166,11 @@ def main() -> None:
     p_ans = sub.add_parser("extract-answers")
     p_ans.add_argument("--input", required=True)
     p_ans.add_argument("--use-gemini", action="store_true")
+
+    p_exp = sub.add_parser("export-answers-docx")
+    p_exp.add_argument("--input-json", required=True)
+    p_exp.add_argument("--output", required=True)
+    p_exp.add_argument("--title", default=None)
 
     args = parser.parse_args()
     cfg = load_config(args.api_key, args.model)
@@ -167,6 +185,8 @@ def main() -> None:
                 res = _run_ocr_docx(args, cfg)
             elif args.command == "extract-answers":
                 res = _run_extract_answers(args, cfg)
+            elif args.command == "export-answers-docx":
+                res = _run_export_answers_docx(args)
             else:
                 res = {"ok": False, "error": f"Unknown command: {args.command}"}
         _emit(res, exit_code=0 if res.get("ok", True) else 1)

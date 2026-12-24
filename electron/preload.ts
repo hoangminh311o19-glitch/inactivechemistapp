@@ -2,10 +2,14 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 export interface ImportedBoardPage {
   title: string
+  kind?: 'header' | 'section' | 'question' | 'page'
   pageNumber: number
   dataURL: string
   width: number
   height: number
+  displayWidth?: number
+  displayHeight?: number
+  y?: number
 }
 
 export interface ExtractedAnswers {
@@ -23,9 +27,10 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.invoke('chem-clipboard:read'),
   checkBackend: (): Promise<{ ok: boolean; python: string; packages: Record<string, boolean>; missing: string[] }> =>
     ipcRenderer.invoke('backend:check'),
-  importPdf: (opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string }): Promise<{
+  importPdf: (opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number }): Promise<{
     canceled?: boolean
     ok?: boolean
+    fileName?: string
     pages?: ImportedBoardPage[]
     answers?: ExtractedAnswers
   }> => ipcRenderer.invoke('backend:import-pdf', opts),
@@ -39,7 +44,14 @@ contextBridge.exposeInMainWorld('desktop', {
   extractAnswers: (opts?: { useGemini?: boolean; apiKey?: string }): Promise<{
     canceled?: boolean
     ok?: boolean
+    fileName?: string
     answers?: ExtractedAnswers
   }> => ipcRenderer.invoke('backend:extract-answers', opts),
+  exportAnswersDocx: (opts: { answers: ExtractedAnswers; defaultName?: string }): Promise<{
+    canceled?: boolean
+    ok?: boolean
+    outputPath?: string
+    totalAnswers?: number
+  }> => ipcRenderer.invoke('backend:export-answers-docx', opts),
   openFile: (filePath: string): Promise<string> => ipcRenderer.invoke('backend:open-file', filePath),
 })

@@ -15,10 +15,14 @@ const CHUNK_KEYWORD = 'ChemTeacherGraph'
 
 export interface ImportedBoardPage {
   title: string
+  kind?: 'header' | 'section' | 'question' | 'page'
   pageNumber: number
   dataURL: string
   width: number
   height: number
+  displayWidth?: number
+  displayHeight?: number
+  y?: number
 }
 
 export interface ExtractedAnswers {
@@ -34,9 +38,10 @@ declare global {
       writeChemWord?: (payload: { pngBytes: Uint8Array; svgText: string; html: string }) => Promise<boolean>
       readChemClipboard?: () => Promise<{ pngList: Uint8Array[]; svgList: string[]; text: string }>
       checkBackend?: () => Promise<{ ok: boolean; python: string; packages: Record<string, boolean>; missing: string[] }>
-      importPdf?: (opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string }) => Promise<{
+      importPdf?: (opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number }) => Promise<{
         canceled?: boolean
         ok?: boolean
+        fileName?: string
         pages?: ImportedBoardPage[]
         answers?: ExtractedAnswers
       }>
@@ -50,7 +55,14 @@ declare global {
       extractAnswers?: (opts?: { useGemini?: boolean; apiKey?: string }) => Promise<{
         canceled?: boolean
         ok?: boolean
+        fileName?: string
         answers?: ExtractedAnswers
+      }>
+      exportAnswersDocx?: (opts: { answers: ExtractedAnswers; defaultName?: string }) => Promise<{
+        canceled?: boolean
+        ok?: boolean
+        outputPath?: string
+        totalAnswers?: number
       }>
       openFile?: (filePath: string) => Promise<string>
     }

@@ -43,9 +43,13 @@ export default function Sidebar() {
   const [editingPageId, setEditingPageId] = useState<string | null>(null)
   const [pageDraft, setPageDraft] = useState('')
 
-  const [busy, setBusy] = useState<'pdf' | 'ocr' | 'ans' | null>(null)
+  const [busy, setBusy] = useState<'pdf' | 'ocr' | 'ans' | 'export-ans' | null>(null)
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string; filePath?: string } | null>(null)
-  const [answers, setAnswers] = useState<ExtractedAnswers | null>(null)
+  const [answerPrompt, setAnswerPrompt] = useState<{
+    answers: ExtractedAnswers
+    fileName: string
+    showDetails: boolean
+  } | null>(null)
   const [answersCopied, setAnswersCopied] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
@@ -75,18 +79,24 @@ export default function Sidebar() {
         extractAnswers: true,
         useGemini: Boolean(geminiApiKey.trim()),
         apiKey: geminiApiKey.trim() || undefined,
+        gapPx: 220,
       })
       if (res.canceled) return
       const imported = res.pages ?? []
+      const pdfTitle = res.fileName?.trim() || 'Đề PDF'
+      // Luôn ưu tiên đưa toàn bộ nội dung đề thi đã giãn khoảng trắng lên 1 trang canvas duy nhất trước
       if (imported.length > 0) {
-        addImportedPages(imported)
-        setStatusMsg({ kind: 'ok', text: `Đã cắt và nạp ${imported.length} trang/câu lên bảng.` })
+        addImportedPages(imported, pdfTitle)
+        setStatusMsg({
+          kind: 'ok',
+          text: `Đã nạp "${pdfTitle}" (${imported.length} khối câu hỏi giãn khoảng trắng) vào 1 trang bảng.`,
+        })
       } else {
         setStatusMsg({ kind: 'err', text: 'Không tìm thấy nội dung trang nào trong PDF.' })
       }
       const ans = res.answers
       if (ans && (ans.mcq.length > 0 || ans.true_false.length > 0 || ans.short_answer.length > 0)) {
-        setAnswers(ans)
+        setAnswerPrompt({ answers: ans, fileName: pdfTitle, showDetails: false })
       }
     } catch (err) {
       setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
@@ -136,10 +146,18 @@ export default function Sidebar() {
       })
       if (res.canceled) return
       if (res.answers) {
-        setAnswers(res.answers)
         const total =
           res.answers.mcq.length + res.answers.true_false.length + res.answers.short_answer.length
-        setStatusMsg({ kind: 'ok', text: `Đã bóc tách ${total} mục đáp án.` })
+        if (total > 0) {
+          setAnswerPrompt({
+            answers: res.answers,
+            fileName: res.fileName?.trim() || 'DeThi',
+            showDetails: true,
+          })
+          setStatusMsg({ kind: 'ok', text: `Đã bóc tách ${total} mục đáp án.` })
+        } else {
+          setStatusMsg({ kind: 'err', text: 'Không tìm thấy bảng đáp án trong tài liệu này.' })
+        }
       }
     } catch (err) {
       setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
@@ -148,7 +166,30 @@ export default function Sidebar() {
     }
   }
 
+  const handleExportAnswersDocx = async () => {
+    if (!answerPrompt || !window.desktop?.exportAnswersDocx) return
+    setBusy('export-ans')
+    try {
+      const res = await window.desktop.exportAnswersDocx({
+        answers: answerPrompt.answers,
+        defaultName: answerPrompt.fileName,
+      })
+      if (res.canceled) return
+      setAnswerPrompt(null)
+      setStatusMsg({
+        kind: 'ok',
+        text: `Đã xuất file Word đáp án (${res.totalAnswers ?? 0} mục).`,
+        filePath: res.outputPath,
+      })
+    } catch (err) {
+      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const handleCopyAnswers = async () => {
+    const answers = answerPrompt?.answers
     if (!answers) return
     const lines: string[] = []
     if (answers.mcq.length > 0) {
@@ -468,82 +509,123 @@ export default function Sidebar() {
         </div>
       )}
 
-      {/* Modal hiển thị kết quả Bóc tách Đáp án */}
-      {answers && (
+      {/* Hộp thoại xác nhận xuất file Word đáp án riêng (CHỈ xuất .docx khi người dùng bấm đồng ý) */}
+      {answerPrompt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="flex max-h-[80vh] w-full max-w-lg flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2">
+          <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-2">
               <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-                <ListChecks size={16} className="text-indigo-600" /> Bảng đáp án đã bóc tách
+                <ListChecks size={16} className="text-indigo-600" /> Phát hiện bảng đáp án
               </span>
-              <button onClick={() => setAnswers(null)} className="rounded p-1 hover:bg-slate-100">
+              <button onClick={() => setAnswerPrompt(null)} className="rounded p-1 hover:bg-slate-100">
                 <X size={16} />
               </button>
             </div>
 
-            <div className="flex-1 space-y-3 overflow-y-auto text-xs">
-              {answers.mcq.length > 0 && (
-                <div>
-                  <div className="mb-1 font-semibold text-slate-700">Phần I — Trắc nghiệm ({answers.mcq.length} câu)</div>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {answers.mcq.map((m, i) => (
-                      <div key={i} className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-center">
-                        <span className="text-slate-500">{m.question}: </span>
-                        <strong className="text-indigo-700">{m.answer}</strong>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+            <p className="text-xs leading-relaxed text-slate-700">
+              Đã tìm thấy bảng đáp án cho đề này (
+              <strong>
+                {answerPrompt.answers.mcq.length +
+                  answerPrompt.answers.true_false.length +
+                  answerPrompt.answers.short_answer.length}
+              </strong>{' '}
+              mục). Bạn có muốn xuất đáp án ra một file Word (<code>.docx</code>) riêng không?
+            </p>
 
-              {answers.true_false.length > 0 && (
-                <div>
-                  <div className="mb-1 font-semibold text-slate-700">Phần II — Đúng / Sai ({answers.true_false.length} câu)</div>
-                  <div className="space-y-1">
-                    {answers.true_false.map((tf, i) => (
-                      <div key={i} className="flex items-center justify-between rounded border border-slate-200 bg-slate-50 px-2.5 py-1">
-                        <strong className="text-slate-700">{tf.question}</strong>
-                        <span className="font-mono text-slate-700">
-                          a:{tf.a} · b:{tf.b} · c:{tf.c} · d:{tf.d}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {answers.short_answer.length > 0 && (
-                <div>
-                  <div className="mb-1 font-semibold text-slate-700">Phần III — Trả lời ngắn ({answers.short_answer.length} câu)</div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {answers.short_answer.map((s, i) => (
-                      <div key={i} className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1">
-                        <span className="text-slate-500">{s.question}: </span>
-                        <strong className="text-emerald-700">{s.answer}</strong>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {answers.mcq.length === 0 && answers.true_false.length === 0 && answers.short_answer.length === 0 && (
-                <p className="py-6 text-center text-slate-400">Không tìm thấy bảng đáp án trong tài liệu này.</p>
-              )}
+            <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+              <span>
+                P.I: {answerPrompt.answers.mcq.length} · P.II: {answerPrompt.answers.true_false.length} · P.III:{' '}
+                {answerPrompt.answers.short_answer.length}
+              </span>
+              <button
+                onClick={() =>
+                  setAnswerPrompt((prev) => (prev ? { ...prev, showDetails: !prev.showDetails } : null))
+                }
+                className="font-medium text-indigo-600 hover:underline"
+              >
+                {answerPrompt.showDetails ? 'Ẩn xem nhanh' : 'Xem nhanh đáp án'}
+              </button>
             </div>
 
-            <div className="mt-3 flex justify-end gap-2 border-t border-slate-100 pt-2">
+            {answerPrompt.showDetails && (
+              <div className="mt-2 flex-1 space-y-2.5 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs">
+                {answerPrompt.answers.mcq.length > 0 && (
+                  <div>
+                    <div className="mb-1 font-semibold text-slate-700">
+                      Phần I — Trắc nghiệm ({answerPrompt.answers.mcq.length} câu)
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {answerPrompt.answers.mcq.map((m, i) => (
+                        <div key={i} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-center">
+                          <span className="text-slate-500">{m.question}: </span>
+                          <strong className="text-indigo-700">{m.answer}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {answerPrompt.answers.true_false.length > 0 && (
+                  <div>
+                    <div className="mb-1 font-semibold text-slate-700">
+                      Phần II — Đúng / Sai ({answerPrompt.answers.true_false.length} câu)
+                    </div>
+                    <div className="space-y-1">
+                      {answerPrompt.answers.true_false.map((tf, i) => (
+                        <div
+                          key={i}
+                          className="flex items-center justify-between rounded border border-slate-200 bg-white px-2 py-0.5"
+                        >
+                          <strong className="text-slate-700">{tf.question}</strong>
+                          <span className="font-mono text-slate-700">
+                            a:{tf.a} · b:{tf.b} · c:{tf.c} · d:{tf.d}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {answerPrompt.answers.short_answer.length > 0 && (
+                  <div>
+                    <div className="mb-1 font-semibold text-slate-700">
+                      Phần III — Trả lời ngắn ({answerPrompt.answers.short_answer.length} câu)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {answerPrompt.answers.short_answer.map((s, i) => (
+                        <div key={i} className="rounded border border-slate-200 bg-white px-2 py-0.5">
+                          <span className="text-slate-500">{s.question}: </span>
+                          <strong className="text-emerald-700">{s.answer}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="mt-4 flex items-center justify-end gap-2 border-t border-slate-100 pt-2.5">
               <button
                 onClick={() => void handleCopyAnswers()}
-                className="flex items-center gap-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="mr-auto flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 {answersCopied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                Copy đáp án
+                Copy
               </button>
               <button
-                onClick={() => setAnswers(null)}
-                className="rounded-md bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                onClick={() => setAnswerPrompt(null)}
+                disabled={busy === 'export-ans'}
+                className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
               >
-                Đóng
+                Để sau / Đóng
+              </button>
+              <button
+                onClick={() => void handleExportAnswersDocx()}
+                disabled={busy === 'export-ans'}
+                className="flex items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {busy === 'export-ans' && <Loader2 size={13} className="animate-spin" />}
+                Xuất đáp án (.docx)
               </button>
             </div>
           </div>

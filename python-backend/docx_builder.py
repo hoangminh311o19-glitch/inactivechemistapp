@@ -1149,3 +1149,121 @@ def build_docx(
         "figureCount": figure_count,
         "warnings": warnings,
     }
+
+
+def build_answers_docx(
+    answers: dict[str, Any],
+    output_path: str | Path,
+    title: str | None = None,
+) -> dict[str, Any]:
+    """
+    Xuất riêng bảng đáp án (PHẦN I / PHẦN II / PHẦN III) ra 1 file Word (.docx) chuẩn A4,
+    Times New Roman 12 pt, màu đen, trình bày dạng bảng rõ ràng.
+    """
+    doc = Document()
+    for sec in doc.sections:
+        sec.page_width = Mm(210)
+        sec.page_height = Mm(297)
+        sec.top_margin = Inches(0.75)
+        sec.bottom_margin = Inches(0.75)
+        sec.left_margin = Inches(0.75)
+        sec.right_margin = Inches(0.75)
+
+    normal = doc.styles["Normal"]
+    normal.font.name = "Times New Roman"
+    normal.font.size = Pt(12)
+    normal.font.color.rgb = RGBColor(0, 0, 0)
+
+    def set_cell_text(cell: Any, text: str, bold: bool = False, align: str = "center") -> None:
+        cp = cell.paragraphs[0]
+        _configure_paragraph(cp, align)
+        r = cp.add_run(text)
+        _style_run(r, bold=bold)
+
+    # Tiêu đề tài liệu
+    p_title = doc.add_paragraph()
+    _configure_paragraph(p_title, "center")
+    r_title = p_title.add_run("BẢNG ĐÁP ÁN")
+    _style_run(r_title, bold=True)
+    r_title.font.size = Pt(14)
+
+    if title and title.strip():
+        p_sub = doc.add_paragraph()
+        _configure_paragraph(p_sub, "center")
+        r_sub = p_sub.add_run(title.strip())
+        _style_run(r_sub, italic=True)
+
+    mcq = answers.get("mcq") or []
+    true_false = answers.get("true_false") or []
+    short_answer = answers.get("short_answer") or []
+
+    # PHẦN I: Trắc nghiệm nhiều phương án lựa chọn (xếp 4 cặp Câu/Đáp án trên mỗi hàng)
+    if mcq:
+        p1 = doc.add_paragraph()
+        _configure_paragraph(p1, "left")
+        p1.paragraph_format.space_before = Pt(8)
+        p1.paragraph_format.space_after = Pt(4)
+        _style_run(p1.add_run("PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn"), bold=True)
+
+        pairs_per_row = min(4, max(1, len(mcq)))
+        n_rows = (len(mcq) + pairs_per_row - 1) // pairs_per_row
+        tbl = doc.add_table(rows=n_rows + 1, cols=pairs_per_row * 2)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl.style = "Table Grid"
+        for c in range(pairs_per_row):
+            set_cell_text(tbl.cell(0, c * 2), "Câu", bold=True)
+            set_cell_text(tbl.cell(0, c * 2 + 1), "Đáp án", bold=True)
+        for idx, item in enumerate(mcq):
+            r_idx = (idx // pairs_per_row) + 1
+            c_idx = (idx % pairs_per_row) * 2
+            set_cell_text(tbl.cell(r_idx, c_idx), str(item.get("question", "")).strip())
+            set_cell_text(tbl.cell(r_idx, c_idx + 1), str(item.get("answer", "")).strip(), bold=True)
+
+    # PHẦN II: Câu trắc nghiệm đúng sai
+    if true_false:
+        p2 = doc.add_paragraph()
+        _configure_paragraph(p2, "left")
+        p2.paragraph_format.space_before = Pt(10)
+        p2.paragraph_format.space_after = Pt(4)
+        _style_run(p2.add_run("PHẦN II. Câu trắc nghiệm đúng sai"), bold=True)
+
+        tbl = doc.add_table(rows=len(true_false) + 1, cols=5)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl.style = "Table Grid"
+        for c_idx, hdr in enumerate(("Câu", "Ý a)", "Ý b)", "Ý c)", "Ý d)")):
+            set_cell_text(tbl.cell(0, c_idx), hdr, bold=True)
+        for idx, item in enumerate(true_false):
+            r_idx = idx + 1
+            set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
+            set_cell_text(tbl.cell(r_idx, 1), str(item.get("a", "")).strip())
+            set_cell_text(tbl.cell(r_idx, 2), str(item.get("b", "")).strip())
+            set_cell_text(tbl.cell(r_idx, 3), str(item.get("c", "")).strip())
+            set_cell_text(tbl.cell(r_idx, 4), str(item.get("d", "")).strip())
+
+    # PHẦN III: Câu trắc nghiệm trả lời ngắn
+    if short_answer:
+        p3 = doc.add_paragraph()
+        _configure_paragraph(p3, "left")
+        p3.paragraph_format.space_before = Pt(10)
+        p3.paragraph_format.space_after = Pt(4)
+        _style_run(p3.add_run("PHẦN III. Câu trắc nghiệm trả lời ngắn"), bold=True)
+
+        pairs_per_row = min(2, max(1, len(short_answer)))
+        n_rows = (len(short_answer) + pairs_per_row - 1) // pairs_per_row
+        tbl = doc.add_table(rows=n_rows + 1, cols=pairs_per_row * 2)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl.style = "Table Grid"
+        for c in range(pairs_per_row):
+            set_cell_text(tbl.cell(0, c * 2), "Câu", bold=True)
+            set_cell_text(tbl.cell(0, c * 2 + 1), "Đáp án", bold=True)
+        for idx, item in enumerate(short_answer):
+            r_idx = (idx // pairs_per_row) + 1
+            c_idx = (idx % pairs_per_row) * 2
+            set_cell_text(tbl.cell(r_idx, c_idx), str(item.get("question", "")).strip())
+            set_cell_text(tbl.cell(r_idx, c_idx + 1), str(item.get("answer", "")).strip(), bold=True)
+
+    out_path = Path(output_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(str(out_path))
+    total = len(mcq) + len(true_false) + len(short_answer)
+    return {"ok": True, "outputPath": str(out_path), "totalAnswers": total}

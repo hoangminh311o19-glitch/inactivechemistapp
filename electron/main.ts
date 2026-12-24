@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, protocol, shell } from 'electron'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
@@ -242,18 +243,27 @@ app.whenReady().then(() => {
 
   ipcMain.handle('backend:check', () => runPythonCli(['check']))
 
-  ipcMain.handle('backend:import-pdf', async (_ev, opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string }) => {
-    const picked = await dialog.showOpenDialog({
-      title: 'Chọn file PDF đề thi / bài giảng',
-      filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
-      properties: ['openFile'],
-    })
-    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
-    const args = ['split-pdf', '--input', picked.filePaths[0]]
-    if (opts?.extractAnswers) args.push('--extract-answers')
-    if (opts?.useGemini) args.push('--use-gemini')
-    return runPythonCli(args, opts?.apiKey)
-  })
+  ipcMain.handle(
+    'backend:import-pdf',
+    async (_ev, opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number }) => {
+      const picked = await dialog.showOpenDialog({
+        title: 'Chọn file PDF đề thi / bài giảng',
+        filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+        properties: ['openFile'],
+      })
+      if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+      const srcPath = picked.filePaths[0]
+      const args = ['split-pdf', '--input', srcPath]
+      if (typeof opts?.gapPx === 'number' && opts.gapPx >= 0) args.push('--gap-px', String(Math.round(opts.gapPx)))
+      if (opts?.extractAnswers) args.push('--extract-answers')
+      if (opts?.useGemini) args.push('--use-gemini')
+      const res = await runPythonCli(args, opts?.apiKey)
+      return {
+        ...res,
+        fileName: res.fileName || path.basename(srcPath, path.extname(srcPath)),
+      }
+    },
+  )
 
   ipcMain.handle('backend:ocr-word', async (_ev, opts?: { apiKey?: string }) => {
     const picked = await dialog.showOpenDialog({
@@ -281,10 +291,37 @@ app.whenReady().then(() => {
       properties: ['openFile'],
     })
     if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
-    const args = ['extract-answers', '--input', picked.filePaths[0]]
+    const srcPath = picked.filePaths[0]
+    const args = ['extract-answers', '--input', srcPath]
     if (opts?.useGemini) args.push('--use-gemini')
-    return runPythonCli(args, opts?.apiKey)
+    const res = await runPythonCli(args, opts?.apiKey)
+    return {
+      ...res,
+      fileName: path.basename(srcPath, path.extname(srcPath)),
+    }
   })
+
+  ipcMain.handle(
+    'backend:export-answers-docx',
+    async (_ev, opts: { answers: Record<string, unknown>; defaultName?: string }) => {
+      const baseName = (opts?.defaultName || 'DapAn').replace(/[\\/:*?"<>|]/g, '_')
+      const saved = await dialog.showSaveDialog({
+        title: 'Lưu bảng đáp án sang Word (.docx)',
+        defaultPath: `${baseName}_DapAn.docx`,
+        filters: [{ name: 'Microsoft Word', extensions: ['docx'] }],
+      })
+      if (saved.canceled || !saved.filePath) return { canceled: true }
+      const tmpJson = path.join(os.tmpdir(), `chem-answers-${Date.now()}.json`)
+      fs.writeFileSync(tmpJson, JSON.stringify(opts.answers ?? {}), 'utf8')
+      try {
+        const args = ['export-answers-docx', '--input-json', tmpJson, '--output', saved.filePath]
+        if (opts?.defaultName?.trim()) args.push('--title', opts.defaultName.trim())
+        return await runPythonCli(args)
+      } finally {
+        fs.rmSync(tmpJson, { force: true })
+      }
+    },
+  )
 
   ipcMain.handle('backend:open-file', async (_ev, filePath: string) => {
     if (!filePath) return ''
