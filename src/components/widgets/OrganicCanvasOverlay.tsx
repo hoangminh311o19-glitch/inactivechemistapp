@@ -4,6 +4,8 @@ import {
   Check,
   Copy,
   Eraser,
+  Expand,
+  FileCode2,
   FlipHorizontal2,
   FlipVertical2,
   Hash,
@@ -13,7 +15,9 @@ import {
   PenLine,
   Redo2,
   RotateCw,
+  Scissors,
   Search,
+  Sparkles,
   Trash2,
   Type,
   Undo2,
@@ -25,6 +29,19 @@ import { useAppStore, type SavedOrganicItem } from '../../store/useAppStore'
 import { toUnicodeFormula } from './chemText'
 import { graphToSmiles, parseSmilesToGraph } from './smilesParser'
 import {
+  canExpandAbbreviation,
+  cleanupGraph,
+  computeCompoundNumbers,
+  computeMolProperties,
+  computeStereoLabels,
+  expandAbbreviation,
+  expandAllAbbreviations,
+  graphToMolfile,
+  parseMolfileToGraph,
+  sliceBondFragments,
+  type MsFragmentBadge,
+} from './organicReShiki'
+import {
   ACS_FONT_FAMILY,
   ACS_FONT_SIZE,
   ACS_LINE_WIDTH,
@@ -34,6 +51,7 @@ import {
   addOrUpdateBond,
   addRing,
   analyzeFormula,
+  applyReShikiAtomHotkey,
   BOND_LEN,
   computeBondGeometry,
   computeCurvedArrowGeometry,
@@ -57,7 +75,6 @@ import {
   mergeAtomPair,
   nextBondAngle,
   snapAnglePoint,
-  sproutSubstituent,
   straightenTripleBond,
   transformAtoms,
   type BondType,
@@ -67,7 +84,6 @@ import {
   type OrgGraph,
   type OrgReactionArrow,
   type OrgRenderOptions,
-  type SubstituentKind,
 } from './organicGraph'
 
 type Tool =
@@ -82,6 +98,7 @@ type Tool =
   | { kind: 'plus' }
   | { kind: 'reaction'; arrowKind: 'forward' | 'equilibrium' | 'resonance' }
   | { kind: 'curved'; electrons: 2 | 1 }
+  | { kind: 'scissors' }
   | { kind: 'move' }
   | { kind: 'erase' }
 
@@ -133,38 +150,45 @@ const ATOM_LABELS: { label: string; text: string; key?: string }[] = [
   { label: 'NO₂', text: 'NO₂' },
 ]
 
-const SIMPLE_ATOM_HOTKEY: Record<string, string> = {
-  c: '',
-  h: 'H',
-  f: 'F',
-  l: 'Cl',
-  b: 'Br',
-  i: 'I',
-  s: 'S',
-  p: 'P',
-  a: 'COOH',
-  m: 'CH₃',
-}
-
-const BOND_HOTKEY: Record<string, BondType> = {
+const BOND_HOTKEY_ON_BOND: Record<string, BondType> = {
   '1': 'single',
   '2': 'double',
   '3': 'triple',
   w: 'wedge',
+  W: 'dash',
+  h: 'dash',
+  d: 'partial',
+  b: 'bold',
+}
+
+const BOND_TOOL_HOTKEY: Record<string, BondType> = {
+  '1': 'single',
+  '2': 'double',
+  '3': 'triple',
+  w: 'wedge',
+  W: 'dash',
   d: 'dash',
 }
 
-/** Phím số / chữ gắn nhanh nhánh & vòng thế khi đang hover lên một NGUYÊN TỬ (atom). */
-const ATOM_SPROUT_HOTKEY: Record<string, SubstituentKind> = {
-  '1': 'methyl',
-  '2': 'acetyl',
-  '3': 'ethyl',
-  '4': 'ring4',
-  '5': 'ring5',
-  '6': 'ring6',
-  '7': 'phenyl',
-  r: 'phenyl',
-  '9': 'carboxyl',
+const ATOM_TOOL_HOTKEY: Record<string, string> = {
+  c: '',
+  h: 'H',
+  f: 'F',
+  l: 'Cl',
+  C: 'Cl',
+  b: 'Br',
+  B: 'B',
+  i: 'I',
+  s: 'S',
+  S: 'Si',
+  p: 'P',
+  A: 'COOH',
+  m: 'CH₃',
+  N: 'NO₂',
+  O: 'OCH₃',
+  y: 'CHO',
+  F: 'CF₃',
+  E: 'COOCH₃',
 }
 
 const EMPTY_SAVED: SavedOrganicItem[] = []
@@ -233,6 +257,25 @@ export default function OrganicCanvasOverlay() {
   const [colorByElement, setColorByElement] = useState(false)
   const [circledCharge, setCircledCharge] = useState(false)
   const [showTerminalMethyl, setShowTerminalMethyl] = useState(false)
+  const [showStereo, setShowStereo] = useState(true)
+  const [showCompoundNums, setShowCompoundNums] = useState(false)
+  const [molCopied, setMolCopied] = useState(false)
+
+  // Sửa nhãn nguyên tử trực tiếp trên canvas (Inline Atom Editor)
+  const [inlineEdit, setInlineEdit] = useState<{ atomId: string; x: number; y: number; value: string } | null>(null)
+  // Menu chuột phải (Context Menu)
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; atomId: string | null; bondId: string | null } | null>(null)
+  // Đường gióng thông minh (Smart Alignment Guides) khi kéo đỉnh/phân tử
+  const [guides, setGuides] = useState<{ x?: number; y?: number }>({})
+  // Kéo cắt mảnh phổ khối MS Scissors (tạm thời, không sửa graph)
+  const [dragScissor, setDragScissor] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
+  const [msResult, setMsResult] = useState<{
+    x1: number
+    y1: number
+    x2: number
+    y2: number
+    fragments: MsFragmentBadge[]
+  } | null>(null)
 
   // Tham số ngoặc polyme & mũi tên phản ứng
   const [polymerSub, setPolymerSub] = useState('n')
@@ -302,9 +345,23 @@ export default function OrganicCanvasOverlay() {
     })
   }, [])
 
+  const stereoLabels = useMemo(() => (showStereo ? computeStereoLabels(graph) : []), [graph, showStereo])
+  const compoundNums = useMemo(() => (showCompoundNums ? computeCompoundNumbers(graph) : []), [graph, showCompoundNums])
+  const molProps = useMemo(() => computeMolProperties(graph), [graph])
+
   const renderOpts = useMemo<OrgRenderOptions>(
-    () => ({ colorByElement, circledCharge, showTerminalMethyl, isDark, exportScale: 1 }),
-    [colorByElement, circledCharge, showTerminalMethyl, isDark],
+    () => ({
+      colorByElement,
+      circledCharge,
+      showTerminalMethyl,
+      isDark,
+      exportScale: 1,
+      extraLabels: [
+        ...stereoLabels.map((s) => ({ x: s.x, y: s.y, text: s.text, italic: true, fontSize: 13 })),
+        ...compoundNums.map((n) => ({ x: n.x, y: n.y, text: String(n.num), bold: true, fontSize: 15 })),
+      ],
+    }),
+    [colorByElement, circledCharge, showTerminalMethyl, isDark, stereoLabels, compoundNums],
   )
 
   const formulaInfo = useMemo(() => analyzeFormula(graph), [graph])
@@ -353,6 +410,47 @@ export default function OrganicCanvasOverlay() {
     setSmilesCopied(true)
     setTimeout(() => setSmilesCopied(false), 1500)
   }
+
+  const handleCopyMolfile = async () => {
+    if (graph.atoms.length === 0) return
+    await navigator.clipboard.writeText(graphToMolfile(graph, activeCompound?.commonName ?? 'ChemTeacher'))
+    setMolCopied(true)
+    setTimeout(() => setMolCopied(false), 1500)
+  }
+
+  const handlePasteFromClipboard = useCallback(async () => {
+    try {
+      const text = (await navigator.clipboard.readText()).trim()
+      if (!text) return
+      const parsed = text.includes('V2000')
+        ? parseMolfileToGraph(text, centerX, centerY)
+        : !/\s/.test(text) && text.length >= 2
+          ? parseSmilesToGraph(text, centerX, centerY)
+          : null
+      if (parsed && parsed.atoms.length > 0) {
+        const merged: OrgGraph = {
+          ...graph,
+          atoms: [...graph.atoms, ...parsed.atoms],
+          bonds: [...graph.bonds, ...parsed.bonds],
+        }
+        commit(merged)
+        setSelectedIds(new Set(parsed.atoms.map((a) => a.id)))
+      }
+    } catch {
+      // Clipboard không có quyền hoặc không phải text hóa học
+    }
+  }, [centerX, centerY, commit, graph])
+
+  const commitInlineEdit = useCallback(() => {
+    if (!inlineEdit) return
+    const raw = inlineEdit.value.trim()
+    const formatted = raw === 'C' ? '' : toUnicodeFormula(raw)
+    commit({
+      ...graph,
+      atoms: graph.atoms.map((a) => (a.id === inlineEdit.atomId ? { ...a, label: formatted } : a)),
+    })
+    setInlineEdit(null)
+  }, [commit, graph, inlineEdit])
 
   const applyCharge = useCallback(
     (atomId: string, delta: 1 | -1) => {
@@ -423,6 +521,18 @@ export default function OrganicCanvasOverlay() {
           setSearchOpen(false)
           return
         }
+        if (inlineEdit) {
+          setInlineEdit(null)
+          return
+        }
+        if (ctxMenu) {
+          setCtxMenu(null)
+          return
+        }
+        if (msResult) {
+          setMsResult(null)
+          return
+        }
         if (showShortcuts) {
           setShowShortcuts(false)
           return
@@ -474,6 +584,18 @@ export default function OrganicCanvasOverlay() {
         return
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        commit(cleanupGraph(graph, selectedIds))
+        return
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v') {
+        e.preventDefault()
+        void handlePasteFromClipboard()
+        return
+      }
+
       if (
         (e.ctrlKey || e.metaKey) &&
         !e.shiftKey &&
@@ -481,6 +603,10 @@ export default function OrganicCanvasOverlay() {
         (e.key.toLowerCase() === 'v' || e.key.toLowerCase() === 'd')
       ) {
         e.preventDefault()
+        if (e.key.toLowerCase() === 'v' && clipboardIds.current.size === 0 && selectedIds.size === 0) {
+          void handlePasteFromClipboard()
+          return
+        }
         const src = e.key.toLowerCase() === 'v' && clipboardIds.current.size > 0 ? clipboardIds.current : selectedIds
         const { graph: nextG, newIds } = duplicateAtoms(graph, src, 54, 34)
         if (newIds.size > 0) {
@@ -492,6 +618,32 @@ export default function OrganicCanvasOverlay() {
       }
 
       if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      // Enter khi đang hover 1 đỉnh -> mở ô nhập nhãn nguyên tử/nhóm chức trực tiếp trên bảng
+      if (e.key === 'Enter' && hoverAtomId) {
+        const target = graph.atoms.find((a) => a.id === hoverAtomId)
+        if (target) {
+          e.preventDefault()
+          setInlineEdit({ atomId: target.id, x: target.x, y: target.y, value: target.label })
+        }
+        return
+      }
+
+      // Phím mũi tên dịch chuyển vi chỉnh vùng đang chọn (4px, giữ Shift = 16px)
+      if (
+        selectedIds.size > 0 &&
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')
+      ) {
+        e.preventDefault()
+        const step = e.shiftKey ? 16 : 4
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+        commit({
+          ...graph,
+          atoms: graph.atoms.map((a) => (selectedIds.has(a.id) ? { ...a, x: a.x + dx, y: a.y + dy } : a)),
+        })
+        return
+      }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedIds.size > 0) {
@@ -546,79 +698,80 @@ export default function OrganicCanvasOverlay() {
         return
       }
 
-      const k = e.key.toLowerCase()
-      if (k === 'e') {
+      // Ngữ cảnh 1: đang hover lên một NGUYÊN TỬ -> áp dụng toàn bộ phím tắt nhạy hoa/thường chuẩn ReShiki (giữ nguyên tool chuột)
+      if (hoverAtomId) {
+        const nextGraph = applyReShikiAtomHotkey(graph, hoverAtomId, e.key)
+        if (nextGraph) {
+          e.preventDefault()
+          commit(nextGraph)
+          return
+        }
+      }
+
+      // Ngữ cảnh 2: đang hover lên một LIÊN KẾT -> đổi bậc / ghép vòng chung cạnh chuẩn ReShiki (giữ nguyên tool chuột)
+      if (hoverBondId) {
+        if (e.key in BOND_HOTKEY_ON_BOND) {
+          e.preventDefault()
+          const nextType = BOND_HOTKEY_ON_BOND[e.key]
+          let nextGraph: OrgGraph = {
+            ...graph,
+            bonds: graph.bonds.map((b) => (b.id === hoverBondId ? { ...b, type: nextType } : b)),
+          }
+          if (nextType === 'triple') nextGraph = straightenTripleBond(nextGraph, hoverBondId)
+          commit(nextGraph)
+          return
+        }
+        if (e.key === 'a') {
+          e.preventDefault()
+          commit(fuseRingOnBond(graph, hoverBondId, 6, true))
+          return
+        }
+        if (e.key === '4' || e.key === '5' || e.key === '6') {
+          e.preventDefault()
+          commit(fuseRingOnBond(graph, hoverBondId, Number(e.key), false))
+          return
+        }
+      }
+
+      // Ngữ cảnh 3: KHÔNG hover đỉnh/cạnh -> chuyển công cụ hoặc áp dụng nhãn lên nhóm đỉnh đang chọn
+      if (e.key === 'e') {
         e.preventDefault()
         setTool({ kind: 'erase' })
         return
       }
-      if (k === 'v') {
+      if (e.key === 'v') {
         e.preventDefault()
         setTool({ kind: 'move' })
         return
       }
-      if (k === 'k') {
+      if (e.key === 'k') {
         e.preventDefault()
         setTool({ kind: 'chain' })
         return
       }
-      // Ngữ cảnh 1: đang hover lên một NGUYÊN TỬ + bấm phím số / R -> mọc nhánh / nhóm thế trực tiếp (giữ nguyên tool chuột)
-      if (hoverAtomId && k in ATOM_SPROUT_HOTKEY) {
+      if (e.key === '4' || e.key === '5' || e.key === '6') {
         e.preventDefault()
-        commit(sproutSubstituent(graph, hoverAtomId, ATOM_SPROUT_HOTKEY[k]))
+        setTool({ kind: 'ring', sides: Number(e.key) })
         return
       }
-
-      // Ngữ cảnh 2: đang hover lên một LIÊN KẾT + bấm 1/2/3/W/D -> đổi bậc liên kết ngay (giữ nguyên tool chuột)
-      if (hoverBondId && k in BOND_HOTKEY) {
-        e.preventDefault()
-        const nextType = BOND_HOTKEY[k]
-        let nextGraph: OrgGraph = {
-          ...graph,
-          bonds: graph.bonds.map((b) => (b.id === hoverBondId ? { ...b, type: nextType } : b)),
-        }
-        if (nextType === 'triple') nextGraph = straightenTripleBond(nextGraph, hoverBondId)
-        commit(nextGraph)
-        return
-      }
-
-      // Ngữ cảnh 3: KHÔNG hover đỉnh/cạnh -> đổi công cụ vòng / liên kết như bình thường
-      if (k === '4' || k === '5' || k === '6') {
-        e.preventDefault()
-        setTool({ kind: 'ring', sides: Number(k) })
-        return
-      }
-      if (k === 'r' || k === '7') {
+      if (e.key === 'r' || e.key === '7' || e.key === 'a') {
         e.preventDefault()
         setTool({ kind: 'ring', sides: 6, aromatic: true })
         return
       }
-
-      if (k in BOND_HOTKEY) {
+      if (e.key in BOND_TOOL_HOTKEY) {
         e.preventDefault()
-        setTool({ kind: 'bond', type: BOND_HOTKEY[k] })
+        setTool({ kind: 'bond', type: BOND_TOOL_HOTKEY[e.key] })
         return
       }
-
-      if (k === 'o' || k === 'n' || k in SIMPLE_ATOM_HOTKEY) {
+      if (e.key === 'o' || e.key === 'n' || e.key in ATOM_TOOL_HOTKEY) {
         e.preventDefault()
         const resolveCycle = (cur: string | null) => {
-          if (k === 'o') return cur === 'OH' || cur === 'HO' ? 'O' : 'OH'
-          if (k === 'n') return cur === 'NH₂' || cur === 'H₂N' ? 'N' : 'NH₂'
-          return SIMPLE_ATOM_HOTKEY[k]
+          if (e.key === 'o') return cur === 'OH' || cur === 'HO' ? 'O' : 'OH'
+          if (e.key === 'n') return cur === 'NH₂' || cur === 'H₂N' ? 'N' : 'NH₂'
+          return ATOM_TOOL_HOTKEY[e.key]
         }
-        if (hoverAtomId) {
-          // Hover & Press: đổi ngay đỉnh đang hover, GIỮ NGUYÊN công cụ chuột hiện tại
-          const targetAtom = graph.atoms.find((a) => a.id === hoverAtomId)
-          if (targetAtom) {
-            const nextLabel = resolveCycle(targetAtom.label)
-            commit({
-              ...graph,
-              atoms: graph.atoms.map((a) => (a.id === hoverAtomId ? { ...a, label: nextLabel } : a)),
-            })
-          }
-        } else if (tool.kind === 'move' && selectedIds.size > 0) {
-          // Đang chọn nhiều đỉnh trong Move mode -> áp dụng cho toàn bộ đỉnh đang chọn
+        if (tool.kind === 'move' && selectedIds.size > 0) {
           const firstSel = graph.atoms.find((a) => selectedIds.has(a.id))
           const nextLabel = resolveCycle(firstSel?.label ?? null)
           commit({
@@ -648,10 +801,14 @@ export default function OrganicCanvasOverlay() {
     tool,
     showShortcuts,
     searchOpen,
+    inlineEdit,
+    ctxMenu,
+    msResult,
+    handlePasteFromClipboard,
   ])
 
   /** Chuyển tọa độ chuột trên màn hình sang tọa độ scene Excalidraw hiện tại. */
-  const svgPoint = (e: React.PointerEvent<SVGSVGElement>) => {
+  const svgPoint = (e: { clientX: number; clientY: number }) => {
     const rect = svgRef.current!.getBoundingClientRect()
     return {
       x: (e.clientX - rect.left) / vp.zoom - vp.scrollX,
@@ -661,9 +818,24 @@ export default function OrganicCanvasOverlay() {
 
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return
+    if (ctxMenu) setCtxMenu(null)
+    if (inlineEdit) commitInlineEdit()
     const { x, y } = svgPoint(e)
     const hitAtom = findNearestAtom(graph, x, y, atomHitR)
     const hitBond = hitAtom ? null : findNearestBond(graph, x, y, bondHitR)
+
+    if (tool.kind === 'scissors') {
+      setMsResult(null)
+      setDragScissor({ x1: x, y1: y, x2: x, y2: y })
+      e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
+
+    // Double-click vào 1 đỉnh (khi không ở Move/Erase) -> sửa nhãn nguyên tử trực tiếp trên canvas
+    if (e.detail >= 2 && hitAtom && tool.kind !== 'move' && tool.kind !== 'erase') {
+      setInlineEdit({ atomId: hitAtom.id, x: hitAtom.x, y: hitAtom.y, value: hitAtom.label })
+      return
+    }
 
     if (tool.kind === 'erase') {
       if (hitAtom) {
@@ -929,12 +1101,39 @@ export default function OrganicCanvasOverlay() {
     const { x, y } = svgPoint(e)
     setCursorScene({ x, y })
 
+    if (dragScissor) {
+      setDragScissor({ ...dragScissor, x2: x, y2: y })
+      return
+    }
+
     if (dragMove.current) {
-      const dx = x - dragMove.current.lastX
-      const dy = y - dragMove.current.lastY
+      let dx = x - dragMove.current.lastX
+      let dy = y - dragMove.current.lastY
       dragMove.current.lastX = x
       dragMove.current.lastY = y
       const ids = dragMove.current.ids
+
+      // Đường gióng thông minh (Smart Alignment Guides) căn thẳng hàng ngang/dọc với các đỉnh cố định
+      const movedAtoms = graph.atoms.filter((a) => ids.has(a.id))
+      const staticAtoms = graph.atoms.filter((a) => !ids.has(a.id))
+      let gx: number | undefined
+      let gy: number | undefined
+      if (!e.altKey && movedAtoms.length > 0 && staticAtoms.length > 0) {
+        const refX = movedAtoms.reduce((s, a) => s + a.x, 0) / movedAtoms.length + dx
+        const refY = movedAtoms.reduce((s, a) => s + a.y, 0) / movedAtoms.length + dy
+        for (const sa of staticAtoms) {
+          if (gx === undefined && Math.abs(sa.x - refX) < 5) {
+            dx += sa.x - refX
+            gx = sa.x
+          }
+          if (gy === undefined && Math.abs(sa.y - refY) < 5) {
+            dy += sa.y - refY
+            gy = sa.y
+          }
+        }
+      }
+      setGuides({ x: gx, y: gy })
+
       let nextMovedAtom: OrgAtom | null = null
       setGraph((g) => {
         const nextAtoms = g.atoms.map((a) => {
@@ -1007,9 +1206,21 @@ export default function OrganicCanvasOverlay() {
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (dragScissor) {
+      const sc = dragScissor
+      setDragScissor(null)
+      const res = sliceBondFragments(graph, sc.x1, sc.y1, sc.x2, sc.y2)
+      if (res && res.fragments.length > 0) {
+        setMsResult({ x1: sc.x1, y1: sc.y1, x2: sc.x2, y2: sc.y2, fragments: res.fragments })
+      } else {
+        setMsResult(null)
+      }
+      return
+    }
     if (dragMove.current) {
       const movedIds = dragMove.current.ids
       dragMove.current = null
+      setGuides({})
       if (movedIds.size === 1 && mergeTargetId) {
         const draggedId = [...movedIds][0]
         setGraph((g) => mergeAtomPair(g, draggedId, mergeTargetId))
@@ -1178,12 +1389,22 @@ export default function OrganicCanvasOverlay() {
         : 'cursor-crosshair'
 
   const isSelected = (t: Tool) => JSON.stringify(t) === JSON.stringify(tool)
+  const dockSurface = isDark
+    ? 'border-slate-700/80 bg-slate-900/85 text-slate-100'
+    : 'border-slate-200/90 bg-white/88 text-slate-700'
   const toolBtn = (active: boolean) =>
-    `rounded border px-1.5 py-0.5 text-[11px] font-medium transition ${
+    `flex items-center justify-center rounded border px-1.5 py-1 text-[11px] font-medium transition ${
       active
-        ? 'border-indigo-600 bg-indigo-600 text-white'
-        : 'border-slate-200 bg-white/90 text-slate-700 hover:bg-slate-100'
+        ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
+        : isDark
+          ? 'border-slate-700/80 bg-slate-800/80 text-slate-200 hover:bg-slate-700'
+          : 'border-slate-200/80 bg-white/85 text-slate-700 hover:bg-slate-100'
     }`
+  const actionBtn = isDark
+    ? 'rounded border border-slate-700/80 bg-slate-800/80 px-1.5 py-1 text-slate-200 hover:bg-slate-700 disabled:opacity-35'
+    : 'rounded border border-slate-200/80 bg-white/85 px-1.5 py-1 text-slate-700 hover:bg-slate-100 disabled:opacity-35'
+  const sepV = isDark ? 'h-4 w-px bg-slate-700' : 'h-4 w-px bg-slate-300'
+  const sepH = isDark ? 'my-1 h-px w-full bg-slate-700/80' : 'my-1 h-px w-full bg-slate-200'
 
   return (
     <div className="pointer-events-none absolute inset-0 z-40 ring-2 ring-inset ring-indigo-500/40">
@@ -1195,6 +1416,13 @@ export default function OrganicCanvasOverlay() {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onContextMenu={(e) => {
+          e.preventDefault()
+          const { x, y } = svgPoint(e)
+          const ha = findNearestAtom(graph, x, y, atomHitR)
+          const hb = ha ? null : findNearestBond(graph, x, y, bondHitR)
+          setCtxMenu({ x: e.clientX, y: e.clientY, atomId: ha?.id ?? null, bondId: hb?.id ?? null })
+        }}
         onPointerLeave={() => {
           setHoverAtomId(null)
           setHoverBondId(null)
@@ -1467,181 +1695,496 @@ export default function OrganicCanvasOverlay() {
             </g>
           )
         })}
+
+        {/* Nhãn lập thể CIP (R)/(S) và (E)/(Z) (Times New Roman in nghiêng) */}
+        {stereoLabels.map((st) => (
+          <text
+            key={st.id}
+            x={st.x}
+            y={st.y}
+            textAnchor="middle"
+            dominantBaseline="alphabetic"
+            fontFamily={ACS_FONT_FAMILY}
+            fontSize={13}
+            fontStyle="italic"
+            fill={isDark ? '#fde047' : '#7c3aed'}
+          >
+            {st.text}
+          </text>
+        ))}
+
+        {/* Đánh số hợp chất tự động 1, 2, 3... dưới mỗi phân tử */}
+        {compoundNums.map((cn) => (
+          <text
+            key={cn.num}
+            x={cn.x}
+            y={cn.y}
+            textAnchor="middle"
+            dominantBaseline="alphabetic"
+            fontFamily={ACS_FONT_FAMILY}
+            fontSize={15}
+            fontWeight="700"
+            fill={stroke}
+          >
+            {cn.num}
+          </text>
+        ))}
+
+        {/* Đường gióng thông minh khi kéo đỉnh/phân tử */}
+        {guides.x !== undefined && (
+          <line x1={guides.x} y1={vbY} x2={guides.x} y2={vbY + vbH} stroke="#06b6d4" strokeWidth={0.9} strokeDasharray="4 4" />
+        )}
+        {guides.y !== undefined && (
+          <line x1={vbX} y1={guides.y} x2={vbX + vbW} y2={guides.y} stroke="#06b6d4" strokeWidth={0.9} strokeDasharray="4 4" />
+        )}
+
+        {/* Đường kéo cắt phổ khối MS Scissors & thẻ kết quả m/z */}
+        {dragScissor && (
+          <line
+            x1={dragScissor.x1}
+            y1={dragScissor.y1}
+            x2={dragScissor.x2}
+            y2={dragScissor.y2}
+            stroke="#e11d48"
+            strokeWidth={1.6}
+            strokeDasharray="5 3"
+          />
+        )}
+        {msResult && (
+          <g>
+            <line
+              x1={msResult.x1}
+              y1={msResult.y1}
+              x2={msResult.x2}
+              y2={msResult.y2}
+              stroke="#e11d48"
+              strokeWidth={1.5}
+              strokeDasharray="5 3"
+            />
+            {msResult.fragments.map((f) => (
+              <g key={f.id}>
+                <rect x={f.x - 52} y={f.y - 16} width={104} height={22} rx={5} fill="white" fillOpacity={0.94} stroke={f.color} strokeWidth={1.2} />
+                <text
+                  x={f.x}
+                  y={f.y - 1}
+                  textAnchor="middle"
+                  dominantBaseline="alphabetic"
+                  fontFamily={ACS_FONT_FAMILY}
+                  fontSize={12}
+                  fontWeight="600"
+                  fill={f.color}
+                >
+                  {`${f.formulaUnicode} · ${f.exactMass.toFixed(2)}`}
+                </text>
+              </g>
+            ))}
+          </g>
+        )}
       </svg>
 
-      {/* Dock công cụ nổi gọn phía trên kiểu ReShiki / ChemDraw */}
-      <div className="pointer-events-auto absolute left-1/2 top-2 z-50 flex max-w-[97%] -translate-x-1/2 flex-col gap-1 rounded-xl border border-slate-200/90 bg-white/92 p-1.5 shadow-xl backdrop-blur-md">
-        {/* Hàng 1: Tìm chất/SMILES + Liên kết + Mạch + Vòng + Điện tích + Chỉnh sửa */}
-        <div className="flex flex-wrap items-center gap-1">
-          <div className="relative w-52">
-            <Search size={12} className="pointer-events-none absolute left-2 top-2 text-slate-400" />
-            <input
-              value={searchQuery}
-              onFocus={() => setSearchOpen(true)}
-              onBlur={() => setTimeout(() => setSearchOpen(false), 150)}
-              onChange={(e) => {
-                setSearchQuery(e.target.value)
-                setSearchOpen(true)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  if (searchResults.length > 0) {
-                    e.preventDefault()
-                    loadCompound(searchResults[0])
-                  } else if (parsedSmiles) {
-                    e.preventDefault()
-                    commit(parsedSmiles.graph, null)
-                    setSearchQuery('')
-                    setSearchOpen(false)
-                  }
+      {/* Ô sửa nhãn nguyên tử trực tiếp trên mặt bảng (Inline Atom Text Editor) */}
+      {inlineEdit && (
+        <input
+          autoFocus
+          value={inlineEdit.value}
+          onChange={(e) => setInlineEdit({ ...inlineEdit, value: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commitInlineEdit()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              setInlineEdit(null)
+            }
+          }}
+          onBlur={commitInlineEdit}
+          placeholder="OH, COOH, Ts..."
+          style={{
+            left: `${(inlineEdit.x + vp.scrollX) * vp.zoom}px`,
+            top: `${(inlineEdit.y + vp.scrollY) * vp.zoom}px`,
+            fontFamily: ACS_FONT_FAMILY,
+          }}
+          className="pointer-events-auto absolute z-50 w-24 -translate-x-1/2 -translate-y-1/2 rounded border-2 border-indigo-500 bg-white px-1.5 py-0.5 text-center text-sm font-medium text-slate-900 shadow-lg outline-none"
+        />
+      )}
+
+      {/* Menu chuột phải chuẩn ReShiki */}
+      {ctxMenu && (
+        <div
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          className="pointer-events-auto fixed z-[60] w-52 rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-700 shadow-2xl"
+        >
+          {ctxMenu.atomId && (
+            <>
+              <button
+                onClick={() => {
+                  const a = graph.atoms.find((at) => at.id === ctxMenu.atomId)
+                  if (a) setInlineEdit({ atomId: a.id, x: a.x, y: a.y, value: a.label })
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+              >
+                <span>Đổi nhãn nguyên tử...</span>
+                <span className="text-[10px] text-slate-400">Enter</span>
+              </button>
+              {(() => {
+                const a = graph.atoms.find((at) => at.id === ctxMenu.atomId)
+                return a && canExpandAbbreviation(a.label) ? (
+                  <button
+                    onClick={() => {
+                      const next = expandAbbreviation(graph, a.id)
+                      if (next) commit(next)
+                      setCtxMenu(null)
+                    }}
+                    className="flex w-full items-center justify-between px-3 py-1.5 text-left text-indigo-700 hover:bg-indigo-50"
+                  >
+                    <span>Bung nhóm {a.label}</span>
+                  </button>
+                ) : null
+              })()}
+              <button
+                onClick={() => {
+                  commit(deleteAtom(graph, ctxMenu.atomId!))
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-red-600 hover:bg-red-50"
+              >
+                <span>Xóa nguyên tử</span>
+                <span className="text-[10px] text-red-400">Del</span>
+              </button>
+              <div className="my-1 border-t border-slate-100" />
+            </>
+          )}
+          {ctxMenu.bondId && (
+            <>
+              <button
+                onClick={() => {
+                  commit(deleteBond(graph, ctxMenu.bondId!))
+                  setCtxMenu(null)
+                }}
+                className="flex w-full items-center justify-between px-3 py-1.5 text-left text-red-600 hover:bg-red-50"
+              >
+                <span>Xóa liên kết</span>
+                <span className="text-[10px] text-red-400">Del</span>
+              </button>
+              <div className="my-1 border-t border-slate-100" />
+            </>
+          )}
+          <button
+            onClick={() => {
+              commit(cleanupGraph(graph, selectedIds))
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+          >
+            <span>Làm đẹp cấu trúc 2D</span>
+            <span className="text-[10px] text-slate-400">Ctrl+Shift+K</span>
+          </button>
+          <button
+            onClick={() => {
+              commit(expandAllAbbreviations(graph))
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+          >
+            <span>Bung tất cả nhóm viết tắt</span>
+          </button>
+          <button
+            onClick={() => {
+              commit(transformAtoms(graph, selectedIds, 'flipH'))
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+          >
+            <span>Lật ngang</span>
+          </button>
+          <button
+            onClick={() => {
+              commit(transformAtoms(graph, selectedIds, 'rotate30'))
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+          >
+            <span>Xoay 30°</span>
+          </button>
+          <div className="my-1 border-t border-slate-100" />
+          <button
+            onClick={() => {
+              void handleCopySmiles()
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+          >
+            <span>Copy SMILES</span>
+          </button>
+          <button
+            onClick={() => {
+              void handleCopyMolfile()
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+          >
+            <span>Copy Molfile (V2000)</span>
+          </button>
+          <button
+            onClick={() => {
+              void handlePasteFromClipboard()
+              setCtxMenu(null)
+            }}
+            className="flex w-full items-center justify-between px-3 py-1.5 text-left hover:bg-indigo-50"
+          >
+            <span>Dán SMILES / Molfile</span>
+            <span className="text-[10px] text-slate-400">Ctrl+Shift+V</span>
+          </button>
+        </div>
+      )}
+
+      {/* 1. Thanh thao tác mỏng phía trên (Top Action Bar kiểu ReShiki) */}
+      <div className={`pointer-events-auto absolute left-1/2 top-2 z-50 flex max-w-[96%] -translate-x-1/2 flex-wrap items-center gap-1 rounded-xl border px-2 py-1 shadow-xl backdrop-blur-md ${dockSurface}`}>
+        <div className="relative w-48">
+          <Search size={12} className="pointer-events-none absolute left-2 top-2 text-slate-400" />
+          <input
+            value={searchQuery}
+            onFocus={() => setSearchOpen(true)}
+            onBlur={() => setTimeout(() => setSearchOpen(false), 150)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value)
+              setSearchOpen(true)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                if (searchResults.length > 0) {
+                  e.preventDefault()
+                  loadCompound(searchResults[0])
+                } else if (parsedSmiles) {
+                  e.preventDefault()
+                  commit(parsedSmiles.graph, null)
+                  setSearchQuery('')
+                  setSearchOpen(false)
                 }
-              }}
-              placeholder="Tìm 76 chất / dán SMILES..."
-              className="w-full rounded border border-slate-300 bg-white py-1 pl-6 pr-2 text-[11px] outline-none focus:border-indigo-500"
-            />
-            {searchOpen && (
-              <ul className="absolute left-0 top-full z-50 mt-1 max-h-60 w-72 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-2xl">
-                {parsedSmiles && (
-                  <li className="border-b border-slate-100">
+              }
+            }}
+            placeholder="Tìm 76 chất / SMILES..."
+            className={`w-full rounded border py-1 pl-6 pr-2 text-[11px] outline-none focus:border-indigo-500 ${
+              isDark ? 'border-slate-700 bg-slate-800 text-slate-100 placeholder:text-slate-400' : 'border-slate-300 bg-white text-slate-800'
+            }`}
+          />
+          {searchOpen && (
+            <ul className="absolute left-0 top-full z-50 mt-1 max-h-60 w-72 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-slate-800 shadow-2xl">
+              {parsedSmiles && (
+                <li className="border-b border-slate-100">
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault()
+                      commit(parsedSmiles.graph, null)
+                      setSearchQuery('')
+                      setSearchOpen(false)
+                    }}
+                    className="flex w-full items-center justify-between gap-2 bg-emerald-50/70 px-2.5 py-1.5 text-left hover:bg-emerald-100"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-emerald-800">SMILES: {parsedSmiles.raw}</div>
+                      <div className="text-[10px] text-emerald-700">M = {parsedSmiles.info.mw.toFixed(2)} g/mol</div>
+                    </div>
+                    <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800">
+                      {parsedSmiles.info.formulaUnicode}
+                    </span>
+                  </button>
+                </li>
+              )}
+              {searchResults.length === 0 && !parsedSmiles ? (
+                <li className="px-3 py-2 text-xs text-slate-400">Không tìm thấy hợp chất / SMILES</li>
+              ) : (
+                searchResults.slice(0, 18).map((c) => (
+                  <li key={c.id}>
                     <button
                       type="button"
                       onMouseDown={(e) => {
                         e.preventDefault()
-                        commit(parsedSmiles.graph, null)
-                        setSearchQuery('')
-                        setSearchOpen(false)
+                        loadCompound(c)
                       }}
-                      className="flex w-full items-center justify-between gap-2 bg-emerald-50/70 px-2.5 py-1.5 text-left hover:bg-emerald-100"
+                      className="flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left hover:bg-indigo-50"
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-emerald-800">SMILES: {parsedSmiles.raw}</div>
-                        <div className="text-[10px] text-emerald-700">M = {parsedSmiles.info.mw.toFixed(2)} g/mol</div>
+                        <div className="truncate text-xs font-medium text-slate-800">{c.commonName}</div>
+                        <div className="truncate text-[10px] text-slate-500">{c.iupac}</div>
                       </div>
-                      <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-800">
-                        {parsedSmiles.info.formulaUnicode}
+                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                        {toUnicodeFormula(c.formula)}
                       </span>
                     </button>
                   </li>
-                )}
-                {searchResults.length === 0 && !parsedSmiles ? (
-                  <li className="px-3 py-2 text-xs text-slate-400">Không tìm thấy hợp chất / SMILES</li>
-                ) : (
-                  searchResults.slice(0, 18).map((c) => (
-                    <li key={c.id}>
-                      <button
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault()
-                          loadCompound(c)
-                        }}
-                        className="flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left hover:bg-indigo-50"
-                      >
-                        <div className="min-w-0">
-                          <div className="truncate text-xs font-medium text-slate-800">{c.commonName}</div>
-                          <div className="truncate text-[10px] text-slate-500">{c.iupac}</div>
-                        </div>
-                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
-                          {toUnicodeFormula(c.formula)}
-                        </span>
-                      </button>
-                    </li>
-                  ))
-                )}
-              </ul>
-            )}
-          </div>
+                ))
+              )}
+            </ul>
+          )}
+        </div>
 
-          <span className="h-4 w-px bg-slate-300" />
+        <span className={sepV} />
 
-          {BOND_TOOLS.map((b) => (
-            <button key={b.type} title={b.label} onClick={() => setTool({ kind: 'bond', type: b.type })} className={toolBtn(isSelected({ kind: 'bond', type: b.type }))}>
-              {b.glyph}
-              {b.key && <span className="ml-0.5 text-[9px] opacity-60">{b.key}</span>}
-            </button>
-          ))}
-          <button title="Kéo chuỗi carbon zigzag (K)" onClick={() => setTool({ kind: 'chain' })} className={toolBtn(tool.kind === 'chain')}>
-            ∿<span className="ml-0.5 text-[9px] opacity-60">K</span>
-          </button>
+        <button title="Hoàn tác (Ctrl+Z)" onClick={undo} disabled={history.length === 0} className={actionBtn}>
+          <Undo2 size={13} />
+        </button>
+        <button title="Làm lại (Ctrl+Y)" onClick={redo} disabled={future.length === 0} className={actionBtn}>
+          <Redo2 size={13} />
+        </button>
 
-          <span className="h-4 w-px bg-slate-300" />
+        <span className={sepV} />
 
-          {RING_TOOLS.map((r) => {
-            const t: Tool = { kind: 'ring', sides: r.sides, aromatic: r.aromatic, chair: r.chair, haworth: r.haworth }
-            return (
-              <button key={r.label} title={r.label} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
-                {r.glyph}
-                {r.key && <span className="ml-0.5 text-[9px] opacity-60">{r.key}</span>}
+        <button title="Làm đẹp cấu trúc 2D chuẩn ACS 1996 (Ctrl+Shift+K)" onClick={() => commit(cleanupGraph(graph, selectedIds))} disabled={graph.atoms.length < 2} className={actionBtn}>
+          <Sparkles size={13} className="text-indigo-500" />
+        </button>
+        <button title="Bung tất cả nhóm viết tắt (COOH, Ph, tBu, Boc...)" onClick={() => commit(expandAllAbbreviations(graph))} disabled={graph.atoms.length === 0} className={actionBtn}>
+          <Expand size={13} />
+        </button>
+        <button title="Lật ngang" onClick={() => commit(transformAtoms(graph, selectedIds, 'flipH'))} disabled={graph.atoms.length === 0} className={actionBtn}>
+          <FlipHorizontal2 size={13} />
+        </button>
+        <button title="Lật dọc" onClick={() => commit(transformAtoms(graph, selectedIds, 'flipV'))} disabled={graph.atoms.length === 0} className={actionBtn}>
+          <FlipVertical2 size={13} />
+        </button>
+        <button title="Xoay 30°" onClick={() => commit(transformAtoms(graph, selectedIds, 'rotate30'))} disabled={graph.atoms.length === 0} className={actionBtn}>
+          <RotateCw size={13} />
+        </button>
+
+        <span className={sepV} />
+
+        <button onClick={handleCopySmiles} disabled={!formulaInfo} title="Copy chuỗi SMILES" className={`flex items-center gap-1 text-[11px] ${actionBtn}`}>
+          {smilesCopied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />} SMILES
+        </button>
+        <button onClick={handleCopyMolfile} disabled={!formulaInfo} title="Copy MDL Molfile V2000 (ChemDraw/PubChem)" className={`flex items-center gap-1 text-[11px] ${actionBtn}`}>
+          {molCopied ? <Check size={12} className="text-emerald-500" /> : <FileCode2 size={12} />} MOL
+        </button>
+
+        <span className={sepV} />
+
+        <button title="Hiện cấu hình lập thể CIP (R)/(S) & (E)/(Z)" onClick={() => setShowStereo((v) => !v)} className={toolBtn(showStereo)}>
+          R/S
+        </button>
+        <button title="Đánh số hợp chất 1, 2, 3... dưới mỗi phân tử" onClick={() => setShowCompoundNums((v) => !v)} className={toolBtn(showCompoundNums)}>
+          1,2,3
+        </button>
+        <button title="Hiện CH₃ đầu mạch" onClick={() => setShowTerminalMethyl((v) => !v)} className={toolBtn(showTerminalMethyl)}>
+          CH₃
+        </button>
+        <button title="Điện tích vòng tròn ⊕/⊖" onClick={() => setCircledCharge((v) => !v)} className={toolBtn(circledCharge)}>
+          ⊕
+        </button>
+        <button title="Tô màu dị tố" onClick={() => setColorByElement((v) => !v)} className={toolBtn(colorByElement)}>
+          Màu
+        </button>
+
+        {tool.kind === 'bracket' && tool.bracketKind === 'polymer' && (
+          <>
+            <span className={sepV} />
+            <input
+              value={polymerSub}
+              onChange={(e) => setPolymerSub(e.target.value)}
+              title="Chỉ số polyme"
+              className="w-8 rounded border border-indigo-400 bg-white px-1 py-0.5 text-center font-serif text-[11px] italic text-slate-900 outline-none"
+            />
+          </>
+        )}
+        {tool.kind === 'reaction' && (
+          <>
+            <span className={sepV} />
+            <input value={arrowAbove} onChange={(e) => setArrowAbove(e.target.value)} placeholder="Trên..." className="w-20 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-[11px] text-slate-900 outline-none" />
+            <input value={arrowBelow} onChange={(e) => setArrowBelow(e.target.value)} placeholder="Dưới..." className="w-16 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-[11px] text-slate-900 outline-none" />
+          </>
+        )}
+
+        <span className={sepV} />
+
+        <button title="Xóa nháp đang vẽ" onClick={() => commit(EMPTY_GRAPH)} disabled={!hasContent} className={`${actionBtn} text-red-500`}>
+          <Trash2 size={13} />
+        </button>
+        <button title="Bảng phím tắt chuẩn ReShiki (?)" onClick={() => setShowShortcuts((v) => !v)} className={toolBtn(showShortcuts)}>
+          <HelpCircle size={13} />
+        </button>
+
+        {/* Popover bảng phím tắt chuẩn ReShiki */}
+        {showShortcuts && (
+          <div className="absolute right-0 top-full z-50 mt-1.5 w-[460px] max-w-[92vw] rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-2xl">
+            <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-1">
+              <span className="font-semibold text-slate-800">Phím tắt chuẩn ReShiki (phân biệt HOA/thường · Alt+O mở/đóng)</span>
+              <button onClick={() => setShowShortcuts(false)} className="rounded p-0.5 hover:bg-slate-100">
+                <X size={14} />
               </button>
-            )
-          })}
+            </div>
+            <div className="space-y-1.5 font-mono text-[11px] leading-relaxed text-slate-600">
+              <div>
+                <strong className="text-indigo-700">Hover Đỉnh — Nguyên tố &amp; Điện tích:</strong>{' '}
+                c(C) · o/q(OH↔O) · n/w(NH₂↔N) · h(H) · d(D) · f(F) · l/C(Cl) · b(Br) · B(B) · i(I) · L(Li) · p(P) · s(S) · S(Si) · r(R) · x(X) · +/- · .(•/:)
+              </div>
+              <div>
+                <strong className="text-indigo-700">Hover Đỉnh — Nhóm chức (đầu mạch thay trực tiếp, vòng mọc nhánh):</strong>{' '}
+                m(CH₃) · e(C₂H₅) · y(CHO) · A(COOH) · E(COOCH₃) · O(OCH₃) · N(NO₂) · F(CF₃) · M(MgBr) · Z(N₃) · k(-SO₂-)
+              </div>
+              <div>
+                <strong className="text-indigo-700">Hover Đỉnh — Phím số &amp; Vòng:</strong>{' '}
+                1/0(-C) · 2(Acetyl/Ketone) · 4(nêm) · 5(nêm đứt) · 8(=C) · z(≡C) · 9(i-Pr/Me₂) · K(t-Bu) · 3/a/P(Benzen/Ph) · 6(vòng 6) · 7(vòng 5) · u(vòng 4)
+              </div>
+              <div>
+                <strong className="text-emerald-700">Hover Cạnh:</strong>{' '}
+                1(đơn) · 2(đôi) · 3(ba, duỗi 180°) · w(nêm) · h/W(nêm đứt) · d(nét đứt) · b(nét đậm) · a(ghép Benzen) · 4/5/6(ghép vòng 4/5/6)
+              </div>
+              <div>
+                <strong className="text-slate-800">Không hover &amp; Chỉnh sửa:</strong>{' '}
+                1/2/3/w/d(liên kết) · k(mạch zigzag) · 4/5/6/a/r/7(vòng) · Space/v(chọn/kéo · double-click chọn cả phân tử) · Enter/Double-click đỉnh(sửa nhãn) · ←→↑↓(vi chỉnh) · Ctrl+Shift+K(làm đẹp 2D) · Ctrl+Shift+V(dán SMILES/Molfile) · Chuột phải(menu) · e(tẩy) · Del · Ctrl+A/C/V/D · Ctrl+Z/Y · Ctrl+Enter/Esc(chốt)
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
-          <span className="h-4 w-px bg-slate-300" />
-
-          <button title="Tăng điện tích (+)" onClick={() => setTool({ kind: 'charge', delta: 1 })} className={toolBtn(isSelected({ kind: 'charge', delta: 1 }))}>
-            ⊕
-          </button>
-          <button title="Giảm điện tích (−)" onClick={() => setTool({ kind: 'charge', delta: -1 })} className={toolBtn(isSelected({ kind: 'charge', delta: -1 }))}>
-            ⊖
-          </button>
-          <button title="Gốc tự do • / Cặp e : (.)" onClick={() => setTool({ kind: 'electrons' })} className={toolBtn(tool.kind === 'electrons')}>
-            •/:
-          </button>
-
-          <span className="h-4 w-px bg-slate-300" />
-
-          <button title="Chọn vùng / Di chuyển (V · Ctrl+A)" onClick={() => setTool({ kind: 'move' })} className={toolBtn(tool.kind === 'move')}>
+      {/* 2. Thanh công cụ dọc bên trái (Left Vertical Tool Palette kiểu ReShiki / ChemDraw) */}
+      <div className={`pointer-events-auto absolute left-2 top-14 z-50 flex max-h-[calc(100vh-8.5rem)] w-[92px] flex-col gap-0.5 overflow-y-auto rounded-xl border p-1.5 shadow-xl backdrop-blur-md ${dockSurface}`}>
+        {/* Nhóm 1: Chọn & Tẩy */}
+        <div className="grid grid-cols-2 gap-1">
+          <button title="Chọn / Di chuyển (Space / V · Double-click chọn cả phân tử)" onClick={() => setTool({ kind: 'move' })} className={toolBtn(tool.kind === 'move')}>
             <Move size={13} />
-          </button>
-          <button title="Lật ngang" onClick={() => commit(transformAtoms(graph, selectedIds, 'flipH'))} disabled={graph.atoms.length === 0} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40">
-            <FlipHorizontal2 size={13} />
-          </button>
-          <button title="Lật dọc" onClick={() => commit(transformAtoms(graph, selectedIds, 'flipV'))} disabled={graph.atoms.length === 0} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40">
-            <FlipVertical2 size={13} />
-          </button>
-          <button title="Xoay 30°" onClick={() => commit(transformAtoms(graph, selectedIds, 'rotate30'))} disabled={graph.atoms.length === 0} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40">
-            <RotateCw size={13} />
           </button>
           <button title="Tẩy (E)" onClick={() => setTool({ kind: 'erase' })} className={toolBtn(tool.kind === 'erase')}>
             <Eraser size={13} />
           </button>
-          <button title="Hoàn tác (Ctrl+Z)" onClick={undo} disabled={history.length === 0} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40">
-            <Undo2 size={13} />
-          </button>
-          <button title="Làm lại (Ctrl+Y)" onClick={redo} disabled={future.length === 0} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-slate-700 hover:bg-slate-100 disabled:opacity-40">
-            <Redo2 size={13} />
-          </button>
-          <button title="Xóa nháp đang vẽ" onClick={() => commit(EMPTY_GRAPH)} disabled={!hasContent} className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-red-600 hover:bg-red-50 disabled:opacity-40">
-            <Trash2 size={13} />
-          </button>
-          <button title="Bảng phím tắt (?)" onClick={() => setShowShortcuts((v) => !v)} className={toolBtn(showShortcuts)}>
-            <HelpCircle size={13} />
+        </div>
+
+        <div className={sepH} />
+
+        {/* Nhóm 2: Liên kết & Mạch zigzag */}
+        <div className="grid grid-cols-2 gap-1">
+          {BOND_TOOLS.map((b) => (
+            <button key={b.type} title={b.label} onClick={() => setTool({ kind: 'bond', type: b.type })} className={toolBtn(isSelected({ kind: 'bond', type: b.type }))}>
+              <span>{b.glyph}</span>
+              {b.key && <span className="ml-0.5 text-[8px] opacity-60">{b.key}</span>}
+            </button>
+          ))}
+          <button title="Kéo chuỗi carbon zigzag (K)" onClick={() => setTool({ kind: 'chain' })} className={toolBtn(tool.kind === 'chain')}>
+            <span>∿</span>
+            <span className="ml-0.5 text-[8px] opacity-60">K</span>
           </button>
         </div>
 
-        {/* Hàng 2: Nguyên tử/Nhóm chức + Sơ đồ phản ứng/Cơ chế/Polyme + Tùy chọn */}
-        <div className="flex flex-wrap items-center gap-1 border-t border-slate-200/80 pt-1">
-          {ATOM_LABELS.map((a) => {
-            const t: Tool = { kind: 'atom', label: a.label }
+        <div className={sepH} />
+
+        {/* Nhóm 3: Vòng & Khung không gian */}
+        <div className="grid grid-cols-2 gap-1">
+          {RING_TOOLS.map((r) => {
+            const t: Tool = { kind: 'ring', sides: r.sides, aromatic: r.aromatic, chair: r.chair, haworth: r.haworth }
             return (
-              <button key={a.text} title={a.key ? `${a.text} (${a.key})` : a.text} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
-                {a.text}
+              <button key={r.label} title={r.label} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
+                <span>{r.glyph}</span>
+                {r.key && <span className="ml-0.5 text-[8px] opacity-60">{r.key}</span>}
               </button>
             )
           })}
-          <input
-            value={customGroup}
-            onChange={(e) => setCustomGroup(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && applyCustomAtom()}
-            placeholder="Nhóm..."
-            title="Gõ nhóm chức tùy chọn rồi Enter (vd: SO3H)"
-            className="w-16 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[11px] outline-none focus:border-indigo-500"
-          />
+        </div>
 
-          <span className="h-4 w-px bg-slate-300" />
+        <div className={sepH} />
 
-          <button title="Đánh số mạch chính IUPAC (1, 2, 3...)" onClick={() => setTool({ kind: 'locant' })} className={toolBtn(tool.kind === 'locant')}>
-            <Hash size={12} />
-          </button>
+        {/* Nhóm 4: Phản ứng, Cơ chế, Ngoặc, Điện tích & Kéo cắt MS */}
+        <div className="grid grid-cols-2 gap-1">
           <button title="Đặt dấu +" onClick={() => setTool({ kind: 'plus' })} className={toolBtn(tool.kind === 'plus')}>
             +
           </button>
@@ -1666,61 +2209,71 @@ export default function OrganicCanvasOverlay() {
           <button title="Ngoặc TS [...]‡" onClick={() => setTool({ kind: 'bracket', bracketKind: 'ts' })} className={toolBtn(isSelected({ kind: 'bracket', bracketKind: 'ts' }))}>
             []‡
           </button>
-
-          {tool.kind === 'bracket' && tool.bracketKind === 'polymer' && (
-            <input value={polymerSub} onChange={(e) => setPolymerSub(e.target.value)} className="w-8 rounded border border-indigo-300 bg-white px-1 py-0.5 text-center font-serif text-[11px] italic outline-none" />
-          )}
-          {tool.kind === 'reaction' && (
-            <>
-              <input value={arrowAbove} onChange={(e) => setArrowAbove(e.target.value)} placeholder="Trên..." className="w-24 rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-[11px] outline-none" />
-              <input value={arrowBelow} onChange={(e) => setArrowBelow(e.target.value)} placeholder="Dưới..." className="w-20 rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-[11px] outline-none" />
-            </>
-          )}
-
-          <div className="ml-auto flex items-center gap-1">
-            <button title="Tô màu dị tố" onClick={() => setColorByElement((v) => !v)} className={toolBtn(colorByElement)}>
-              Màu
-            </button>
-            <button title="Điện tích vòng tròn ⊕/⊖" onClick={() => setCircledCharge((v) => !v)} className={toolBtn(circledCharge)}>
-              ⊕
-            </button>
-            <button title="Hiện CH₃ đầu mạch" onClick={() => setShowTerminalMethyl((v) => !v)} className={toolBtn(showTerminalMethyl)}>
-              CH₃
-            </button>
-          </div>
+          <button title="Kéo cắt mảnh phổ khối MS (tính m/z từng mảnh)" onClick={() => setTool({ kind: 'scissors' })} className={toolBtn(tool.kind === 'scissors')}>
+            <Scissors size={12} />
+          </button>
+          <button title="Đánh số mạch chính IUPAC (1, 2, 3...)" onClick={() => setTool({ kind: 'locant' })} className={toolBtn(tool.kind === 'locant')}>
+            <Hash size={12} />
+          </button>
+          <button title="Tăng điện tích (+)" onClick={() => setTool({ kind: 'charge', delta: 1 })} className={toolBtn(isSelected({ kind: 'charge', delta: 1 }))}>
+            ⊕
+          </button>
+          <button title="Giảm điện tích (−)" onClick={() => setTool({ kind: 'charge', delta: -1 })} className={toolBtn(isSelected({ kind: 'charge', delta: -1 }))}>
+            ⊖
+          </button>
+          <button title="Gốc tự do • / Cặp e : (.)" onClick={() => setTool({ kind: 'electrons' })} className={`col-span-2 ${toolBtn(tool.kind === 'electrons')}`}>
+            • / :
+          </button>
         </div>
 
-        {/* Popover bảng phím tắt */}
-        {showShortcuts && (
-          <div className="absolute right-2 top-full z-50 mt-1 w-96 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-2xl">
-            <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1">
-              <span className="font-semibold text-slate-800">Phím tắt vẽ hữu cơ (Alt+O mở/đóng)</span>
-              <button onClick={() => setShowShortcuts(false)} className="rounded p-0.5 hover:bg-slate-100">
-                <X size={14} />
+        <div className={sepH} />
+
+        {/* Nhóm 5: Nguyên tử & Nhóm chức phổ biến */}
+        <div className="grid grid-cols-2 gap-1">
+          {ATOM_LABELS.map((a) => {
+            const t: Tool = { kind: 'atom', label: a.label }
+            return (
+              <button key={a.text} title={a.key ? `${a.text} (${a.key})` : a.text} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
+                {a.text}
               </button>
-            </div>
-            <div className="space-y-1 font-mono text-[11px] text-slate-600">
-              <div><strong>Hover Đỉnh (đổi nhãn):</strong> C (ẩn) · O (OH↔O) · N (NH₂↔N) · H, F, L(Cl), B(Br), I, S, P, A(COOH), M(CH₃) · +/- · . (•/:)</div>
-              <div><strong>Hover Đỉnh (mọc nhánh):</strong> 1 (-C) · 2 (-COCH₃) · 3 (-Et) · 4/5/6 (vòng 4/5/6) · 7/R (-Ph) · 9 (-COOH)</div>
-              <div><strong>Hover Cạnh:</strong> 1 (đơn) · 2 (đôi) · 3 (ba, duỗi 180°) · W (nêm) · D (đứt)</div>
-              <div><strong>Không hover (đổi tool):</strong> 1/2/3/W/D (liên kết) · K (mạch zigzag) · 4/5/6/R/7 (vòng · click cạnh ghép chung cạnh)</div>
-              <div><strong>Chỉnh sửa:</strong> Space / V (chọn/kéo · double-click chọn cả phân tử · kéo đỉnh trùng đỉnh để gộp) · Ctrl+A/C/V/D · E (tẩy) · Del · Ctrl+Z/Y · Ctrl+Enter/Esc (chốt xuống bảng)</div>
-            </div>
-          </div>
-        )}
+            )
+          })}
+        </div>
+        <input
+          value={customGroup}
+          onChange={(e) => setCustomGroup(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && applyCustomAtom()}
+          placeholder="Nhóm..."
+          title="Gõ nhóm chức tùy chọn rồi Enter (vd: SO3H, Boc)"
+          className={`mt-0.5 w-full rounded border px-1.5 py-0.5 text-center text-[10px] outline-none focus:border-indigo-500 ${
+            isDark ? 'border-slate-700 bg-slate-800 text-slate-100 placeholder:text-slate-400' : 'border-slate-300 bg-white text-slate-800'
+          }`}
+        />
       </div>
 
-      {/* Thanh trạng thái mini phía dưới (tự nâng lên khi ở Teach Mode để không đè FloatingDock) */}
+      {/* 3. Thanh trạng thái mỏng phía dưới (Status Bar — tự nâng lên khi ở Teach Mode) */}
       <div
-        className={`pointer-events-auto absolute left-1/2 z-50 flex max-w-[95%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-slate-200/90 bg-white/94 px-3 py-1.5 shadow-xl backdrop-blur-md ${
+        className={`pointer-events-auto absolute left-1/2 z-50 flex max-w-[95%] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border px-3 py-1.5 shadow-xl backdrop-blur-md ${dockSurface} ${
           mode === 'teach' ? 'bottom-16' : 'bottom-3'
         }`}
       >
         {formulaInfo ? (
           <div className="flex items-center gap-2 text-xs">
-            <span className="font-semibold text-indigo-700">{formulaInfo.formulaUnicode}</span>
-            <span className="text-slate-600">
-              M = <strong className="text-slate-800">{formulaInfo.mw.toFixed(2)}</strong>
+            <span className={`font-semibold ${isDark ? 'text-indigo-300' : 'text-indigo-700'}`}>{formulaInfo.formulaUnicode}</span>
+            <span
+              className={isDark ? 'text-slate-300' : 'text-slate-600'}
+              title={
+                molProps
+                  ? `Exact Mass: ${molProps.exactMass.toFixed(4)} Da\nĐộ bất bão hòa Δ = ${molProps.dbe}\nThành phần %: ${molProps.elementalAnalysis}`
+                  : undefined
+              }
+            >
+              M = <strong className={isDark ? 'text-white' : 'text-slate-800'}>{formulaInfo.mw.toFixed(2)}</strong>
+              {molProps && (
+                <span className={`hidden text-[11px] lg:inline ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                  {' '}· EM {molProps.exactMass.toFixed(2)} · Δ={molProps.dbe}
+                </span>
+              )}
             </span>
             {valenceErrors.size > 0 && (
               <span title={[...valenceErrors.values()].join('\n')} className="inline-flex items-center gap-1 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-medium text-red-700">
@@ -1728,18 +2281,18 @@ export default function OrganicCanvasOverlay() {
               </span>
             )}
             {activeCompound ? (
-              <span className="hidden max-w-xs truncate text-slate-600 md:inline">
-                · <strong className="text-slate-800">{activeCompound.commonName}</strong> ({activeCompound.iupac})
+              <span className={`hidden max-w-xs truncate md:inline ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                · <strong className={isDark ? 'text-white' : 'text-slate-800'}>{activeCompound.commonName}</strong> ({activeCompound.iupac})
               </span>
             ) : matchedByFormula.length > 1 ? (
-              <span className="hidden max-w-xs truncate text-slate-600 md:inline">
+              <span className={`hidden max-w-xs truncate md:inline ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                 · {matchedByFormula.map((m) => m.commonName).join(' / ')}
               </span>
             ) : null}
           </div>
         ) : (
-          <span className="text-xs text-slate-500">
-            Vẽ trực tiếp trên bảng · Bấm <strong>Chốt xuống bảng</strong> (hoặc <strong>Ctrl+Enter</strong> / <strong>Esc</strong>) để dán đúng vị trí
+          <span className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-500'}`}>
+            Vẽ trực tiếp trên bảng · Bấm <strong>Chốt xuống bảng</strong> (<strong>Ctrl+Enter</strong> / <strong>Esc</strong>) để dán đúng vị trí
           </span>
         )}
 
@@ -1748,25 +2301,20 @@ export default function OrganicCanvasOverlay() {
             <button
               onClick={() => commit(savedList[savedList.length - 1].graph)}
               title="Mở lại cấu trúc hữu cơ vừa chèn gần nhất trên trang này để chỉnh sửa"
-              className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100"
+              className={`flex items-center gap-1 text-[11px] ${actionBtn}`}
             >
               <History size={12} /> Sửa gần nhất ({savedList.length})
             </button>
           )}
           {formulaInfo && (
-            <>
-              <button onClick={handleCopySmiles} className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100">
-                {smilesCopied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />} SMILES
-              </button>
-              <button onClick={handleInsertFormulaText} className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-700 hover:bg-slate-100">
-                {formulaInserted ? <Check size={12} className="text-emerald-600" /> : <Type size={12} />} CTPT & M
-              </button>
-            </>
+            <button onClick={handleInsertFormulaText} className={`flex items-center gap-1 text-[11px] ${actionBtn}`}>
+              {formulaInserted ? <Check size={12} className="text-emerald-500" /> : <Type size={12} />} CTPT & M
+            </button>
           )}
           <button
             onClick={closeWidget}
             title="Hủy nháp và quay lại bảng viết tay"
-            className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+            className={`flex items-center gap-1 text-[11px] ${actionBtn}`}
           >
             <X size={12} /> Hủy
           </button>

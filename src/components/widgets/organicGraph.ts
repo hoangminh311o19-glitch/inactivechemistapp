@@ -82,6 +82,8 @@ export interface OrgRenderOptions {
   isDark?: boolean
   /** Hệ số phóng kích thước ảnh xuất (mặc định 1.6 cho modal; đặt 1 để khớp 1:1 tọa độ thực trên overlay) */
   exportScale?: number
+  /** Nhãn bổ sung (lập thể R/S/E/Z, đánh số hợp chất 1, 2, 3...) chèn thêm vào SVG xuất */
+  extraLabels?: { x: number; y: number; text: string; italic?: boolean; bold?: boolean; fontSize?: number }[]
 }
 
 /**
@@ -151,35 +153,92 @@ export function findNearestBond(graph: OrgGraph, x: number, y: number, radius = 
   return best
 }
 
-/** Tìm góc tự nhiên (bội số 30°, ưu tiên 120°) để nối tiếp một liên kết mới từ nguyên tử đã có. */
-export function nextBondAngle(graph: OrgGraph, atom: OrgAtom): number {
+/** Chuẩn hóa góc về khoảng [0, 2π). */
+function normAngle(a: number): number {
+  const tau = Math.PI * 2
+  return ((a % tau) + tau) % tau
+}
+
+/** Khoảng cách góc nhỏ nhất giữa 2 góc (rad, trong [0, π]). */
+function angleDiff(a: number, b: number): number {
+  const d = Math.abs(normAngle(a) - normAngle(b))
+  return d > Math.PI ? Math.PI * 2 - d : d
+}
+
+/**
+ * Góc phân giác của khe góc rộng nhất giữa các liên kết đang có quanh `atom`
+ * (đúng thuật toán `editing::open_angle` của ReShiki).
+ * Với 1 hàng xóm ở góc θ -> trả về θ + π (hướng thẳng đối diện).
+ */
+export function openGapAngle(graph: OrgGraph, atom: OrgAtom): number {
   const map = new Map(graph.atoms.map((a) => [a.id, a]))
   const angles: number[] = []
   for (const b of graph.bonds) {
+    if (b.type === 'hbond' || b.type === 'partial') continue
     const otherId = b.from === atom.id ? b.to : b.to === atom.id ? b.from : null
     if (!otherId) continue
     const other = map.get(otherId)
-    if (other) angles.push(Math.atan2(other.y - atom.y, other.x - atom.x))
+    if (other && dist(atom.x, atom.y, other.x, other.y) > 0.5) {
+      angles.push(normAngle(Math.atan2(other.y - atom.y, other.x - atom.x)))
+    }
   }
-  if (angles.length === 0) return -Math.PI / 6 // -30° (zigzag chuẩn)
+  if (angles.length === 0) return -Math.PI / 6
+  if (angles.length === 1) return normAngle(angles[0] + Math.PI)
+  angles.sort((a, b) => a - b)
+  let bestMid = angles[0] + Math.PI
+  let bestGap = -1
+  for (let i = 0; i < angles.length; i++) {
+    const start = angles[i]
+    const end = i + 1 < angles.length ? angles[i + 1] : angles[0] + Math.PI * 2
+    const gap = end - start
+    if (gap > bestGap) {
+      bestGap = gap
+      bestMid = start + gap / 2
+    }
+  }
+  return normAngle(bestMid)
+}
 
-  // Thử 12 hướng bội số 30°, chọn hướng cách xa nhất các liên kết đang có
-  let bestAngle = -Math.PI / 6
-  let bestMinSep = -1
-  for (let k = 0; k < 12; k++) {
-    const cand = ((k * 30 - 30) * Math.PI) / 180
-    let minSep = Math.PI
-    for (const a of angles) {
-      let diff = Math.abs(cand - a) % (2 * Math.PI)
-      if (diff > Math.PI) diff = 2 * Math.PI - diff
-      if (diff < minSep) minSep = diff
-    }
-    if (minSep > bestMinSep + 0.01) {
-      bestMinSep = minSep
-      bestAngle = cand
+/**
+ * Tìm góc mọc liên kết mới chuẩn ReShiki (`editing::bond_extension_at_length`):
+ * - 0 hàng xóm: -30° (mở đầu mạch zigzag).
+ * - 1 hàng xóm (R): chọn `incoming ± 60°` (tạo góc 120° với R-C), ưu tiên hướng tiếp nối mạch zigzag tự nhiên.
+ * - ≥2 hàng xóm: phân giác khe góc rộng nhất (`openGapAngle`), luôn hướng ra ngoài vòng/góc tù.
+ */
+export function nextBondAngle(graph: OrgGraph, atom: OrgAtom): number {
+  const map = new Map(graph.atoms.map((a) => [a.id, a]))
+  const neighbors: { id: string; atom: OrgAtom }[] = []
+  for (const b of graph.bonds) {
+    if (b.type === 'hbond' || b.type === 'partial') continue
+    const otherId = b.from === atom.id ? b.to : b.to === atom.id ? b.from : null
+    if (!otherId) continue
+    const other = map.get(otherId)
+    if (other && dist(atom.x, atom.y, other.x, other.y) > 0.5) {
+      neighbors.push({ id: otherId, atom: other })
     }
   }
-  return bestAngle
+  if (neighbors.length === 0) return -Math.PI / 6
+  if (neighbors.length === 1) {
+    const nb = neighbors[0]
+    const incoming = Math.atan2(atom.y - nb.atom.y, atom.x - nb.atom.x)
+    // Tìm tiền bối của hàng xóm để tiếp nối zigzag luân phiên
+    const prevs: OrgAtom[] = []
+    for (const b of graph.bonds) {
+      if (b.type === 'hbond' || b.type === 'partial') continue
+      const oid = b.from === nb.id ? b.to : b.to === nb.id ? b.from : null
+      if (!oid || oid === atom.id) continue
+      const oa = map.get(oid)
+      if (oa) prevs.push(oa)
+    }
+    const preferred =
+      prevs.length === 1
+        ? Math.atan2(nb.atom.y - prevs[0].y, nb.atom.x - prevs[0].x)
+        : Math.round(incoming / Math.PI) * Math.PI
+    const c1 = incoming + Math.PI / 3
+    const c2 = incoming - Math.PI / 3
+    return angleDiff(c1, preferred) <= angleDiff(c2, preferred) + 1e-4 ? c1 : c2
+  }
+  return openGapAngle(graph, atom)
 }
 
 /** Bắt góc bội số 30° chuẩn `BOND_LEN`; khi giữ Shift (`fine=true`) bắt góc 15° theo độ dài kéo tự do. */
@@ -445,13 +504,6 @@ export function addChainPoints(
   return next
 }
 
-export function deleteAtom(graph: OrgGraph, atomId: string): OrgGraph {
-  return {
-    atoms: graph.atoms.filter((a) => a.id !== atomId),
-    bonds: graph.bonds.filter((b) => b.from !== atomId && b.to !== atomId),
-  }
-}
-
 export type SubstituentKind =
   | 'methyl'
   | 'acetyl'
@@ -462,87 +514,291 @@ export type SubstituentKind =
   | 'phenyl'
   | 'carboxyl'
 
+/** Kiểm tra đỉnh có nằm trong vòng thơm (có ít nhất 1 liên kết đôi trong vòng 3–8 cạnh) hay không. */
+function isAtomInAromaticRing(graph: OrgGraph, atomId: string): boolean {
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+  for (const b of graph.bonds) {
+    if (b.type !== 'double' || (b.from !== atomId && b.to !== atomId)) continue
+    const a1 = atomMap.get(b.from)
+    const a2 = atomMap.get(b.to)
+    if (!a1 || !a2) continue
+    const dx = a2.x - a1.x
+    const dy = a2.y - a1.y
+    const len = Math.hypot(dx, dy) || 1
+    if (ringInteriorSide(graph, b, -dy / len, dx / len) !== 0) return true
+  }
+  return false
+}
+
+/** Tính danh sách `count` góc rẽ nhánh đối xứng quanh hướng mở rộng nhất (đúng `branch_angles` của ReShiki). */
+function branchAngles(graph: OrgGraph, atom: OrgAtom, count: 2 | 3): number[] {
+  const base = openGapAngle(graph, atom)
+  const deg = graph.bonds.filter((b) => b.type !== 'hbond' && b.type !== 'partial' && (b.from === atom.id || b.to === atom.id)).length
+  if (count === 2) {
+    const spread = deg >= 2 ? Math.PI / 6 : Math.PI / 3
+    return [base - spread, base + spread]
+  }
+  if (deg === 1) return [base - Math.PI / 2, base, base + Math.PI / 2]
+  return [base, base + (2 * Math.PI) / 3, base - (2 * Math.PI) / 3]
+}
+
 /**
- * Học từ ReShiki (`hotkeys.rs`): khi hover đỉnh và bấm phím số (1, 2, 3, 4, 5, 6, 7/R, 9),
- * tự động mọc nhánh/nhóm thế thật (atoms & bonds) theo hướng thoáng nhất 120°, không đè liên kết cũ.
+ * Thực thi phím tắt ngữ cảnh ReShiki (`hotkeys.rs`) trực tiếp lên 1 nguyên tử đang hover.
+ * Trả về `OrgGraph` mới nếu phím được xử lý, hoặc `null` nếu phím không thuộc nhóm thao tác trên nguyên tử.
+ *
+ * Quy tắc nhất quán kiểu ReShiki:
+ * - Phím `2` (Acetyl / Ketone):
+ *   + Đỉnh C đầu mạch (`order <= 1`, không thơm) -> biến CHÍNH đỉnh đó thành `C(=O)CH₃` (Ethane -> Acetone C₃H₆O).
+ *   + Đỉnh C bậc 2 (`order === 2`, không thơm) -> gắn `=O` thành Ketone `R-CO-R'`.
+ *   + Đỉnh vòng thơm / bậc cao / dị tố -> mọc nhánh `-C(=O)CH₃` ra ngoài (Benzene -> Acetophenone C₈H₈O).
+ * - Phím `A` (Carboxyl `-COOH`): tương tự — C đầu mạch -> biến chính nó thành `C(=O)OH` (Ethane -> Axit axetic); vòng thơm -> mọc `-C(=O)OH` (Benzene -> Axit benzoic).
+ * - Phím `9` (Dimethyl/Isopropyl) & `K` (tert-Butyl): đầu mạch gắn trực tiếp lên chính đỉnh C; vòng/đỉnh đông -> mọc C trung tâm trước.
+ * - Phím nhóm chức (`N`→NO₂, `O`→OCH₃, `E`→COOCH₃, `F`→CF₃, `e`→C₂H₅, `m`→CH₃, `M`→MgBr, `Z`→N₃, `y`→CHO):
+ *   đầu mạch (`deg <= 1`) thay nhãn đỉnh; đỉnh trong mạch/vòng (`deg > 1`) mọc liên kết mới + gắn nhóm.
  */
-export function sproutSubstituent(graph: OrgGraph, atomId: string, kind: SubstituentKind): OrgGraph {
+export function applyReShikiAtomHotkey(graph: OrgGraph, atomId: string, key: string): OrgGraph | null {
   const atom = graph.atoms.find((a) => a.id === atomId)
-  if (!atom) return graph
+  if (!atom) return null
 
-  const baseAng = nextBondAngle(graph, atom)
-  const nextAtoms = [...graph.atoms]
+  const covBonds = graph.bonds.filter(
+    (b) => b.type !== 'hbond' && b.type !== 'partial' && (b.from === atomId || b.to === atomId),
+  )
+  const degree = covBonds.length
+  const orderSum = covBonds.reduce((s, b) => s + bondOrder(b.type), 0)
+  const isCarbon = !atom.label.trim() || atom.label === 'C' || atom.label === 'CH₃' || atom.label === 'H₃C'
+  const aromatic = isAtomInAromaticRing(graph, atomId)
+
+  // 1. Phím nguyên tố đơn (nhạy chữ hoa/thường theo ReShiki `atom_label`)
+  const elemMap: Record<string, string> = {
+    b: 'Br',
+    B: 'B',
+    c: '',
+    C: 'Cl',
+    l: 'Cl',
+    f: 'F',
+    h: 'H',
+    d: 'D',
+    i: 'I',
+    L: 'Li',
+    p: 'P',
+    s: 'S',
+    S: 'Si',
+    r: 'R',
+    x: 'X',
+  }
+  if (key === 'o' || key === 'q') {
+    const nextLbl = atom.label === 'OH' || atom.label === 'HO' ? 'O' : 'OH'
+    return { ...graph, atoms: graph.atoms.map((a) => (a.id === atomId ? { ...a, label: nextLbl } : a)) }
+  }
+  if (key === 'n' || key === 'w') {
+    const nextLbl = atom.label === 'NH₂' || atom.label === 'H₂N' ? 'N' : 'NH₂'
+    return { ...graph, atoms: graph.atoms.map((a) => (a.id === atomId ? { ...a, label: nextLbl } : a)) }
+  }
+  if (key in elemMap) {
+    return { ...graph, atoms: graph.atoms.map((a) => (a.id === atomId ? { ...a, label: elemMap[key] } : a)) }
+  }
+
+  // Helper thêm đỉnh và nối liên kết
+  const nextAtoms = graph.atoms.map((a) => ({ ...a }))
   let next: OrgGraph = { ...graph, atoms: nextAtoms, bonds: [...graph.bonds] }
-
-  const addPt = (x: number, y: number, label = '', snap = true): string => {
-    const rx = Math.round(x)
-    const ry = Math.round(y)
+  const getA = (id: string) => nextAtoms.find((a) => a.id === id)!
+  const sproutFrom = (fromId: string, label: string, type: BondType, customAngle?: number, snap = false): string => {
+    const src = getA(fromId)
+    if (src.label === 'CH₃' || src.label === 'H₃C') src.label = ''
+    const ang = customAngle ?? nextBondAngle(next, src)
+    const rx = Math.round(src.x + Math.cos(ang) * BOND_LEN)
+    const ry = Math.round(src.y + Math.sin(ang) * BOND_LEN)
     if (snap) {
-      const hit = nextAtoms.find((a) => a.id !== atomId && dist(a.x, a.y, rx, ry) < 10)
-      if (hit) return hit.id
+      const hit = nextAtoms.find((a) => a.id !== fromId && dist(a.x, a.y, rx, ry) < 10)
+      if (hit) {
+        next = addOrUpdateBond(next, fromId, hit.id, type)
+        return hit.id
+      }
     }
     const id = uid()
     nextAtoms.push({ id, x: rx, y: ry, label })
+    next = addOrUpdateBond(next, fromId, id, type)
     return id
   }
 
-  const c1x = atom.x + Math.cos(baseAng) * BOND_LEN
-  const c1y = atom.y + Math.sin(baseAng) * BOND_LEN
-
-  if (kind === 'methyl') {
-    const c1 = addPt(c1x, c1y, '')
-    return addOrUpdateBond(next, atomId, c1, 'single')
+  // 2. Phím nhóm chức viết tắt (ReShiki `Mode::Group`: deg <= 1 thay trực tiếp; deg > 1 mọc nhánh)
+  const groupMap: Record<string, string> = {
+    e: 'C₂H₅',
+    E: 'COOCH₃',
+    F: 'CF₃',
+    m: 'CH₃',
+    M: 'MgBr',
+    Z: 'N₃',
+    N: 'NO₂',
+    O: 'OCH₃',
+    y: 'CHO',
+  }
+  if (key in groupMap) {
+    const lbl = groupMap[key]
+    if (degree <= 1) {
+      return { ...graph, atoms: graph.atoms.map((a) => (a.id === atomId ? { ...a, label: lbl } : a)) }
+    }
+    sproutFrom(atomId, lbl, 'single')
+    return next
   }
 
-  if (kind === 'ethyl') {
-    const c1 = addPt(c1x, c1y, '', false)
-    next = addOrUpdateBond(next, atomId, c1, 'single')
-    // Chọn hướng bẻ +60° hay -60° sao cho xa các nguyên tử có sẵn hơn
-    const pPlus = { x: c1x + Math.cos(baseAng + Math.PI / 3) * BOND_LEN, y: c1y + Math.sin(baseAng + Math.PI / 3) * BOND_LEN }
-    const pMinus = { x: c1x + Math.cos(baseAng - Math.PI / 3) * BOND_LEN, y: c1y + Math.sin(baseAng - Math.PI / 3) * BOND_LEN }
-    const minD = (p: { x: number; y: number }) =>
-      Math.min(...graph.atoms.map((a) => dist(a.x, a.y, p.x, p.y)))
-    const chosen = minD(pPlus) >= minD(pMinus) ? pPlus : pMinus
-    const c2 = addPt(chosen.x, chosen.y, '')
-    return addOrUpdateBond(next, c1, c2, 'single')
+  // 3. Phím `2` (Acetyl / Ketone — khớp 100% `hotkeys.rs:254-272`:
+  //    luôn mọc `-CH₃` trước theo hướng zigzag tiếp nối (`nextBondAngle`), rồi mới mọc `=O` vào khe đối diện 120° (`openGapAngle`)!)
+  if (key === '2') {
+    const crowded = !isCarbon || aromatic || orderSum > 2
+    let centerId = atomId
+    if (crowded) {
+      centerId = sproutFrom(atomId, '', 'single')
+    } else {
+      getA(atomId).label = ''
+    }
+    const centerOrder = next.bonds
+      .filter((b) => b.type !== 'hbond' && b.type !== 'partial' && (b.from === centerId || b.to === centerId))
+      .reduce((s, b) => s + bondOrder(b.type), 0)
+    if (centerOrder <= 1) {
+      // Dành góc zigzag tự nhiên cho nhóm -CH₃ trước, sau đó =O tự đặt vào góc 60° so với trục R->C (120° với cả R-C và C-CH₃)
+      sproutFrom(centerId, '', 'single')
+    }
+    sproutFrom(centerId, 'O', 'double')
+    return next
   }
 
-  if (kind === 'acetyl' || kind === 'carboxyl') {
-    const c1 = addPt(c1x, c1y, '', false)
-    next = addOrUpdateBond(next, atomId, c1, 'single')
-    const oAng = baseAng - Math.PI / 3
-    const rAng = baseAng + Math.PI / 3
-    const oId = addPt(c1x + Math.cos(oAng) * BOND_LEN, c1y + Math.sin(oAng) * BOND_LEN, 'O', false)
-    const rId = addPt(
-      c1x + Math.cos(rAng) * BOND_LEN,
-      c1y + Math.sin(rAng) * BOND_LEN,
-      kind === 'carboxyl' ? 'OH' : '',
-      false,
-    )
-    next = addOrUpdateBond(next, c1, oId, 'double')
-    return addOrUpdateBond(next, c1, rId, 'single')
+  // 4. Phím `A` (Carboxyl -COOH: mọc -OH theo hướng zigzag trước, rồi =O vào khe đối diện 120°)
+  if (key === 'A') {
+    const crowded = !isCarbon || aromatic || orderSum > 1
+    let centerId = atomId
+    if (crowded) {
+      centerId = sproutFrom(atomId, '', 'single')
+    } else {
+      getA(atomId).label = ''
+    }
+    sproutFrom(centerId, 'OH', 'single')
+    sproutFrom(centerId, 'O', 'double')
+    return next
   }
 
-  // Vòng thế (ring4, ring5, ring6, phenyl) nối qua 1 liên kết đơn hướng thẳng ra ngoài theo baseAng
-  const sides = kind === 'ring4' ? 4 : kind === 'ring5' ? 5 : 6
-  const aromatic = kind === 'phenyl'
-  const r = BOND_LEN / (2 * Math.sin(Math.PI / sides))
-  const rcx = c1x + Math.cos(baseAng) * r
-  const rcy = c1y + Math.sin(baseAng) * r
-  const startAng = baseAng + Math.PI
+  // 5. Phím `9` (Dimethyl/Isopropyl) & `K` (tert-Butyl) — đúng logic `hotkeys.rs:273-302`
+  if (key === '9' || key === 'K') {
+    const count = key === 'K' ? 3 : 2
+    const canAttachDirectly = isCarbon && !aromatic && (key === '9' ? orderSum <= 2 : orderSum <= 1)
+    let centerId = atomId
+    if (canAttachDirectly) {
+      getA(atomId).label = ''
+    } else {
+      centerId = sproutFrom(atomId, '', 'single')
+    }
+    for (const ang of branchAngles(next, getA(centerId), count)) {
+      sproutFrom(centerId, '', 'single', ang)
+    }
+    return next
+  }
 
-  const ringIds: string[] = []
-  for (let k = 0; k < sides; k++) {
-    const ang = startAng + (k * 2 * Math.PI) / sides
-    ringIds.push(addPt(rcx + Math.cos(ang) * r, rcy + Math.sin(ang) * r, '', false))
+  // 6. Phím `k` (Sulfone -SO₂- — đúng logic `hotkeys.rs:304-345`)
+  if (key === 'k') {
+    const replaceInPlace = isCarbon && !aromatic && orderSum <= 2 && covBonds.every((b) => b.type === 'single')
+    let centerId = atomId
+    if (replaceInPlace) {
+      getA(atomId).label = 'S'
+    } else {
+      centerId = sproutFrom(atomId, 'S', 'single')
+    }
+    const curDeg = next.bonds.filter((b) => b.from === centerId || b.to === centerId).length
+    if (curDeg < 2) sproutFrom(centerId, '', 'single')
+    for (const ang of branchAngles(next, getA(centerId), 2)) {
+      sproutFrom(centerId, 'O', 'double', ang)
+    }
+    return next
   }
-  next = addOrUpdateBond(next, atomId, ringIds[0], 'single')
-  for (let i = 0; i < sides; i++) {
-    const u = ringIds[i]
-    const v = ringIds[(i + 1) % sides]
-    next = addOrUpdateBond(next, u, v, aromatic && i % 2 === 0 ? 'double' : 'single')
+
+  // 7. Phím mọc liên kết trực tiếp từ đỉnh (`1`, `0`, `4`, `5`, `8`, `z`)
+  if (key === '1' || key === '0') {
+    sproutFrom(atomId, '', 'single', undefined, true)
+    return next
   }
-  return next
+  if (key === '4') {
+    sproutFrom(atomId, '', 'wedge')
+    return next
+  }
+  if (key === '5') {
+    sproutFrom(atomId, '', 'dash')
+    return next
+  }
+  if (key === '8') {
+    sproutFrom(atomId, '', 'double')
+    return next
+  }
+  if (key === 'z') {
+    const tipId = sproutFrom(atomId, '', 'triple')
+    const newBond = next.bonds.find((b) => (b.from === atomId && b.to === tipId) || (b.from === tipId && b.to === atomId))
+    return newBond ? straightenTripleBond(next, newBond.id) : next
+  }
+
+  // 8. Phím gắn vòng lên đỉnh (`3` / `a` / `P` -> Phenyl/Benzen, `6` -> vòng 6, `7` -> vòng 5, `u` -> vòng 4)
+  if (key === '3' || key === 'a' || key === 'P' || key === '6' || key === '7' || key === 'u') {
+    const sides = key === 'u' ? 4 : key === '7' ? 5 : 6
+    const isArom = key === '3' || key === 'a' || key === 'P'
+    // Đỉnh C đầu mạch/rời (orderSum <= 1) có thể làm luôn 1 đỉnh của vòng (share atom như ReShiki `ring_edit`),
+    // ngược lại (đỉnh trong vòng/bậc cao) nối qua 1 liên kết đơn ra ngoài!
+    const baseAng = nextBondAngle(next, getA(atomId))
+    const r = BOND_LEN / (2 * Math.sin(Math.PI / sides))
+    if (isCarbon && !aromatic && orderSum <= 1 && key !== 'P') {
+      getA(atomId).label = ''
+      const rcx = atom.x + Math.cos(baseAng) * r
+      const rcy = atom.y + Math.sin(baseAng) * r
+      const startAng = baseAng + Math.PI
+      const ringIds: string[] = [atomId]
+      for (let k = 1; k < sides; k++) {
+        const ang = startAng + (k * 2 * Math.PI) / sides
+        const id = uid()
+        nextAtoms.push({ id, x: Math.round(rcx + Math.cos(ang) * r), y: Math.round(rcy + Math.sin(ang) * r), label: '' })
+        ringIds.push(id)
+      }
+      for (let i = 0; i < sides; i++) {
+        next = addOrUpdateBond(next, ringIds[i], ringIds[(i + 1) % sides], isArom && i % 2 === 0 ? 'double' : 'single')
+      }
+      return next
+    }
+    // Gắn vòng thế qua 1 liên kết đơn hướng thẳng ra ngoài
+    const c1x = atom.x + Math.cos(baseAng) * BOND_LEN
+    const c1y = atom.y + Math.sin(baseAng) * BOND_LEN
+    const rcx = c1x + Math.cos(baseAng) * r
+    const rcy = c1y + Math.sin(baseAng) * r
+    const startAng = baseAng + Math.PI
+    const ringIds: string[] = []
+    for (let k = 0; k < sides; k++) {
+      const ang = startAng + (k * 2 * Math.PI) / sides
+      const id = uid()
+      nextAtoms.push({ id, x: Math.round(rcx + Math.cos(ang) * r), y: Math.round(rcy + Math.sin(ang) * r), label: '' })
+      ringIds.push(id)
+    }
+    next = addOrUpdateBond(next, atomId, ringIds[0], 'single')
+    for (let i = 0; i < sides; i++) {
+      next = addOrUpdateBond(next, ringIds[i], ringIds[(i + 1) % sides], isArom && i % 2 === 0 ? 'double' : 'single')
+    }
+    return next
+  }
+
+  return null
+}
+
+/** Xóa 1 nguyên tử và toàn bộ liên kết nối với nó. */
+export function deleteAtom(graph: OrgGraph, id: string): OrgGraph {
+  return deleteAtoms(graph, new Set([id]))
+}
+
+/** Giữ lại hàm tiện ích `sproutSubstituent` để tương thích ngược. */
+export function sproutSubstituent(graph: OrgGraph, atomId: string, kind: SubstituentKind): OrgGraph {
+  const map: Record<SubstituentKind, string> = {
+    methyl: '1',
+    acetyl: '2',
+    ethyl: 'e',
+    ring4: 'u',
+    ring5: '7',
+    ring6: '6',
+    phenyl: 'P',
+    carboxyl: 'A',
+  }
+  return applyReShikiAtomHotkey(graph, atomId, map[kind]) ?? graph
 }
 
 /** Nhân đôi nhóm nguyên tử chọn (hoặc toàn bộ phân tử) dịch chuyển (dx, dy) — dùng cho Ctrl+C / Ctrl+V / Ctrl+D. */
@@ -1399,6 +1655,12 @@ export function exportOrganicSvg(
     minY = Math.min(minY, ca.y1 - 24, ca.y2 - 24)
     maxY = Math.max(maxY, ca.y1 + 24, ca.y2 + 24)
   }
+  for (const ex of opts?.extraLabels ?? []) {
+    minX = Math.min(minX, ex.x - 18)
+    maxX = Math.max(maxX, ex.x + 18)
+    minY = Math.min(minY, ex.y - 14)
+    maxY = Math.max(maxY, ex.y + 8)
+  }
 
   const pad = 12
   const vx = Math.floor(minX - pad)
@@ -1546,6 +1808,16 @@ export function exportOrganicSvg(
     } else {
       parts.push(`<polygon fill="${color}" stroke="none" points="${g.head}"/>`)
     }
+  }
+
+  // Nhãn lập thể (R)/(S)/(E)/(Z) & đánh số hợp chất 1, 2, 3...
+  for (const ex of opts?.extraLabels ?? []) {
+    const fs = ex.fontSize ?? 14
+    const fi = ex.italic ? ' font-style="italic"' : ''
+    const fw = ex.bold ? ' font-weight="700"' : ''
+    parts.push(
+      `<text x="${ex.x.toFixed(1)}" y="${ex.y.toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${fs}"${fi}${fw} fill="${color}" stroke="none">${escapeXml(ex.text)}</text>`,
+    )
   }
 
   const svg =
