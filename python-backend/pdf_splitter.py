@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from config import BackendConfig
+from config import BackendConfig, safe_parse_llm_json
 from ocr_prompts import ANSWER_EXTRACT_PROMPT
 
 QUESTION_RE = re.compile(r"^\s*(Câu|Bài)\s+(\d+)\s*[\.:]", re.IGNORECASE)
@@ -182,7 +182,7 @@ def extract_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> d
         config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
     )
     raw = (resp.text or "{}").strip()
-    data = json.loads(raw)
+    data = safe_parse_llm_json(raw)
     return {
         "mcq": data.get("mcq") or [],
         "true_false": data.get("true_false") or [],

@@ -18,7 +18,7 @@ from typing import Any
 # Không để bất kỳ warning nào từ thư viện lọt sang stdout (stdout chỉ dành duy nhất cho JSON)
 warnings.filterwarnings("ignore")
 
-from config import BackendConfig, load_config
+from config import BackendConfig, load_config, safe_parse_llm_json
 from ocr_prompts import OCR_SYSTEM_PROMPT
 
 
@@ -107,7 +107,7 @@ def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict
             config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
         )
         raw = (resp.text or "{}").strip()
-        data = json.loads(raw)
+        data = safe_parse_llm_json(raw)
         for blk in data.get("blocks") or []:
             if blk.get("type") == "figure" and "page_index" not in blk:
                 blk["page_index"] = p_idx

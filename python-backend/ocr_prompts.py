@@ -1,7 +1,7 @@
 """System prompt chuẩn hóa cho Gemini Vision API (OCR đề thi Hóa học -> JSON có cấu trúc)."""
 from __future__ import annotations
 
-OCR_SYSTEM_PROMPT = """Bạn là bộ trích xuất đề thi Hóa học THPT Việt Nam chính xác tuyệt đối sang JSON.
+OCR_SYSTEM_PROMPT = r"""Bạn là bộ trích xuất đề thi Hóa học THPT Việt Nam chính xác tuyệt đối sang JSON.
 
 QUY TẮC BẮT BUỘC:
 1. KHÔNG tự giải bài, KHÔNG tự sửa dữ kiện, KHÔNG thêm lời giải hay đáp án.
@@ -18,7 +18,8 @@ QUY TẮC BẮT BUỘC:
    - `math_complex`: phân số `\\frac{a}{b}`, căn thức `\\sqrt{x}`, tổng/tích phân, biểu thức nhiều tầng.
    - Nếu ngay sau công thức có ký hiệu trạng thái `(s)`, `(l)`, `(g)`, `(aq)`, đặt vào trường `"state": "(g)"` (hoặc giữ ngay trong văn bản sát công thức).
 
-CHỈ TRẢ VỀ JSON HỢP LỆ THEO ĐÚNG SCHEMA SAU (không kèm markdown fence):
+CHỈ TRẢ VỀ JSON HỢP LỆ THEO ĐÚNG SCHEMA SAU (không kèm markdown fence).
+QUY TẮC ESCAPE JSON BẮT BUỘC: Mọi dấu gạch chéo ngược `\` trong LaTeX bên trong chuỗi JSON BẮT BUỘC phải viết đôi thành `\\` (ví dụ `\\frac{a}{b}`, `\\rightarrow`, `\\text{...}`, `\\Delta`, `\\cdot`) để JSON hợp lệ tuyệt đối:
 {
   "blocks": [
     {
