@@ -394,6 +394,220 @@ app.whenReady().then(() => {
     return shell.openPath(filePath)
   })
 
+  // ==================== THƯ VIỆN DỤNG CỤ THÍ NGHIỆM (RESHIKI FOLDER & CHEMDRAW .CTP) ====================
+  interface StoredLabwareEntry {
+    id: string
+    name: string
+    category: string
+    fileName: string
+    mimeType: string
+    width: number
+    height: number
+  }
+
+  const labwareRoot = path.join(app.getPath('userData'), 'labware')
+  const getPackDir = (pack: 'reshiki' | 'chemdraw') => {
+    const dir = path.join(labwareRoot, pack)
+    fs.mkdirSync(dir, { recursive: true })
+    return dir
+  }
+
+  const readManifest = (pack: 'reshiki' | 'chemdraw'): StoredLabwareEntry[] => {
+    const mf = path.join(getPackDir(pack), 'manifest.json')
+    if (!fs.existsSync(mf)) return []
+    try {
+      const parsed = JSON.parse(fs.readFileSync(mf, 'utf8'))
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+
+  const writeManifest = (pack: 'reshiki' | 'chemdraw', entries: StoredLabwareEntry[]) => {
+    const mf = path.join(getPackDir(pack), 'manifest.json')
+    fs.writeFileSync(mf, JSON.stringify(entries, null, 2), 'utf8')
+  }
+
+  const hydrateManifest = (pack: 'reshiki' | 'chemdraw') => {
+    const dir = getPackDir(pack)
+    const entries = readManifest(pack)
+    const out: (StoredLabwareEntry & { dataURL: string })[] = []
+    for (const e of entries) {
+      const fp = path.join(dir, e.fileName)
+      if (!fs.existsSync(fp)) continue
+      try {
+        const buf = fs.readFileSync(fp)
+        out.push({
+          ...e,
+          dataURL: `data:${e.mimeType};base64,${buf.toString('base64')}`,
+        })
+      } catch {
+        // Bỏ qua file lỗi
+      }
+    }
+    return out
+  }
+
+  ipcMain.handle('labware:list', async () => ({
+    reshiki: hydrateManifest('reshiki'),
+    chemdraw: hydrateManifest('chemdraw'),
+  }))
+
+  ipcMain.handle('labware:import-reshiki-folder', async () => {
+    const picked = await dialog.showOpenDialog({
+      title: 'Chọn thư mục chứa dụng cụ thí nghiệm ReShiki (.svg / .png)',
+      properties: ['openDirectory'],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+
+    const rootDir = picked.filePaths[0]
+    const destDir = getPackDir('reshiki')
+    const entries = readManifest('reshiki')
+    let added = 0
+
+    const scan = (dir: string, relCategory: string) => {
+      for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, dirent.name)
+        if (dirent.isDirectory()) {
+          scan(full, dirent.name)
+          continue
+        }
+        const ext = path.extname(dirent.name).toLowerCase()
+        if (ext !== '.svg' && ext !== '.png') continue
+        const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+        const destName = `${id}${ext}`
+        fs.copyFileSync(full, path.join(destDir, destName))
+        entries.push({
+          id,
+          name: path.basename(dirent.name, ext),
+          category: relCategory || 'Chung',
+          fileName: destName,
+          mimeType: ext === '.svg' ? 'image/svg+xml' : 'image/png',
+          width: 150,
+          height: 150,
+        })
+        added++
+      }
+    }
+
+    scan(rootDir, path.basename(rootDir))
+    writeManifest('reshiki', entries)
+    return { canceled: false, added, items: hydrateManifest('reshiki') }
+  })
+
+  ipcMain.handle('labware:import-chemdraw-ctp', async () => {
+    const picked = await dialog.showOpenDialog({
+      title: 'Chọn file Template ChemDraw (.ctp / .cdx / .cdxml / .svg / .png)',
+      filters: [{ name: 'ChemDraw Templates', extensions: ['ctp', 'cdx', 'cdxml', 'svg', 'png'] }],
+      properties: ['openFile', 'multiSelections'],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+
+    const destDir = getPackDir('chemdraw')
+    const entries = readManifest('chemdraw')
+    let added = 0
+
+    for (const srcPath of picked.filePaths) {
+      const ext = path.extname(srcPath).toLowerCase()
+      const catName = path.basename(srcPath, ext)
+      if (ext === '.ctp' || ext === '.cdx' || ext === '.cdxml') {
+        const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'chem-ctp-'))
+        try {
+          const parsed = (await runPythonCli(['parse-ctp', '--input', srcPath, '--out-dir', tmpOut])) as {
+            items?: { name: string; filePath: string; width: number; height: number }[]
+          }
+          for (const it of parsed.items ?? []) {
+            const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+            const destName = `${id}.svg`
+            fs.copyFileSync(it.filePath, path.join(destDir, destName))
+            entries.push({
+              id,
+              name: it.name,
+              category: catName,
+              fileName: destName,
+              mimeType: 'image/svg+xml',
+              width: it.width || 160,
+              height: it.height || 160,
+            })
+            added++
+          }
+        } finally {
+          fs.rmSync(tmpOut, { recursive: true, force: true })
+        }
+      } else if (ext === '.svg' || ext === '.png') {
+        const id = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+        const destName = `${id}${ext}`
+        fs.copyFileSync(srcPath, path.join(destDir, destName))
+        entries.push({
+          id,
+          name: catName,
+          category: catName,
+          fileName: destName,
+          mimeType: ext === '.svg' ? 'image/svg+xml' : 'image/png',
+          width: 160,
+          height: 160,
+        })
+        added++
+      }
+    }
+
+    writeManifest('chemdraw', entries)
+    return { canceled: false, added, items: hydrateManifest('chemdraw') }
+  })
+
+  ipcMain.handle('labware:delete-item', async (_ev, opts: { pack: 'reshiki' | 'chemdraw'; id: string }) => {
+    const dir = getPackDir(opts.pack)
+    const entries = readManifest(opts.pack)
+    const target = entries.find((e) => e.id === opts.id)
+    if (target) fs.rmSync(path.join(dir, target.fileName), { force: true })
+    const next = entries.filter((e) => e.id !== opts.id)
+    writeManifest(opts.pack, next)
+    return { ok: true, items: hydrateManifest(opts.pack) }
+  })
+
+  ipcMain.handle(
+    'templates:update-item',
+    async (_ev, opts: { pack: 'reshiki' | 'chemdraw'; id: string; name?: string; category?: string }) => {
+      const entries = readManifest(opts.pack)
+      const next = entries.map((e) => {
+        if (e.id !== opts.id) return e
+        return {
+          ...e,
+          name: opts.name?.trim() ? opts.name.trim() : e.name,
+          category: opts.category?.trim() ? opts.category.trim() : e.category,
+        }
+      })
+      writeManifest(opts.pack, next)
+      return { ok: true, items: hydrateManifest(opts.pack) }
+    },
+  )
+
+  ipcMain.handle(
+    'templates:rename-category',
+    async (_ev, opts: { pack: 'reshiki' | 'chemdraw'; oldCategory: string; newCategory: string }) => {
+      const clean = opts.newCategory.trim()
+      if (!clean) return { ok: false, items: hydrateManifest(opts.pack) }
+      const entries = readManifest(opts.pack)
+      const next = entries.map((e) => (e.category === opts.oldCategory ? { ...e, category: clean } : e))
+      writeManifest(opts.pack, next)
+      return { ok: true, items: hydrateManifest(opts.pack) }
+    },
+  )
+
+  ipcMain.handle(
+    'templates:delete-category',
+    async (_ev, opts: { pack: 'reshiki' | 'chemdraw'; category: string }) => {
+      const dir = getPackDir(opts.pack)
+      const entries = readManifest(opts.pack)
+      for (const e of entries) {
+        if (e.category === opts.category) fs.rmSync(path.join(dir, e.fileName), { force: true })
+      }
+      const next = entries.filter((e) => e.category !== opts.category)
+      writeManifest(opts.pack, next)
+      return { ok: true, items: hydrateManifest(opts.pack) }
+    },
+  )
+
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

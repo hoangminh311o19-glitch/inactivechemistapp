@@ -84,6 +84,48 @@ declare global {
         totalAnswers?: number
       }>
       openFile?: (filePath: string) => Promise<string>
+      listLabware?: () => Promise<{
+        reshiki: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+        chemdraw: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+      }>
+      importReshikiFolder?: () => Promise<{
+        canceled?: boolean
+        added?: number
+        items?: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+      }>
+      importChemDrawCtp?: () => Promise<{
+        canceled?: boolean
+        added?: number
+        items?: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+      }>
+      deleteLabwareItem?: (opts: { pack: 'reshiki' | 'chemdraw'; id: string }) => Promise<{
+        ok: boolean
+        items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+      }>
+      updateTemplateItem?: (opts: {
+        pack: 'reshiki' | 'chemdraw'
+        id: string
+        name?: string
+        category?: string
+      }) => Promise<{
+        ok: boolean
+        items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+      }>
+      renameTemplateCategory?: (opts: {
+        pack: 'reshiki' | 'chemdraw'
+        oldCategory: string
+        newCategory: string
+      }) => Promise<{
+        ok: boolean
+        items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+      }>
+      deleteTemplateCategory?: (opts: {
+        pack: 'reshiki' | 'chemdraw'
+        category: string
+      }) => Promise<{
+        ok: boolean
+        items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+      }>
     }
   }
 }

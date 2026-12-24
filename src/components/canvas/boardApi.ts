@@ -1,6 +1,7 @@
 import { CaptureUpdateAction, convertToExcalidrawElements } from '@excalidraw/excalidraw'
 import type { ExcalidrawImperativeAPI } from '@excalidraw/excalidraw/types'
 import { useAppStore } from '../../store/useAppStore'
+import { renderLabwareSvg, type LabwareState } from '../widgets/labwareEngine'
 
 /**
  * Cầu nối để widget chèn nội dung lên bảng Excalidraw mà không đụng vào logic lưu trữ:
@@ -97,7 +98,62 @@ export function insertImageAt(
       y,
       width,
       height,
+      locked: false,
     },
   ])
   return fileId
+}
+
+/** Chèn 1 dụng cụ thí nghiệm parametric kiểu ReShiki vào giữa viewport kèm `customData.labware` để chỉnh mực nước động. */
+export function insertLabwareImage(state: LabwareState): string | null {
+  if (!api) return null
+  const dark = useAppStore.getState().background === 'chalkboard'
+  const { dataURL, width, height } = renderLabwareSvg(state, dark)
+  const { x, y } = viewCenter()
+  const fileId = crypto.randomUUID()
+  api.addFiles([{ id: fileId, dataURL, mimeType: 'image/svg+xml', created: Date.now() }] as never)
+  const created = convertToExcalidrawElements([
+    {
+      type: 'image',
+      fileId,
+      status: 'saved',
+      x: x - width / 2,
+      y: y - height / 2,
+      width,
+      height,
+      locked: false,
+      customData: { labware: state },
+    },
+  ] as never)
+  api.updateScene({
+    elements: [...api.getSceneElements(), ...created],
+    appState: { selectedElementIds: Object.fromEntries(created.map((e) => [e.id, true])) },
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+  })
+  return created[0]?.id ?? null
+}
+
+/** Cập nhật thời gian thực mực nước / màu dung dịch / trạng thái cho 1 dụng cụ đang chọn trên bảng Excalidraw. */
+export function updateLabwareElement(elementId: string, nextState: LabwareState): boolean {
+  if (!api) return false
+  const dark = useAppStore.getState().background === 'chalkboard'
+  const { dataURL } = renderLabwareSvg(nextState, dark)
+  const fileId = crypto.randomUUID()
+  api.addFiles([{ id: fileId, dataURL, mimeType: 'image/svg+xml', created: Date.now() }] as never)
+  const nextElements = api.getSceneElements().map((el) => {
+    if (el.id !== elementId) return el
+    return {
+      ...el,
+      fileId,
+      version: (el.version ?? 1) + 1,
+      versionNonce: Math.floor(Math.random() * 1e9),
+      updated: Date.now(),
+      customData: { ...(el.customData ?? {}), labware: nextState },
+    }
+  })
+  api.updateScene({
+    elements: nextElements as never,
+    captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+  })
+  return true
 }

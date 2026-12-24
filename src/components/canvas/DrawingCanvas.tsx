@@ -43,7 +43,27 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     return () => window.removeEventListener('beforeunload', flush)
   }) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleChange = (elements: readonly unknown[], _state: unknown, files: unknown) => {
+  const handleChange = (elements: readonly unknown[], appState: unknown, files: unknown) => {
+    // Phát hiện khi người dùng chọn 1 dụng cụ thí nghiệm parametric ReShiki để hiện thanh chỉnh mực nước nổi
+    const selMap = (appState as { selectedElementIds?: Record<string, boolean> } | null)?.selectedElementIds
+    const selIds = selMap ? Object.keys(selMap).filter((k) => selMap[k]) : []
+    const curSel = useAppStore.getState().selectedLabware
+    if (selIds.length === 1) {
+      const target = (elements as Array<{ id?: string; isDeleted?: boolean; customData?: { labware?: unknown } }>).find(
+        (el) => el.id === selIds[0] && !el.isDeleted,
+      )
+      const lw = target?.customData?.labware
+      if (lw && typeof lw === 'object') {
+        if (curSel?.elementId !== selIds[0] || JSON.stringify(curSel.state) !== JSON.stringify(lw)) {
+          useAppStore.getState().setSelectedLabware({ elementId: selIds[0], state: lw as never })
+        }
+      } else if (curSel !== null) {
+        useAppStore.getState().setSelectedLabware(null)
+      }
+    } else if (curSel !== null) {
+      useAppStore.getState().setSelectedLabware(null)
+    }
+
     const saved = useAppStore.getState().pages.find((p) => p.id === pageId)?.scene
     // onChange cũng bắn khi chỉ đổi selection/scroll; bỏ qua nếu nét vẽ không đổi.
     if (saved && JSON.stringify(saved.elements) === JSON.stringify(elements)) return

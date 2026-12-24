@@ -116,6 +116,13 @@ def _run_export_pdf(args: argparse.Namespace) -> dict[str, Any]:
     return export_pngs_to_pdf(images, args.output, page_mode=args.page_mode)
 
 
+def _run_parse_ctp(args: argparse.Namespace) -> dict[str, Any]:
+    from ctp_parser import parse_ctp_file
+
+    items = parse_ctp_file(args.input, args.out_dir)
+    return {"ok": True, "items": items}
+
+
 def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from pdf_splitter import extract_answers_local, extract_answers_with_gemini
 
@@ -222,6 +229,10 @@ def main() -> None:
     p_pdf.add_argument("--output", required=True)
     p_pdf.add_argument("--page-mode", choices=("fit", "a4"), default="fit")
 
+    p_ctp = sub.add_parser("parse-ctp")
+    p_ctp.add_argument("--input", required=True)
+    p_ctp.add_argument("--out-dir", required=True)
+
     args = parser.parse_args()
     cfg = load_config(args.api_key, args.model)
     try:
@@ -239,6 +250,8 @@ def main() -> None:
                 res = _run_export_answers_docx(args)
             elif args.command == "export-pdf":
                 res = _run_export_pdf(args)
+            elif args.command == "parse-ctp":
+                res = _run_parse_ctp(args)
             else:
                 res = {"ok": False, "error": f"Unknown command: {args.command}"}
         _emit(res, exit_code=0 if res.get("ok", True) else 1)

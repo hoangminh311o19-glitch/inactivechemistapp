@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { useAppStore } from '../../store/useAppStore'
 import ChemFormulaModal from './ChemFormulaModal'
+import LabwareInspector from './LabwareInspector'
+import LabwareLibrary from './LabwareLibrary'
 import PeriodicTableModal from './PeriodicTableModal'
 import StickerDrawer from './StickerDrawer'
 
@@ -33,6 +35,8 @@ export default function WidgetHost() {
         <ChemFormulaModal initialTab={widget === 'subscript' ? 'unicode' : 'katex'} />
       )}
       <StickerDrawer />
+      <LabwareLibrary />
+      <LabwareInspector />
     </>
   )
 }

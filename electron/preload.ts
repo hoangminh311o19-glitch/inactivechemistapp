@@ -74,4 +74,46 @@ contextBridge.exposeInMainWorld('desktop', {
     totalAnswers?: number
   }> => ipcRenderer.invoke('backend:export-answers-docx', opts),
   openFile: (filePath: string): Promise<string> => ipcRenderer.invoke('backend:open-file', filePath),
+  listLabware: (): Promise<{
+    reshiki: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+    chemdraw: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+  }> => ipcRenderer.invoke('labware:list'),
+  importReshikiFolder: (): Promise<{
+    canceled?: boolean
+    added?: number
+    items?: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+  }> => ipcRenderer.invoke('labware:import-reshiki-folder'),
+  importChemDrawCtp: (): Promise<{
+    canceled?: boolean
+    added?: number
+    items?: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+  }> => ipcRenderer.invoke('labware:import-chemdraw-ctp'),
+  deleteLabwareItem: (opts: { pack: 'reshiki' | 'chemdraw'; id: string }): Promise<{
+    ok: boolean
+    items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+  }> => ipcRenderer.invoke('labware:delete-item', opts),
+  updateTemplateItem: (opts: {
+    pack: 'reshiki' | 'chemdraw'
+    id: string
+    name?: string
+    category?: string
+  }): Promise<{
+    ok: boolean
+    items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+  }> => ipcRenderer.invoke('templates:update-item', opts),
+  renameTemplateCategory: (opts: {
+    pack: 'reshiki' | 'chemdraw'
+    oldCategory: string
+    newCategory: string
+  }): Promise<{
+    ok: boolean
+    items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+  }> => ipcRenderer.invoke('templates:rename-category', opts),
+  deleteTemplateCategory: (opts: {
+    pack: 'reshiki' | 'chemdraw'
+    category: string
+  }): Promise<{
+    ok: boolean
+    items: { id: string; name: string; category: string; mimeType: string; width: number; height: number; dataURL: string }[]
+  }> => ipcRenderer.invoke('templates:delete-category', opts),
 })

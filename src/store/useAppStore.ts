@@ -1,11 +1,12 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { LabwareState } from '../components/widgets/labwareEngine'
 import type { OrgGraph } from '../components/widgets/organicGraph'
 
 export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
 /** Widget đang mở (chỉ UI, không lưu). 'subscript' = tab gõ nhanh của ChemFormulaModal. */
-export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'stickers'
+export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'stickers' | 'labware'
 
 /** Scene Excalidraw lưu dạng JSON thô (elements + files). */
 export interface PageScene {
@@ -47,10 +48,12 @@ interface AppState {
   pages: Page[]
   currentPageId: string
   widget: WidgetId | null
+  selectedLabware: { elementId: string; state: LabwareState } | null
   geminiApiKey: string
 
   toggleWidget: (id: WidgetId) => void
   closeWidget: () => void
+  setSelectedLabware: (sel: { elementId: string; state: LabwareState } | null) => void
   setMode: (mode: Mode) => void
   toggleMode: () => void
   setBackground: (bg: Background) => void
@@ -140,10 +143,12 @@ export const useAppStore = create<AppState>()(
       pages: initialNotebook.pages,
       currentPageId: initialNotebook.pages[0].id,
       widget: null,
+      selectedLabware: null,
       geminiApiKey: '',
 
       toggleWidget: (id) => set({ widget: get().widget === id ? null : id }),
       closeWidget: () => set({ widget: null }),
+      setSelectedLabware: (selectedLabware) => set({ selectedLabware }),
       setMode: (mode) => set({ mode }),
       toggleMode: () => set({ mode: get().mode === 'prep' ? 'teach' : 'prep' }),
       setBackground: (background) => set({ background }),
