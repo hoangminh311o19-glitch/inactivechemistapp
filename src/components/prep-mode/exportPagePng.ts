@@ -117,9 +117,11 @@ export async function renderPdfAnnotationOverlays(
     })
     if (pageEls.length === 0) continue
 
-    // Dùng chính `getCommonBounds` của Excalidraw để xác định chính xác gốc (elMinX, elMinY) của ảnh xuất ra,
-    // tuyệt đối không dùng khung ẩn opacity=0 (vốn có thể bị Excalidraw bỏ qua gây nhảy chữ về góc trên trái).
-    const [elMinX, elMinY] = getCommonBounds(pageEls as unknown as Parameters<typeof getCommonBounds>[0])
+    // Dùng chính `getCommonBounds` của Excalidraw để xác định chính xác gốc (elMinX, elMinY) và kích thước thực (elMaxX - elMinX, elMaxY - elMinY).
+    // Truyền `getDimensions` tường minh để `exportToCanvas` render đúng tỷ lệ `SCALE` sắc nét, không phụ thuộc `window.devicePixelRatio`.
+    const [elMinX, elMinY, elMaxX, elMaxY] = getCommonBounds(
+      pageEls as unknown as Parameters<typeof getCommonBounds>[0],
+    )
 
     const rendered = await exportToCanvas({
       elements: pageEls as Parameters<typeof exportToCanvas>[0]['elements'],
@@ -130,10 +132,15 @@ export async function renderPdfAnnotationOverlays(
         exportWithDarkMode: false,
         exportScale: SCALE,
       },
+      getDimensions: (width: number, height: number) => ({
+        width: Math.max(1, Math.round(width * SCALE)),
+        height: Math.max(1, Math.round(height * SCALE)),
+        scale: SCALE,
+      }),
       exportPadding: 0,
     })
 
-    // Đặt ảnh nét vẽ/chữ vào đúng tọa độ 1:1 trên trang PDF [sp.x, sp.y, sp.width, sp.height] ở tỷ lệ SCALE
+    // Đặt ảnh nét vẽ/chữ vào đúng tọa độ và đúng kích thước 1:1 trên trang PDF [sp.x, sp.y, sp.width, sp.height]
     const outW = Math.max(1, Math.round(sp.width * SCALE))
     const outH = Math.max(1, Math.round(sp.height * SCALE))
     const outCanvas = document.createElement('canvas')
@@ -143,7 +150,9 @@ export async function renderPdfAnnotationOverlays(
     if (ctx) {
       const offsetX = Math.round((elMinX - sp.x) * SCALE)
       const offsetY = Math.round((elMinY - sp.y) * SCALE)
-      ctx.drawImage(rendered, offsetX, offsetY)
+      const drawW = Math.max(1, Math.round((elMaxX - elMinX) * SCALE))
+      const drawH = Math.max(1, Math.round((elMaxY - elMinY) * SCALE))
+      ctx.drawImage(rendered, offsetX, offsetY, drawW, drawH)
     }
     overlays.push({
       pageIndex: sp.pageIndex,
