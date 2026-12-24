@@ -46,10 +46,12 @@ declare global {
         apiKey?: string
         model?: string
         gapPx?: number
+        autoDetect?: boolean
       }) => Promise<{
         canceled?: boolean
         ok?: boolean
         fileName?: string
+        isExam?: boolean
         pages?: ImportedBoardPage[]
         answers?: ExtractedAnswers
         answerKey?: ExtractedAnswers | null

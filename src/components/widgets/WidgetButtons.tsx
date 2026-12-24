@@ -18,18 +18,18 @@ export default function WidgetButtons({ variant }: { variant: 'light' | 'dark' }
   const active = 'bg-[#B83227] text-[#F5F3EE] hover:bg-[#99261D]'
 
   return (
-    <div className="flex items-center gap-0.5">
+    <div className="flex shrink-0 items-center gap-0.5">
       {ITEMS.map(({ id, icon: Icon, label, hint }) => (
         <button
           key={id}
           onClick={() => toggleWidget(id)}
           title={hint}
-          className={`flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm transition ${
+          className={`flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2 text-[11px] font-medium transition ${
             widget === id ? active : base
           }`}
         >
-          <Icon size={18} />
-          {variant === 'dark' && <span className="hidden xl:inline">{label}</span>}
+          <Icon size={15} className="shrink-0" />
+          {variant === 'dark' && <span className="hidden lg:inline">{label}</span>}
         </button>
       ))}
     </div>

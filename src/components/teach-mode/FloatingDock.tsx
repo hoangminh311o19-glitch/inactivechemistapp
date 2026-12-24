@@ -1,4 +1,5 @@
-import { ChevronLeft, ChevronRight, Frame, Hexagon, Moon, PencilRuler, Sun, Wand2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Frame, GripVertical, Hexagon, Moon, PencilRuler, Sun, Wand2 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
 import { activateBoardTool } from '../canvas/boardApi'
 import ColorPaletteButton from '../widgets/ColorPaletteButton'
@@ -25,8 +26,46 @@ export default function FloatingDock() {
   const isOrganic = widget === 'organic'
   const isLaser = !isOrganic && activeBoardTool === 'laser'
 
+  const [pos, setPos] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
+
   return (
-    <div className="pointer-events-auto absolute bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] p-1.5 shadow-2xl">
+    <div
+      style={{ transform: `translate(calc(-50% + ${Math.round(pos.x)}px), ${Math.round(pos.y)}px)` }}
+      className="pointer-events-auto absolute bottom-4 left-1/2 z-50 flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] p-1.5 shadow-2xl"
+    >
+      <div
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.preventDefault()
+          e.currentTarget.setPointerCapture(e.pointerId)
+          dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y }
+          setDragging(true)
+        }}
+        onPointerMove={(e) => {
+          if (!dragRef.current) return
+          setPos({
+            x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
+            y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
+          })
+        }}
+        onPointerUp={() => {
+          dragRef.current = null
+          setDragging(false)
+        }}
+        onPointerCancel={() => {
+          dragRef.current = null
+          setDragging(false)
+        }}
+        onDoubleClick={() => setPos({ x: 0, y: 0 })}
+        title="Giữ và kéo để di chuyển thanh công cụ Giảng dạy · Nhấp đúp để về giữa"
+        className={`flex h-9 w-5 shrink-0 select-none items-center justify-center rounded-lg text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#C8925A] ${
+          dragging ? 'cursor-grabbing text-[#C8925A]' : 'cursor-grab'
+        }`}
+      >
+        <GripVertical size={14} />
+      </div>
       <button className={btn} onClick={() => stepPage(-1)} disabled={index <= 0} title="Trang trước">
         <ChevronLeft size={18} />
       </button>

@@ -57,15 +57,15 @@ export default function ColorPaletteButton({ align = 'down' }: { align?: 'down' 
         type="button"
         onClick={() => setOpen((v) => !v)}
         title="Bảng màu đầy đủ (Bút, Tô sáng, Shape & Nền bảng)"
-        className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+        className={`flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
           open
             ? 'border-[#C8925A] bg-[#B83227] text-[#F5F3EE]'
             : 'border-[#3E4A44] bg-[#232B27] text-[#F5F3EE] hover:border-[#C8925A]'
         }`}
       >
-        <Palette size={15} className={open ? 'text-[#F5F3EE]' : 'text-[#C8925A]'} />
+        <Palette size={14} className={open ? 'text-[#F5F3EE]' : 'text-[#C8925A]'} />
         <span
-          className="h-3 w-3 rounded-full border border-[#F5F3EE]/60"
+          className="h-2.5 w-2.5 rounded-full border border-[#F5F3EE]/60"
           style={{ backgroundColor: stroke }}
         />
       </button>

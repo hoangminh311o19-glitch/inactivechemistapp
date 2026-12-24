@@ -97,6 +97,33 @@ def _find_clean_cut_row(
     return min(white_rows, key=lambda r: (abs(r - pref), r))
 
 
+def is_exam_pdf(pdf_path: str | Path) -> bool:
+    """
+    Nhận diện nhanh (100% offline bằng PyMuPDF) xem file PDF có phải là Đề thi / Phiếu câu hỏi
+    (có từ 2 mốc `Câu 1.`, `Câu 2.`... trở lên) hay là tài liệu PDF thông thường
+    (Google PDF, Cốc Cốc PDF, WPS PDF, sách giáo khoa, bài giảng...).
+    """
+    import pymupdf
+
+    doc = pymupdf.open(str(pdf_path))
+    q_count = 0
+    try:
+        # Quét tối đa 6 trang đầu là đủ nhận diện chính xác
+        for page_idx in range(min(len(doc), 6)):
+            text = doc[page_idx].get_text("text") or ""
+            for raw_line in text.splitlines():
+                line = raw_line.strip()
+                if not line:
+                    continue
+                if QUESTION_RE.match(line):
+                    q_count += 1
+                    if q_count >= 2:
+                        return True
+    finally:
+        doc.close()
+    return False
+
+
 def split_pdf_to_board_pages(
     pdf_path: str | Path,
     dpi: int = 180,

@@ -55,20 +55,35 @@ def _run_check() -> dict[str, Any]:
 
 
 def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
-    from pdf_splitter import extract_answers_local, extract_answers_with_gemini, split_pdf_to_board_pages
+    from pdf_splitter import (
+        extract_answers_local,
+        extract_answers_with_gemini,
+        is_exam_pdf,
+        split_pdf_to_board_pages,
+    )
 
-    # Bước 1 (100% local, không phụ thuộc mạng): cắt đề thi + giãn khoảng trắng
+    # Nếu bật --auto-detect: tự kiểm tra xem PDF có phải đề thi hay tài liệu PDF thường (Google/Cốc Cốc/WPS PDF...)
+    detected_exam = True
+    effective_gap = args.gap_px
+    allow_answers = bool(args.extract_answers and not args.skip_answers)
+    if args.auto_detect:
+        detected_exam = is_exam_pdf(args.input)
+        if not detected_exam:
+            effective_gap = 0
+            allow_answers = False
+
+    # Bước 1 (100% local, không phụ thuộc mạng): cắt đề thi + giãn khoảng trắng (hoặc giữ nguyên bản nếu là PDF thường)
     pages = split_pdf_to_board_pages(
         args.input,
         dpi=cfg.pdf_dpi,
-        question_gap_px=args.gap_px,
+        question_gap_px=effective_gap,
     )
 
     # Bước 2 (tùy chọn): bóc tách đáp án — tuyệt đối không làm hỏng luồng Import PDF nếu mạng/Gemini bị gián đoạn
     answers: dict[str, Any] = {"mcq": [], "true_false": [], "short_answer": []}
     answer_key: dict[str, Any] | None = None
     warning: str | None = None
-    if args.extract_answers and not args.skip_answers:
+    if allow_answers:
         if args.use_gemini and cfg.api_key:
             try:
                 answers = extract_answers_with_gemini(args.input, cfg)
@@ -97,6 +112,7 @@ def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, An
     payload: dict[str, Any] = {
         "ok": True,
         "fileName": Path(args.input).stem,
+        "isExam": detected_exam,
         "pages": pages,
         "answers": answers,
         "answerKey": answer_key,
@@ -280,6 +296,7 @@ def main() -> None:
     p_split = sub.add_parser("split-pdf")
     p_split.add_argument("--input", required=True)
     p_split.add_argument("--gap-px", type=int, default=140)
+    p_split.add_argument("--auto-detect", action="store_true")
     p_split.add_argument("--extract-answers", action="store_true")
     p_split.add_argument("--skip-answers", action="store_true")
     p_split.add_argument("--use-gemini", action="store_true")

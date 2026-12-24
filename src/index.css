@@ -37,6 +37,34 @@
   z-index: 30 !important;
 }
 
+/* Cho phép di chuyển thanh công cụ trên của Excalidraw tới bất kỳ vị trí nào */
+.chem-canvas .App-toolbar-container {
+  transform: translate(var(--ex-tb-x, 0px), var(--ex-tb-y, 0px));
+}
+
+.chem-canvas .chem-ex-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 32px;
+  margin-right: 2px;
+  border-radius: 6px;
+  color: #94a3b8;
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.chem-canvas .chem-ex-grip:hover {
+  background: rgba(148, 163, 184, 0.2);
+  color: #b83227;
+}
+
+.chem-canvas .chem-ex-grip:active {
+  cursor: grabbing;
+}
+
 /* Ẩn các công cụ hình học 2, 3, 4, 5, 6 (Vuông, Thoi, Tròn, Mũi tên, Đường thẳng) khỏi bảng viết tự do */
 .chem-canvas label.ToolIcon:has([data-testid='toolbar-rectangle']),
 .chem-canvas label.ToolIcon:has([data-testid='toolbar-diamond']),
@@ -77,6 +105,16 @@ body,
   overflow: hidden;
   background-color: var(--lab-bg);
   color: var(--lab-ink);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+select,
+[contenteditable='true'] {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* Thanh cuộn mảnh hợp nền bảng đen */

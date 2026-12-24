@@ -405,3 +405,25 @@ export function scrollBoardBy(dxScreenPx: number, dyScreenPx: number): boolean {
   })
   return true
 }
+
+/**
+ * Chọn toàn bộ các phần tử trên mặt bảng Excalidraw (nét vẽ, chữ, hình, dụng cụ chưa bị khóa)
+ * thay vì bôi đen chữ giao diện của ứng dụng khi người dùng bấm Ctrl + A.
+ */
+export function selectAllBoardElements(): boolean {
+  if (!api) return false
+  const elements = api.getSceneElements() as readonly { id: string; isDeleted?: boolean; locked?: boolean }[]
+  const selectedIds: Record<string, true> = {}
+  for (const el of elements) {
+    if (el && !el.isDeleted && !el.locked) {
+      selectedIds[el.id] = true
+    }
+  }
+  api.setActiveTool({ type: 'selection' } as never)
+  api.updateScene({
+    appState: { selectedElementIds: selectedIds },
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
+  useAppStore.getState().setActiveBoardTool('selection')
+  return true
+}

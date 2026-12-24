@@ -50,8 +50,8 @@ function createWindow() {
     title: 'Inactive Chemist',
     width: 1400,
     height: 900,
-    minWidth: 960,
-    minHeight: 600,
+    minWidth: 520,
+    minHeight: 420,
     show: false,
     backgroundColor: '#232B27',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
@@ -339,8 +339,11 @@ app.whenReady().then(() => {
 
   ipcMain.handle('backend:pick-pdf', async () => {
     const picked = await dialog.showOpenDialog({
-      title: 'Chọn file PDF đề thi / bài giảng',
-      filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+      title: 'Chọn file PDF (Đề thi, Sách, Tài liệu Google / Cốc Cốc / WPS PDF...)',
+      filters: [
+        { name: 'PDF Documents', extensions: ['pdf'] },
+        { name: 'Tất cả file', extensions: ['*'] },
+      ],
       properties: ['openFile'],
     })
     if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
@@ -363,13 +366,17 @@ app.whenReady().then(() => {
         apiKey?: string
         model?: string
         gapPx?: number
+        autoDetect?: boolean
       },
     ) => {
       let srcPath = opts?.inputPath?.trim()
       if (!srcPath) {
         const picked = await dialog.showOpenDialog({
-          title: 'Chọn file PDF đề thi / bài giảng',
-          filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+          title: 'Chọn file PDF (Đề thi, Sách, Tài liệu...)',
+          filters: [
+            { name: 'PDF Documents', extensions: ['pdf'] },
+            { name: 'Tất cả file', extensions: ['*'] },
+          ],
           properties: ['openFile'],
         })
         if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
@@ -377,6 +384,7 @@ app.whenReady().then(() => {
       }
       const args = ['split-pdf', '--input', srcPath]
       if (typeof opts?.gapPx === 'number' && opts.gapPx >= 0) args.push('--gap-px', String(Math.round(opts.gapPx)))
+      if (opts?.autoDetect) args.push('--auto-detect')
       if (opts?.extractAnswers) {
         args.push('--extract-answers')
         if (opts?.useGemini) args.push('--use-gemini')

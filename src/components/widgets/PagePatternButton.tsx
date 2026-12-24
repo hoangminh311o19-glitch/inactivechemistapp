@@ -43,14 +43,14 @@ export default function PagePatternButton({ align = 'down' }: { align?: 'down' |
         type="button"
         onClick={() => setOpen((v) => !v)}
         title="Chọn dòng kẻ trang (Kẻ ngang, Ô li, Lục giác đều)"
-        className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+        className={`flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-2 text-[11px] font-medium transition ${
           active || open
             ? 'border-[#C8925A] bg-[#B83227] text-[#F5F3EE]'
             : 'border-[#3E4A44] bg-[#232B27] text-[#F5F3EE] hover:border-[#C8925A]'
         }`}
       >
-        <PatternIcon pattern={pattern} size={15} />
-        <span className="hidden 2xl:inline">
+        <PatternIcon pattern={pattern} size={14} />
+        <span className="hidden xl:inline">
           {PAGE_PATTERNS.find((p) => p.id === pattern)?.label ?? 'Dòng kẻ'}
         </span>
       </button>

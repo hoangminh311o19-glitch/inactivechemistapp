@@ -153,6 +153,10 @@ interface AppState {
   background: Background
   customBoardBg: string | null
   showFrame169: boolean
+  sidebarCollapsed: boolean
+  profileName: string
+  profileSubtitle: string
+  profileAvatar: string | null
   notebooks: Notebook[]
   activeNotebookId: string
   /** Mirror của notebook đang hoạt động để mọi component hiện có đọc trực tiếp không gây re-render lặp */
@@ -184,6 +188,9 @@ interface AppState {
   toggleBackground: () => void
   setCustomBoardBg: (hex: string | null) => void
   toggleFrame169: () => void
+  toggleSidebar: () => void
+  setProfile: (patch: { profileName?: string; profileSubtitle?: string; profileAvatar?: string | null }) => void
+  resetProfile: () => void
   setGeminiApiKey: (key: string) => void
   setGeminiModel: (model: string) => void
 
@@ -269,6 +276,10 @@ export const useAppStore = create<AppState>()(
       background: 'white',
       customBoardBg: null,
       showFrame169: false,
+      sidebarCollapsed: false,
+      profileName: 'Inactive Chemist',
+      profileSubtitle: 'Chalkboard Chemistry Lab',
+      profileAvatar: null,
       notebooks: [initialNotebook],
       activeNotebookId: initialNotebook.id,
       pages: initialNotebook.pages,
@@ -319,6 +330,14 @@ export const useAppStore = create<AppState>()(
         set({ background: get().background === 'white' ? 'chalkboard' : 'white', customBoardBg: null }),
       setCustomBoardBg: (customBoardBg) => set({ customBoardBg }),
       toggleFrame169: () => set({ showFrame169: !get().showFrame169 }),
+      toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
+      setProfile: (patch) => set(patch),
+      resetProfile: () =>
+        set({
+          profileName: 'Inactive Chemist',
+          profileSubtitle: 'Chalkboard Chemistry Lab',
+          profileAvatar: null,
+        }),
       setGeminiApiKey: (geminiApiKey) => set({ geminiApiKey }),
       setGeminiModel: (geminiModel) => set({ geminiModel }),
 
@@ -593,6 +612,9 @@ export const useAppStore = create<AppState>()(
         background: s.background,
         penPresets: s.penPresets,
         activePenId: s.activePenId,
+        profileName: s.profileName,
+        profileSubtitle: s.profileSubtitle,
+        profileAvatar: s.profileAvatar,
         geminiApiKey: s.geminiApiKey,
         geminiModel: s.geminiModel,
       }),
@@ -635,6 +657,10 @@ export const useAppStore = create<AppState>()(
           background: p.background ?? current.background,
           penPresets,
           activePenId,
+          profileName: typeof p.profileName === 'string' && p.profileName.trim() ? p.profileName : 'Inactive Chemist',
+          profileSubtitle:
+            typeof p.profileSubtitle === 'string' ? p.profileSubtitle : 'Chalkboard Chemistry Lab',
+          profileAvatar: typeof p.profileAvatar === 'string' ? p.profileAvatar : null,
           geminiApiKey: typeof p.geminiApiKey === 'string' ? p.geminiApiKey : current.geminiApiKey,
           geminiModel: typeof p.geminiModel === 'string' && p.geminiModel.trim() ? p.geminiModel : 'gemini-4-carbon',
           ...synced,

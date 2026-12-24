@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Eraser, Highlighter, PenTool, Plus, RotateCcw, Trash2, Wand2, X } from 'lucide-react'
+import { ChevronDown, Eraser, GripVertical, Highlighter, PenTool, Plus, RotateCcw, Trash2, Wand2, X } from 'lucide-react'
 import { FULL_COLOR_PALETTE } from '../../data/colorPalette'
 import { useAppStore, type PenPreset } from '../../store/useAppStore'
 import { activateBoardTool, applyPenPreset, inkColor } from './boardApi'
@@ -49,6 +49,19 @@ export default function PenGallery() {
 
   const [editingPenId, setEditingPenId] = useState<string | null>(null)
   const [addingPen, setAddingPen] = useState(false)
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('chem-pen-gallery-pos') || 'null') as { x?: number; y?: number } | null
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        return { x: saved.x!, y: saved.y! }
+      }
+    } catch {
+      // Bỏ qua
+    }
+    return { x: 0, y: 0 }
+  })
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
   const [newDraft, setNewDraft] = useState<Omit<PenPreset, 'id'>>({
     name: 'Bút mới',
     kind: 'pen',
@@ -108,13 +121,65 @@ export default function PenGallery() {
     setAddingPen(false)
   }
 
+  const onGripDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y }
+    setDragging(true)
+  }
+
+  const onGripMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return
+    setPos({
+      x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
+      y: dragRef.current.origY + (e.clientY - dragRef.current.startY),
+    })
+  }
+
+  const onGripUp = () => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    setDragging(false)
+    try {
+      localStorage.setItem('chem-pen-gallery-pos', JSON.stringify(pos))
+    } catch {
+      // Bỏ qua
+    }
+  }
+
+  const resetPos = () => {
+    const next = { x: 0, y: 0 }
+    setPos(next)
+    try {
+      localStorage.setItem('chem-pen-gallery-pos', JSON.stringify(next))
+    } catch {
+      // Bỏ qua
+    }
+  }
+
   return (
     <div
       ref={wrapRef}
-      className="pointer-events-auto absolute top-14 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center"
+      style={{ transform: `translate(calc(-50% + ${Math.round(pos.x)}px), ${Math.round(pos.y)}px)` }}
+      className="pointer-events-auto absolute top-14 left-1/2 z-40 flex flex-col items-center"
     >
-      {/* Thanh Hộp bút OneNote chính nằm gọn ngay dưới thanh công cụ trên cùng (nền đặc để GPU không phải blur lại canvas) */}
-      <div className="flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] px-2 py-1 shadow-xl">
+      {/* Thanh Hộp bút OneNote chính có tay nắm kéo di chuyển tự do (nhấp đúp để về giữa) */}
+      <div className="flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] px-1.5 py-1 shadow-xl">
+        <div
+          onPointerDown={onGripDown}
+          onPointerMove={onGripMove}
+          onPointerUp={onGripUp}
+          onPointerCancel={onGripUp}
+          onDoubleClick={resetPos}
+          title="Giữ và kéo để di chuyển Hộp bút · Nhấp đúp để đưa về vị trí giữa"
+          className={`flex h-9 w-5 shrink-0 select-none items-center justify-center rounded-lg text-[#B9C0BC] transition hover:bg-[#3E4A44] hover:text-[#C8925A] ${
+            dragging ? 'cursor-grabbing text-[#C8925A]' : 'cursor-grab'
+          }`}
+        >
+          <GripVertical size={14} />
+        </div>
         {penPresets.map((pen) => {
           const active = isDrawActive && activePenId === pen.id
           const col = displayColor(pen)

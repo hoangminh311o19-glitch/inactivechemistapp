@@ -753,14 +753,18 @@ export default function OrganicCanvasOverlay() {
         return
       }
 
-      // Space -> Chuyển nhanh giữa công cụ Di chuyển/Chọn và công cụ vẽ trước đó
+      // Space -> Chuyển sang công cụ Di chuyển/Chọn và TỰ ĐỘNG chọn toàn bộ phân tử vừa vẽ (bấm lại để bỏ chọn & về bút)
       if (e.key === ' ') {
         e.preventDefault()
-        if (tool.kind === 'move') {
+        if (tool.kind === 'move' && selectedIds.size > 0) {
+          setSelectedIds(new Set())
           setTool(prevToolRef.current)
         } else {
-          prevToolRef.current = tool
+          if (tool.kind !== 'move') prevToolRef.current = tool
           setTool({ kind: 'move' })
+          if (graph.atoms.length > 0) {
+            setSelectedIds(new Set(graph.atoms.map((a) => a.id)))
+          }
         }
         return
       }

@@ -132,6 +132,84 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
   // Lưu nốt dữ liệu còn chờ khi đổi trang / đóng component.
   useEffect(() => () => flush(), []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Cho phép kéo di chuyển thanh công cụ chính phía trên của Excalidraw tới bất kỳ vị trí nào (double-click để đặt lại giữa)
+  useEffect(() => {
+    const root = containerRef.current
+    if (!root) return
+
+    const STORAGE_KEY = 'chem-ex-toolbar-pos'
+    let pos = { x: 0, y: 0 }
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') as { x?: number; y?: number } | null
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
+        pos = { x: saved.x!, y: saved.y! }
+      }
+    } catch {
+      // Bỏ qua
+    }
+
+    const applyPos = (next: { x: number; y: number }) => {
+      pos = next
+      root.style.setProperty('--ex-tb-x', `${Math.round(next.x)}px`)
+      root.style.setProperty('--ex-tb-y', `${Math.round(next.y)}px`)
+    }
+    applyPos(pos)
+
+    let drag: { startX: number; startY: number; origX: number; origY: number } | null = null
+
+    const attachGrip = () => {
+      const toolbarStack = root.querySelector<HTMLElement>('.App-toolbar .Stack_horizontal')
+      if (!toolbarStack || toolbarStack.querySelector('.chem-ex-grip')) return
+      const grip = document.createElement('div')
+      grip.className = 'chem-ex-grip'
+      grip.title = 'Kéo để di chuyển thanh công cụ · Nhấp đúp để đưa về giữa'
+      grip.innerHTML =
+        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></svg>'
+
+      grip.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        e.stopPropagation()
+        grip.setPointerCapture(e.pointerId)
+        drag = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y }
+      })
+      grip.addEventListener('pointermove', (e) => {
+        if (!drag) return
+        applyPos({
+          x: drag.origX + (e.clientX - drag.startX),
+          y: drag.origY + (e.clientY - drag.startY),
+        })
+      })
+      const endDrag = () => {
+        if (!drag) return
+        drag = null
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(pos))
+        } catch {
+          // Bỏ qua
+        }
+      }
+      grip.addEventListener('pointerup', endDrag)
+      grip.addEventListener('pointercancel', endDrag)
+      grip.addEventListener('dblclick', (e) => {
+        e.stopPropagation()
+        applyPos({ x: 0, y: 0 })
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(pos))
+        } catch {
+          // Bỏ qua
+        }
+      })
+
+      toolbarStack.prepend(grip)
+    }
+
+    attachGrip()
+    const mo = new MutationObserver(attachGrip)
+    mo.observe(root, { childList: true, subtree: true })
+    return () => mo.disconnect()
+  }, [pageId])
+
   // Lưu nốt khi đóng cửa sổ.
   useEffect(() => {
     window.addEventListener('beforeunload', flush)

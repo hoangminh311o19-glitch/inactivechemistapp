@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
   BookOpen,
+  Camera,
   Check,
+  ChevronLeft,
   Copy,
   ExternalLink,
   FileDown,
@@ -15,12 +17,14 @@ import {
   Loader2,
   Pencil,
   Plus,
+  RotateCcw,
   ScanText,
   Settings,
   Trash2,
   X,
 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
+import DraggableModal from '../widgets/DraggableModal'
 import type { ExtractedAnswers } from '../widgets/wordClipboard'
 import { renderPageToPngDataUrl, renderPdfAnnotationOverlays } from './exportPagePng'
 
@@ -42,8 +46,19 @@ export default function Sidebar() {
   const addImportedPages = useAppStore((s) => s.addImportedPages)
   const setGeminiApiKey = useAppStore((s) => s.setGeminiApiKey)
   const setGeminiModel = useAppStore((s) => s.setGeminiModel)
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar)
+  const profileName = useAppStore((s) => s.profileName)
+  const profileSubtitle = useAppStore((s) => s.profileSubtitle)
+  const profileAvatar = useAppStore((s) => s.profileAvatar)
+  const setProfile = useAppStore((s) => s.setProfile)
+  const resetProfile = useAppStore((s) => s.resetProfile)
   const pendingAction = useAppStore((s) => s.pendingAction)
   const clearAppAction = useAppStore((s) => s.clearAppAction)
+
+  const avatarInputRef = useRef<HTMLInputElement>(null)
+  const [editingProfile, setEditingProfile] = useState(false)
+  const [nameDraft, setNameDraft] = useState('')
+  const [subDraft, setSubDraft] = useState('')
 
   const activeNotebook = notebooks.find((nb) => nb.id === activeNotebookId) ?? notebooks[0]
   const [editingNotebook, setEditingNotebook] = useState(false)
@@ -63,10 +78,11 @@ export default function Sidebar() {
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
 
-  // Modal tùy chọn Import PDF (thêm khoảng trắng + bóc đáp án hay không)
+  // Modal tùy chọn Import PDF (tự nhận diện PDF thường vs đề thi, thêm khoảng trắng + bóc đáp án)
   const [importPdfDialog, setImportPdfDialog] = useState<{
     filePath: string
     fileName: string
+    autoDetect: boolean
     addQuestionGaps: boolean
     questionGapPx: number
     extractAnswers: boolean
@@ -130,19 +146,21 @@ export default function Sidebar() {
       if (picked.canceled || !picked.filePath) return
       setImportPdfDialog({
         filePath: picked.filePath,
-        fileName: picked.fileName || 'Đề PDF',
+        fileName: picked.fileName || 'Tài liệu PDF',
+        autoDetect: true,
         addQuestionGaps: true,
         questionGapPx: 140,
         extractAnswers: true,
       })
       return
     }
-    await runImportPdf({ addQuestionGaps: true, questionGapPx: 140, extractAnswers: true })
+    await runImportPdf({ autoDetect: true, addQuestionGaps: true, questionGapPx: 140, extractAnswers: true })
   }
 
   const runImportPdf = async (opts: {
     filePath?: string
     fileName?: string
+    autoDetect: boolean
     addQuestionGaps: boolean
     questionGapPx: number
     extractAnswers: boolean
@@ -160,30 +178,34 @@ export default function Sidebar() {
         apiKey: opts.extractAnswers ? geminiApiKey.trim() || undefined : undefined,
         model: geminiModel,
         gapPx,
+        autoDetect: opts.autoDetect,
       })
       if (res.canceled) return
       const imported = res.pages ?? []
-      const pdfTitle = res.fileName?.trim() || opts.fileName || 'Đề PDF'
-      // Luôn ưu tiên đưa toàn bộ nội dung đề thi lên 1 trang canvas duy nhất trước
+      const pdfTitle = res.fileName?.trim() || opts.fileName || 'Tài liệu PDF'
+      const isPlainDoc = res.isExam === false
+      const effectiveHasMargin = !isPlainDoc && gapPx > 0
+      // Luôn ưu tiên đưa toàn bộ nội dung lên 1 trang canvas duy nhất trước
       if (imported.length > 0) {
         addImportedPages(imported, pdfTitle, {
           sourcePdfPath: opts.filePath,
-          hasWhiteMargin: gapPx > 0,
+          hasWhiteMargin: effectiveHasMargin,
         })
-        const modeNote =
-          gapPx > 0
-            ? `${imported.length} khối giãn ${gapPx}px`
+        const modeNote = isPlainDoc
+          ? `PDF tài liệu thường (${imported.length} trang nguyên bản — không giãn dòng/đáp án)`
+          : effectiveHasMargin
+            ? `${imported.length} khối đề giãn ${gapPx}px`
             : `${imported.length} trang gốc nguyên bản (có thể Lưu đè vào PDF gốc)`
         setStatusMsg({
           kind: 'ok',
           text: res.warning
             ? `Đã nạp "${pdfTitle}" (${modeNote}). Lưu ý: ${res.warning}`
-            : `Đã nạp "${pdfTitle}" (${modeNote}) vào 1 trang bảng.`,
+            : `Đã nạp "${pdfTitle}" (${modeNote}).`,
         })
       } else {
         setStatusMsg({ kind: 'err', text: 'Không tìm thấy nội dung trang nào trong PDF.' })
       }
-      if (opts.extractAnswers) {
+      if (opts.extractAnswers && !isPlainDoc) {
         const ans = res.answers
         if (ans && (ans.mcq.length > 0 || ans.true_false.length > 0 || ans.short_answer.length > 0)) {
           setAnswerPrompt({ answers: ans, fileName: pdfTitle, showDetails: false })
@@ -436,29 +458,167 @@ export default function Sidebar() {
     setTimeout(() => setAnswersCopied(false), 1600)
   }
 
+  const handlePickAvatar = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      const img = new Image()
+      img.onload = () => {
+        const size = 256
+        const c = document.createElement('canvas')
+        c.width = size
+        c.height = size
+        const ctx = c.getContext('2d')
+        if (ctx) {
+          const minSide = Math.min(img.width, img.height)
+          const sx = (img.width - minSide) / 2
+          const sy = (img.height - minSide) / 2
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size)
+          setProfile({ profileAvatar: c.toDataURL('image/jpeg', 0.88) })
+        }
+      }
+      img.src = String(reader.result || '')
+    }
+    reader.readAsDataURL(file)
+  }
+
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-[#3E4A44] bg-[#2D3732] text-[#F5F3EE]">
-      {/* Góc thương hiệu Inactive Chemist */}
-      <div className="flex items-center gap-2.5 border-b border-[#3E4A44] bg-[#232B27]/60 px-3 py-2.5">
-        <img
-          src="./brand-cat.png"
-          alt="Inactive Chemist"
-          className="h-9 w-9 shrink-0 rounded-full border-2 border-[#C8925A] object-cover shadow-sm"
-        />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-bold tracking-tight text-[#F5F3EE]">Inactive Chemist</div>
-          <div className="truncate text-[10px] text-[#C8925A]">Chalkboard Chemistry Lab</div>
+      {/* Góc thương hiệu / Hồ sơ giáo viên (click ảnh hoặc tên để tùy chỉnh) + nút ẩn thanh bên trái */}
+      <div className="border-b border-[#3E4A44] bg-[#232B27]/60 px-2.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handlePickAvatar}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => avatarInputRef.current?.click()}
+            title="Bấm để đổi ảnh đại diện"
+            className="group relative h-9 w-9 shrink-0 overflow-hidden rounded-full border-2 border-[#C8925A] shadow-sm"
+          >
+            <img
+              src={profileAvatar || './brand-cat.png'}
+              alt={profileName}
+              className="h-full w-full object-cover"
+            />
+            <span className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition group-hover:opacity-100">
+              <Camera size={14} className="text-[#F5F3EE]" />
+            </span>
+          </button>
+
+          {editingProfile ? (
+            <div className="min-w-0 flex-1 space-y-1">
+              <input
+                autoFocus
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setProfile({
+                      profileName: nameDraft.trim() || 'Inactive Chemist',
+                      profileSubtitle: subDraft.trim(),
+                    })
+                    setEditingProfile(false)
+                  } else if (e.key === 'Escape') {
+                    setEditingProfile(false)
+                  }
+                }}
+                placeholder="Tên hiển thị..."
+                className="w-full rounded border border-[#C8925A] bg-[#232B27] px-1.5 py-0.5 text-xs font-semibold text-[#F5F3EE] outline-none"
+              />
+              <div className="flex items-center gap-1">
+                <input
+                  value={subDraft}
+                  onChange={(e) => setSubDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      setProfile({
+                        profileName: nameDraft.trim() || 'Inactive Chemist',
+                        profileSubtitle: subDraft.trim(),
+                      })
+                      setEditingProfile(false)
+                    } else if (e.key === 'Escape') {
+                      setEditingProfile(false)
+                    }
+                  }}
+                  placeholder="Dòng phụ..."
+                  className="min-w-0 flex-1 rounded border border-[#3E4A44] bg-[#232B27] px-1.5 py-0.5 text-[10px] text-[#C8925A] outline-none focus:border-[#C8925A]"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfile({
+                      profileName: nameDraft.trim() || 'Inactive Chemist',
+                      profileSubtitle: subDraft.trim(),
+                    })
+                    setEditingProfile(false)
+                  }}
+                  title="Lưu tên"
+                  className="rounded bg-[#4E9A6F] p-0.5 text-[#F5F3EE]"
+                >
+                  <Check size={12} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetProfile()
+                    setEditingProfile(false)
+                  }}
+                  title="Khôi phục ảnh & tên mặc định"
+                  className="rounded p-0.5 text-[#B9C0BC] hover:bg-[#3E4A44]"
+                >
+                  <RotateCcw size={11} />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setNameDraft(profileName)
+                setSubDraft(profileSubtitle)
+                setEditingProfile(true)
+              }}
+              title="Bấm để đổi tên hiển thị"
+              className="group min-w-0 flex-1 text-left"
+            >
+              <div className="flex items-center gap-1 truncate text-sm font-bold tracking-tight text-[#F5F3EE]">
+                <span className="truncate">{profileName}</span>
+                <Pencil size={10} className="shrink-0 text-[#B9C0BC] opacity-0 transition group-hover:opacity-100" />
+              </div>
+              {profileSubtitle && (
+                <div className="truncate text-[10px] text-[#C8925A]">{profileSubtitle}</div>
+              )}
+            </button>
+          )}
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            <button
+              onClick={() => {
+                setShowSettings(true)
+                void handleCheckBackend()
+              }}
+              title="Cài đặt Model Gemini & Hệ thống Python"
+              className="rounded-lg p-1.5 text-[#B9C0BC] transition hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
+            >
+              <Settings size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              title="Thu gọn thanh bên trái"
+              className="rounded-lg p-1.5 text-[#B9C0BC] transition hover:bg-[#3E4A44] hover:text-[#C8925A]"
+            >
+              <ChevronLeft size={15} />
+            </button>
+          </div>
         </div>
-        <button
-          onClick={() => {
-            setShowSettings(true)
-            void handleCheckBackend()
-          }}
-          title="Cài đặt Model Gemini & Python Backend"
-          className="rounded-lg p-1.5 text-[#B9C0BC] transition hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
-        >
-          <Settings size={15} />
-        </button>
       </div>
 
       {/* Khu vực quản lý nhiều Notebook (Sổ tay) */}
@@ -696,16 +856,15 @@ export default function Sidebar() {
 
       {/* Modal sắp xếp nhiều ảnh trước khi OCR gộp vào 1 file Word (.docx) */}
       {ocrQueue && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
-          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
-            <div className="mb-2.5 flex items-center justify-between border-b border-[#3E4A44] pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
-                <ScanText size={16} className="text-[#C8925A]" /> Sắp xếp ảnh OCR ({ocrQueue.length} file)
-              </span>
-              <button onClick={() => setOcrQueue(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
-                <X size={16} />
-              </button>
-            </div>
+        <DraggableModal
+          onClose={() => setOcrQueue(null)}
+          title={
+            <>
+              <ScanText size={16} className="shrink-0 text-[#C8925A]" />
+              <span>Sắp xếp ảnh OCR ({ocrQueue.length} file)</span>
+            </>
+          }
+        >
 
             <p className="mb-2 text-[11px] text-[#B9C0BC]">
               Các ảnh sẽ được OCR tuần tự theo thứ tự từ trên xuống dưới và gộp chung vào <strong className="text-[#F5F3EE]">1 file Word (.docx)</strong> duy nhất.
@@ -793,28 +952,42 @@ export default function Sidebar() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </DraggableModal>
       )}
 
-      {/* Modal tùy chọn Import PDF */}
+      {/* Modal tùy chọn Import PDF (có thể kéo di chuyển tự do) */}
       {importPdfDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-md rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-[#3E4A44] pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
-                <FileUp size={16} className="text-[#C8925A]" /> Tùy chọn Nhập PDF
-              </span>
-              <button onClick={() => setImportPdfDialog(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
-                <X size={16} />
-              </button>
-            </div>
-
+        <DraggableModal
+          onClose={() => setImportPdfDialog(null)}
+          title={
+            <>
+              <FileUp size={16} className="shrink-0 text-[#C8925A]" />
+              <span>Tùy chọn Nhập PDF</span>
+            </>
+          }
+        >
             <div className="mb-3 truncate rounded-md border border-[#3E4A44] bg-[#232B27] px-2.5 py-1.5 text-xs text-[#B9C0BC]">
               File: <strong className="text-[#F5F3EE]">{importPdfDialog.fileName}.pdf</strong>
             </div>
 
-            <div className="space-y-3 text-xs text-[#F5F3EE]">
+            <div className="space-y-3 overflow-y-auto text-xs text-[#F5F3EE]">
+              <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[#C8925A]/45 bg-[#232B27] p-2">
+                <input
+                  type="checkbox"
+                  checked={importPdfDialog.autoDetect}
+                  onChange={(e) =>
+                    setImportPdfDialog((prev) => (prev ? { ...prev, autoDetect: e.target.checked } : null))
+                  }
+                  className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
+                />
+                <span>
+                  <strong className="block text-[#C8925A]">Tự động nhận diện PDF tài liệu thường</strong>
+                  <span className="text-[11px] text-[#B9C0BC]">
+                    Nếu là PDF sách, bài giảng, Google / Cốc Cốc / WPS PDF (không phải đề thi có Câu 1, Câu 2...) sẽ tự nhập nguyên bản, <strong>không thêm khoảng trắng</strong> và <strong>không bóc đáp án</strong>.
+                  </span>
+                </span>
+              </label>
+
               <label className="flex cursor-pointer items-start gap-2">
                 <input
                   type="checkbox"
@@ -903,22 +1076,20 @@ export default function Sidebar() {
                 Bắt đầu nhập PDF
               </button>
             </div>
-          </div>
-        </div>
+        </DraggableModal>
       )}
 
-      {/* Modal Xuất 1 / nhiều / toàn bộ trang Notebook sang PDF */}
+      {/* Modal Xuất 1 / nhiều / toàn bộ trang Notebook sang PDF (có thể kéo di chuyển) */}
       {exportPdfDialog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
-          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-[#3E4A44] pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
-                <FileDown size={16} className="text-[#C8925A]" /> Xuất Sổ tay sang PDF
-              </span>
-              <button onClick={() => setExportPdfDialog(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
-                <X size={16} />
-              </button>
-            </div>
+        <DraggableModal
+          onClose={() => setExportPdfDialog(null)}
+          title={
+            <>
+              <FileDown size={16} className="shrink-0 text-[#C8925A]" />
+              <span>Xuất Sổ tay sang PDF</span>
+            </>
+          }
+        >
 
             <div className="space-y-3 overflow-y-auto text-xs text-[#F5F3EE]">
               {(() => {
@@ -1092,22 +1263,20 @@ export default function Sidebar() {
                 Xuất PDF
               </button>
             </div>
-          </div>
-        </div>
+        </DraggableModal>
       )}
 
-      {/* Modal Cài đặt Gemini API Key & Trạng thái Python Backend */}
+      {/* Modal Cài đặt Gemini API Key & Trạng thái Python Backend (có thể kéo di chuyển) */}
       {showSettings && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-md rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
-            <div className="mb-3 flex items-center justify-between border-b border-[#3E4A44] pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
-                <KeyRound size={16} className="text-[#C8925A]" /> Cài đặt Hệ thống Python &amp; Gemini API
-              </span>
-              <button onClick={() => setShowSettings(false)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
-                <X size={16} />
-              </button>
-            </div>
+        <DraggableModal
+          onClose={() => setShowSettings(false)}
+          title={
+            <>
+              <KeyRound size={16} className="shrink-0 text-[#C8925A]" />
+              <span>Cài đặt Hệ thống Python &amp; Gemini API</span>
+            </>
+          }
+        >
             <label className="block text-xs font-medium text-[#F5F3EE]">Gemini API Key (chỉ lưu local trên máy)</label>
             <input
               type="password"
@@ -1171,22 +1340,20 @@ export default function Sidebar() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+        </DraggableModal>
       )}
 
-      {/* Hộp thoại xác nhận xuất file Word đáp án riêng (CHỈ xuất .docx khi người dùng bấm đồng ý) */}
+      {/* Hộp thoại xác nhận xuất file Word đáp án riêng (có thể kéo di chuyển) */}
       {answerPrompt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
-          <div className="flex max-h-[80vh] w-full max-w-md flex-col rounded-xl border border-[#3E4A44] bg-[#2D3732] p-4 text-[#F5F3EE] shadow-2xl">
-            <div className="mb-2 flex items-center justify-between border-b border-[#3E4A44] pb-2">
-              <span className="flex items-center gap-2 text-sm font-semibold text-[#F5F3EE]">
-                <ListChecks size={16} className="text-[#C8925A]" /> Phát hiện bảng đáp án
-              </span>
-              <button onClick={() => setAnswerPrompt(null)} className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]">
-                <X size={16} />
-              </button>
-            </div>
+        <DraggableModal
+          onClose={() => setAnswerPrompt(null)}
+          title={
+            <>
+              <ListChecks size={16} className="shrink-0 text-[#C8925A]" />
+              <span>Phát hiện bảng đáp án</span>
+            </>
+          }
+        >
 
             <p className="text-xs leading-relaxed text-[#B9C0BC]">
               Đã tìm thấy bảng đáp án cho đề này (
@@ -1294,8 +1461,7 @@ export default function Sidebar() {
                 Xuất đáp án (.docx)
               </button>
             </div>
-          </div>
-        </div>
+        </DraggableModal>
       )}
     </aside>
   )
