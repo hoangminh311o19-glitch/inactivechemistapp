@@ -182,14 +182,21 @@ export function nextBondAngle(graph: OrgGraph, atom: OrgAtom): number {
   return bestAngle
 }
 
-/** Bắt góc bội số 30° khi kéo vẽ liên kết */
-export function snapAnglePoint(ax: number, ay: number, px: number, py: number): { x: number; y: number } {
+/** Bắt góc bội số 30° chuẩn `BOND_LEN`; khi giữ Shift (`fine=true`) bắt góc 15° theo độ dài kéo tự do. */
+export function snapAnglePoint(
+  ax: number,
+  ay: number,
+  px: number,
+  py: number,
+  fine = false,
+): { x: number; y: number } {
   const raw = Math.atan2(py - ay, px - ax)
-  const step = Math.PI / 6
+  const step = fine ? Math.PI / 12 : Math.PI / 6
   const snapped = Math.round(raw / step) * step
+  const len = fine ? Math.max(BOND_LEN * 0.6, dist(ax, ay, px, py)) : BOND_LEN
   return {
-    x: Math.round(ax + Math.cos(snapped) * BOND_LEN),
-    y: Math.round(ay + Math.sin(snapped) * BOND_LEN),
+    x: Math.round(ax + Math.cos(snapped) * len),
+    y: Math.round(ay + Math.sin(snapped) * len),
   }
 }
 
@@ -598,9 +605,56 @@ export function computeCurvedArrowGeometry(a: OrgCurvedArrow): { path: string; h
 
 export function deleteAtoms(graph: OrgGraph, atomIds: Set<string>): OrgGraph {
   return {
+    ...graph,
     atoms: graph.atoms.filter((a) => !atomIds.has(a.id)),
     bonds: graph.bonds.filter((b) => !atomIds.has(b.from) && !atomIds.has(b.to)),
   }
+}
+
+/**
+ * Học từ ReShiki (`joining/atom_merge.rs`): gộp đỉnh `sourceId` vào `targetId` khi kéo thả trùng đỉnh.
+ * Giữ nguyên vị trí `targetId` để vòng không bị méo, nối lại toàn bộ liên kết và loại liên kết trùng/tự nối.
+ */
+export function mergeAtomPair(graph: OrgGraph, sourceId: string, targetId: string): OrgGraph {
+  if (sourceId === targetId) return graph
+  const src = graph.atoms.find((a) => a.id === sourceId)
+  const dst = graph.atoms.find((a) => a.id === targetId)
+  if (!src || !dst) return graph
+
+  const mergedLabel = dst.label || src.label
+  const atoms = graph.atoms
+    .filter((a) => a.id !== sourceId)
+    .map((a) => (a.id === targetId ? { ...a, label: mergedLabel } : a))
+
+  const seenPairs = new Set<string>()
+  const bonds: OrgBond[] = []
+  for (const b of graph.bonds) {
+    const from = b.from === sourceId ? targetId : b.from
+    const to = b.to === sourceId ? targetId : b.to
+    if (from === to) continue
+    const key = from < to ? `${from}|${to}` : `${to}|${from}`
+    if (seenPairs.has(key)) continue
+    seenPairs.add(key)
+    bonds.push({ ...b, from, to })
+  }
+  return { ...graph, atoms, bonds }
+}
+
+/** Tìm toàn bộ các nguyên tử thuộc cùng 1 phân tử liên thông (dùng cho double-click chọn cả phân tử). */
+export function getConnectedComponent(graph: OrgGraph, startAtomId: string): Set<string> {
+  const visited = new Set<string>([startAtomId])
+  const queue = [startAtomId]
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    for (const b of graph.bonds) {
+      const next = b.from === cur ? b.to : b.to === cur ? b.from : null
+      if (next && !visited.has(next)) {
+        visited.add(next)
+        queue.push(next)
+      }
+    }
+  }
+  return visited
 }
 
 /**

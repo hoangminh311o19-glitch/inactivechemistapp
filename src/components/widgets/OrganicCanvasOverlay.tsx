@@ -50,9 +50,11 @@ import {
   findNearestBond,
   findValenceErrors,
   fuseRingOnBond,
+  getConnectedComponent,
   layoutAtomLabel,
   layoutAtomLocant,
   layoutAtomMarks,
+  mergeAtomPair,
   nextBondAngle,
   snapAnglePoint,
   straightenTripleBond,
@@ -194,9 +196,16 @@ export default function OrganicCanvasOverlay() {
   const [customGroup, setCustomGroup] = useState('')
   const [hoverAtomId, setHoverAtomId] = useState<string | null>(null)
   const [hoverBondId, setHoverBondId] = useState<string | null>(null)
+  const [cursorScene, setCursorScene] = useState<{ x: number; y: number } | null>(null)
+  const [mergeTargetId, setMergeTargetId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null)
   const [showShortcuts, setShowShortcuts] = useState(false)
+  const prevToolRef = useRef<Tool>({ kind: 'bond', type: 'single' })
+
+  // Bán kính bắt chuột theo pixel màn hình (~14px cho đỉnh, ~12px cho cạnh) bất kể mức zoom Excalidraw
+  const atomHitR = Math.max(12, 14 / vp.zoom)
+  const bondHitR = Math.max(10, 12 / vp.zoom)
 
   // Tìm kiếm hợp chất / SMILES
   const [searchQuery, setSearchQuery] = useState('')
@@ -216,7 +225,14 @@ export default function OrganicCanvasOverlay() {
   const [arrowBelow, setArrowBelow] = useState('')
 
   const clipboardIds = useRef<Set<string>>(new Set())
-  const [dragBond, setDragBond] = useState<{ from: OrgAtom; toX: number; toY: number } | null>(null)
+  const [dragBond, setDragBond] = useState<{
+    fromAtom: OrgAtom | null
+    startX: number
+    startY: number
+    toX: number
+    toY: number
+    snapAtomId: string | null
+  } | null>(null)
   const [dragChain, setDragChain] = useState<{
     startAtomId: string | null
     startX: number
@@ -503,6 +519,18 @@ export default function OrganicCanvasOverlay() {
         return
       }
 
+      // Space -> Chuyển nhanh giữa công cụ Di chuyển/Chọn và công cụ vẽ trước đó
+      if (e.key === ' ') {
+        e.preventDefault()
+        if (tool.kind === 'move') {
+          setTool(prevToolRef.current)
+        } else {
+          prevToolRef.current = tool
+          setTool({ kind: 'move' })
+        }
+        return
+      }
+
       const k = e.key.toLowerCase()
       if (k === 'e') {
         e.preventDefault()
@@ -554,6 +582,7 @@ export default function OrganicCanvasOverlay() {
           return SIMPLE_ATOM_HOTKEY[k]
         }
         if (hoverAtomId) {
+          // Hover & Press: đổi ngay đỉnh đang hover, GIỮ NGUYÊN công cụ chuột hiện tại
           const targetAtom = graph.atoms.find((a) => a.id === hoverAtomId)
           if (targetAtom) {
             const nextLabel = resolveCycle(targetAtom.label)
@@ -562,6 +591,14 @@ export default function OrganicCanvasOverlay() {
               atoms: graph.atoms.map((a) => (a.id === hoverAtomId ? { ...a, label: nextLabel } : a)),
             })
           }
+        } else if (tool.kind === 'move' && selectedIds.size > 0) {
+          // Đang chọn nhiều đỉnh trong Move mode -> áp dụng cho toàn bộ đỉnh đang chọn
+          const firstSel = graph.atoms.find((a) => selectedIds.has(a.id))
+          const nextLabel = resolveCycle(firstSel?.label ?? null)
+          commit({
+            ...graph,
+            atoms: graph.atoms.map((a) => (selectedIds.has(a.id) ? { ...a, label: nextLabel } : a)),
+          })
         } else {
           const curToolLabel = tool.kind === 'atom' ? tool.label : null
           setTool({ kind: 'atom', label: resolveCycle(curToolLabel) })
@@ -599,8 +636,8 @@ export default function OrganicCanvasOverlay() {
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return
     const { x, y } = svgPoint(e)
-    const hitAtom = findNearestAtom(graph, x, y)
-    const hitBond = hitAtom ? null : findNearestBond(graph, x, y)
+    const hitAtom = findNearestAtom(graph, x, y, atomHitR)
+    const hitBond = hitAtom ? null : findNearestBond(graph, x, y, bondHitR)
 
     if (tool.kind === 'erase') {
       if (hitAtom) {
@@ -713,15 +750,56 @@ export default function OrganicCanvasOverlay() {
     }
 
     if (tool.kind === 'move') {
+      // Double-click vào 1 đỉnh hoặc 1 cạnh -> chọn toàn bộ phân tử liên thông (connected component)
+      if (e.detail >= 2 && (hitAtom || hitBond)) {
+        const seedId = hitAtom ? hitAtom.id : hitBond!.from
+        const comp = getConnectedComponent(graph, seedId)
+        setSelectedIds((prev) => (e.shiftKey ? new Set([...prev, ...comp]) : comp))
+        return
+      }
       if (hitAtom) {
+        if (e.shiftKey) {
+          setSelectedIds((prev) => {
+            const next = new Set(prev)
+            if (next.has(hitAtom.id)) next.delete(hitAtom.id)
+            else next.add(hitAtom.id)
+            return next
+          })
+          return
+        }
         setHistory((h) => [...h.slice(-29), graph])
         setFuture([])
         const moveSet = selectedIds.has(hitAtom.id) ? selectedIds : new Set([hitAtom.id])
         if (!selectedIds.has(hitAtom.id)) setSelectedIds(moveSet)
         dragMove.current = { ids: moveSet, lastX: x, lastY: y }
         e.currentTarget.setPointerCapture(e.pointerId)
+      } else if (hitBond) {
+        if (e.shiftKey) {
+          setSelectedIds((prev) => {
+            const next = new Set(prev)
+            const bothIn = next.has(hitBond.from) && next.has(hitBond.to)
+            if (bothIn) {
+              next.delete(hitBond.from)
+              next.delete(hitBond.to)
+            } else {
+              next.add(hitBond.from)
+              next.add(hitBond.to)
+            }
+            return next
+          })
+          return
+        }
+        setHistory((h) => [...h.slice(-29), graph])
+        setFuture([])
+        const moveSet =
+          selectedIds.has(hitBond.from) && selectedIds.has(hitBond.to)
+            ? selectedIds
+            : new Set([hitBond.from, hitBond.to])
+        setSelectedIds(moveSet)
+        dragMove.current = { ids: moveSet, lastX: x, lastY: y }
+        e.currentTarget.setPointerCapture(e.pointerId)
       } else {
-        setSelectedIds(new Set())
+        if (!e.shiftKey) setSelectedIds(new Set())
         setMarquee({ x1: x, y1: y, x2: x, y2: y })
         e.currentTarget.setPointerCapture(e.pointerId)
       }
@@ -803,36 +881,54 @@ export default function OrganicCanvasOverlay() {
     }
 
     if (hitAtom) {
-      setDragBond({ from: hitAtom, toX: hitAtom.x, toY: hitAtom.y })
+      setDragBond({
+        fromAtom: hitAtom,
+        startX: hitAtom.x,
+        startY: hitAtom.y,
+        toX: hitAtom.x,
+        toY: hitAtom.y,
+        snapAtomId: null,
+      })
       e.currentTarget.setPointerCapture(e.pointerId)
     } else {
-      const a1: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: Math.round(x), y: Math.round(y), label: '' }
-      const a2: OrgAtom = {
-        id: Math.random().toString(36).slice(2, 9),
-        x: Math.round(x + Math.cos(-Math.PI / 6) * BOND_LEN),
-        y: Math.round(y + Math.sin(-Math.PI / 6) * BOND_LEN),
-        label: '',
-      }
-      commit({
-        ...graph,
-        atoms: [...graph.atoms, a1, a2],
-        bonds: [...graph.bonds, { id: Math.random().toString(36).slice(2, 9), from: a1.id, to: a2.id, type: tool.type }],
-      })
+      // Bắt đầu kéo từ chỗ trống: nếu thả nhanh (<10px) tạo 1 liên kết -30°, nếu kéo dài tạo liên kết theo hướng chuột
+      const sx = Math.round(x)
+      const sy = Math.round(y)
+      setDragBond({ fromAtom: null, startX: sx, startY: sy, toX: sx, toY: sy, snapAtomId: null })
+      e.currentTarget.setPointerCapture(e.pointerId)
     }
   }
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const { x, y } = svgPoint(e)
+    setCursorScene({ x, y })
+
     if (dragMove.current) {
       const dx = x - dragMove.current.lastX
       const dy = y - dragMove.current.lastY
       dragMove.current.lastX = x
       dragMove.current.lastY = y
       const ids = dragMove.current.ids
-      setGraph((g) => ({
-        ...g,
-        atoms: g.atoms.map((a) => (ids.has(a.id) ? { ...a, x: Math.round(a.x + dx), y: Math.round(a.y + dy) } : a)),
-      }))
+      let nextMovedAtom: OrgAtom | null = null
+      setGraph((g) => {
+        const nextAtoms = g.atoms.map((a) => {
+          if (!ids.has(a.id)) return a
+          const updated = { ...a, x: Math.round(a.x + dx), y: Math.round(a.y + dy) }
+          if (ids.size === 1) nextMovedAtom = updated
+          return updated
+        })
+        return { ...g, atoms: nextAtoms }
+      })
+      // Nếu đang kéo 1 đỉnh duy nhất gần 1 đỉnh khác -> hiện vòng snap xanh báo hiệu sẽ gộp (merge) khi thả
+      if (ids.size === 1) {
+        const draggedId = [...ids][0]
+        const target = graph.atoms.find(
+          (a) => a.id !== draggedId && dist(a.x, a.y, nextMovedAtom ? (nextMovedAtom as OrgAtom).x : x, nextMovedAtom ? (nextMovedAtom as OrgAtom).y : y) < atomHitR,
+        )
+        setMergeTargetId(target?.id ?? null)
+      } else {
+        setMergeTargetId(null)
+      }
       return
     }
     if (marquee) {
@@ -858,26 +954,42 @@ export default function OrganicCanvasOverlay() {
       return
     }
     if (dragBond) {
-      const hit = findNearestAtom(graph, x, y)
-      if (hit && hit.id !== dragBond.from.id) {
-        setDragBond({ from: dragBond.from, toX: hit.x, toY: hit.y })
-      } else if (Math.hypot(x - dragBond.from.x, y - dragBond.from.y) < 12) {
-        setDragBond({ from: dragBond.from, toX: dragBond.from.x, toY: dragBond.from.y })
+      const hit = findNearestAtom(graph, x, y, atomHitR)
+      if (hit && hit.id !== dragBond.fromAtom?.id) {
+        setDragBond({ ...dragBond, toX: hit.x, toY: hit.y, snapAtomId: hit.id })
+        setMergeTargetId(hit.id)
+      } else if (Math.hypot(x - dragBond.startX, y - dragBond.startY) < 10) {
+        setDragBond({ ...dragBond, toX: dragBond.startX, toY: dragBond.startY, snapAtomId: null })
+        setMergeTargetId(null)
       } else {
-        const p = snapAnglePoint(dragBond.from.x, dragBond.from.y, x, y)
-        setDragBond({ from: dragBond.from, toX: p.x, toY: p.y })
+        const p = snapAnglePoint(dragBond.startX, dragBond.startY, x, y, e.shiftKey)
+        const snapEnd = findNearestAtom(graph, p.x, p.y, 12)
+        if (snapEnd && snapEnd.id !== dragBond.fromAtom?.id) {
+          setDragBond({ ...dragBond, toX: snapEnd.x, toY: snapEnd.y, snapAtomId: snapEnd.id })
+          setMergeTargetId(snapEnd.id)
+        } else {
+          setDragBond({ ...dragBond, toX: p.x, toY: p.y, snapAtomId: null })
+          setMergeTargetId(null)
+        }
       }
       return
     }
-    const nearAtom = findNearestAtom(graph, x, y)
+    const nearAtom = findNearestAtom(graph, x, y, atomHitR)
     setHoverAtomId(nearAtom?.id ?? null)
-    const nearBond = nearAtom ? null : findNearestBond(graph, x, y)
+    const nearBond = nearAtom ? null : findNearestBond(graph, x, y, bondHitR)
     setHoverBondId(nearBond?.id ?? null)
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
     if (dragMove.current) {
+      const movedIds = dragMove.current.ids
       dragMove.current = null
+      if (movedIds.size === 1 && mergeTargetId) {
+        const draggedId = [...movedIds][0]
+        setGraph((g) => mergeAtomPair(g, draggedId, mergeTargetId))
+        setSelectedIds(new Set([mergeTargetId]))
+      }
+      setMergeTargetId(null)
       return
     }
     if (marquee) {
@@ -929,31 +1041,59 @@ export default function OrganicCanvasOverlay() {
     }
     if (!dragBond || tool.kind !== 'bond') return
     const { x, y } = svgPoint(e)
-    const { from } = dragBond
+    const { fromAtom, startX, startY, toX, toY, snapAtomId } = dragBond
     setDragBond(null)
+    setMergeTargetId(null)
 
-    const moved = Math.hypot(x - from.x, y - from.y)
-    if (moved < 12) {
-      const ang = nextBondAngle(graph, from)
-      const nx = Math.round(from.x + Math.cos(ang) * BOND_LEN)
-      const ny = Math.round(from.y + Math.sin(ang) * BOND_LEN)
-      const hit = findNearestAtom(graph, nx, ny, 14)
-      if (hit && hit.id !== from.id) {
-        commit(addOrUpdateBond(graph, from.id, hit.id, tool.type))
+    const moved = Math.hypot(x - startX, y - startY)
+    if (!fromAtom) {
+      // Kéo hoặc click từ chỗ trống
+      const a1: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: startX, y: startY, label: '' }
+      if (moved < 10) {
+        const a2: OrgAtom = {
+          id: Math.random().toString(36).slice(2, 9),
+          x: Math.round(startX + Math.cos(-Math.PI / 6) * BOND_LEN),
+          y: Math.round(startY + Math.sin(-Math.PI / 6) * BOND_LEN),
+          label: '',
+        }
+        commit({
+          ...graph,
+          atoms: [...graph.atoms, a1, a2],
+          bonds: [...graph.bonds, { id: Math.random().toString(36).slice(2, 9), from: a1.id, to: a2.id, type: tool.type }],
+        })
+      } else if (snapAtomId) {
+        commit(addOrUpdateBond({ ...graph, atoms: [...graph.atoms, a1] }, a1.id, snapAtomId, tool.type))
       } else {
-        const newAtom: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: nx, y: ny, label: '' }
-        commit(addOrUpdateBond({ ...graph, atoms: [...graph.atoms, newAtom] }, from.id, newAtom.id, tool.type))
+        const a2: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: toX, y: toY, label: '' }
+        commit({
+          ...graph,
+          atoms: [...graph.atoms, a1, a2],
+          bonds: [...graph.bonds, { id: Math.random().toString(36).slice(2, 9), from: a1.id, to: a2.id, type: tool.type }],
+        })
       }
       return
     }
 
-    const hit = findNearestAtom(graph, x, y)
-    if (hit && hit.id !== from.id) {
-      commit(addOrUpdateBond(graph, from.id, hit.id, tool.type))
+    // Kéo hoặc click từ đỉnh có sẵn
+    if (moved < 10) {
+      const ang = nextBondAngle(graph, fromAtom)
+      const nx = Math.round(fromAtom.x + Math.cos(ang) * BOND_LEN)
+      const ny = Math.round(fromAtom.y + Math.sin(ang) * BOND_LEN)
+      const hit = findNearestAtom(graph, nx, ny, 14)
+      if (hit && hit.id !== fromAtom.id) {
+        commit(addOrUpdateBond(graph, fromAtom.id, hit.id, tool.type))
+      } else {
+        const newAtom: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: nx, y: ny, label: '' }
+        commit(addOrUpdateBond({ ...graph, atoms: [...graph.atoms, newAtom] }, fromAtom.id, newAtom.id, tool.type))
+      }
+      return
+    }
+
+    if (snapAtomId && snapAtomId !== fromAtom.id) {
+      commit(addOrUpdateBond(graph, fromAtom.id, snapAtomId, tool.type))
     } else {
-      const p = snapAnglePoint(from.x, from.y, x, y)
-      const newAtom: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: p.x, y: p.y, label: '' }
-      commit(addOrUpdateBond({ ...graph, atoms: [...graph.atoms, newAtom] }, from.id, newAtom.id, tool.type))
+      const newAtom: OrgAtom = { id: Math.random().toString(36).slice(2, 9), x: toX, y: toY, label: '' }
+      commit(addOrUpdateBond({ ...graph, atoms: [...graph.atoms, newAtom] }, fromAtom.id, newAtom.id, tool.type))
     }
   }
 
@@ -974,6 +1114,43 @@ export default function OrganicCanvasOverlay() {
     [graph, labelMap, renderOpts],
   )
 
+  // Bóng mờ (ghost preview) vị trí vòng sẽ đặt trước khi click (ReShiki parity: preview === committed edit)
+  const ringGhost = useMemo(() => {
+    if (tool.kind !== 'ring' || !cursorScene) return null
+    const { x, y } = cursorScene
+    let preview: OrgGraph
+    if (tool.chair) {
+      preview = addChairRing(graph, x, y)
+    } else if (tool.haworth) {
+      preview = addHaworthRing(graph, tool.haworth, x, y)
+    } else if (hoverBondId) {
+      preview = fuseRingOnBond(graph, hoverBondId, tool.sides, tool.aromatic)
+    } else if (hoverAtomId) {
+      const ha = atomMap.get(hoverAtomId)
+      if (!ha) return null
+      const ang = nextBondAngle(graph, ha)
+      const r = BOND_LEN / (2 * Math.sin(Math.PI / tool.sides))
+      preview = addRing(graph, tool.sides, ha.x + Math.cos(ang) * r, ha.y + Math.sin(ang) * r, tool.aromatic)
+    } else {
+      preview = addRing(graph, tool.sides, x, y, tool.aromatic)
+    }
+    const existingBondIds = new Set(graph.bonds.map((b) => b.id))
+    const newBonds = preview.bonds.filter((b) => !existingBondIds.has(b.id))
+    const pAtomMap = new Map(preview.atoms.map((a) => [a.id, a]))
+    return { newBonds, pAtomMap, preview }
+  }, [tool, cursorScene, graph, hoverBondId, hoverAtomId, atomMap])
+
+  const svgCursor =
+    tool.kind === 'move'
+      ? dragMove.current
+        ? 'cursor-grabbing'
+        : hoverAtomId || hoverBondId
+          ? 'cursor-grab'
+          : 'cursor-default'
+      : tool.kind === 'erase' || ((tool.kind === 'atom' || tool.kind === 'charge' || tool.kind === 'electrons' || tool.kind === 'locant') && hoverAtomId)
+        ? 'cursor-pointer'
+        : 'cursor-crosshair'
+
   const isSelected = (t: Tool) => JSON.stringify(t) === JSON.stringify(tool)
   const toolBtn = (active: boolean) =>
     `rounded border px-1.5 py-0.5 text-[11px] font-medium transition ${
@@ -988,13 +1165,15 @@ export default function OrganicCanvasOverlay() {
       <svg
         ref={svgRef}
         viewBox={`${vbX} ${vbY} ${vbW} ${vbH}`}
-        className="pointer-events-auto block h-full w-full cursor-crosshair select-none bg-transparent"
+        className={`pointer-events-auto block h-full w-full select-none bg-transparent ${svgCursor}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerLeave={() => {
           setHoverAtomId(null)
           setHoverBondId(null)
+          setCursorScene(null)
+          setMergeTargetId(null)
         }}
       >
         {/* Các liên kết (chuẩn ACS Document 1996) */}
@@ -1029,15 +1208,29 @@ export default function OrganicCanvasOverlay() {
             )
           })}
 
-          {dragBond && (dragBond.toX !== dragBond.from.x || dragBond.toY !== dragBond.from.y) && (
+          {dragBond && (dragBond.toX !== dragBond.startX || dragBond.toY !== dragBond.startY) && (
             <line
-              x1={dragBond.from.x}
-              y1={dragBond.from.y}
+              x1={dragBond.startX}
+              y1={dragBond.startY}
               x2={dragBond.toX}
               y2={dragBond.toY}
-              strokeDasharray="5 4"
-              opacity={0.7}
+              stroke="#6366f1"
+              strokeWidth={ACS_LINE_WIDTH + 0.4}
+              strokeDasharray="5 3"
+              opacity={0.85}
             />
+          )}
+
+          {/* Bóng mờ (ghost preview) vị trí vòng trước khi click */}
+          {ringGhost && (
+            <g stroke="#6366f1" strokeWidth={ACS_LINE_WIDTH} strokeDasharray="4 3" opacity={0.6}>
+              {ringGhost.newBonds.map((b) => {
+                const a1 = ringGhost.pAtomMap.get(b.from)
+                const a2 = ringGhost.pAtomMap.get(b.to)
+                if (!a1 || !a2) return null
+                return <line key={b.id} x1={a1.x} y1={a1.y} x2={a2.x} y2={a2.y} />
+              })}
+            </g>
           )}
 
           {dragChain && dragChain.points.length >= 2 && (
@@ -1202,6 +1395,9 @@ export default function OrganicCanvasOverlay() {
               )}
               {hoverAtomId === a.id && (
                 <circle cx={a.x} cy={a.y} r="10" fill="rgba(99,102,241,0.22)" stroke="#6366f1" strokeWidth="1.2" />
+              )}
+              {mergeTargetId === a.id && (
+                <circle cx={a.x} cy={a.y} r="13" fill="rgba(16,185,129,0.25)" stroke="#10b981" strokeWidth="2" />
               )}
               {lbl && (
                 <text
@@ -1481,7 +1677,7 @@ export default function OrganicCanvasOverlay() {
               <div><strong>Đỉnh:</strong> C (ẩn) · O (OH↔O) · N (NH₂↔N) · H, F, L(Cl), B(Br), I, S, P, A(COOH), M(CH₃) · +/- · . (•/:)</div>
               <div><strong>Liên kết:</strong> 1, 2, 3, W (nêm), D (đứt), K (mạch zigzag)</div>
               <div><strong>Vòng:</strong> 4, 5, 6, R/7 (Benzen · click liên kết để ghép chung cạnh)</div>
-              <div><strong>Chỉnh sửa:</strong> V (chọn/kéo) · Ctrl+A/C/V/D · E (tẩy) · Del · Ctrl+Z/Y · Ctrl+Enter/Esc (chốt xuống bảng)</div>
+              <div><strong>Chỉnh sửa:</strong> Space / V (chọn/kéo · double-click chọn cả phân tử · kéo đỉnh trùng đỉnh để gộp) · Ctrl+A/C/V/D · E (tẩy) · Del · Ctrl+Z/Y · Ctrl+Enter/Esc (chốt xuống bảng)</div>
             </div>
           </div>
         )}
