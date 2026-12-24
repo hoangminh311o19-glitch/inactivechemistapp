@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Check,
+  Copy,
   Eraser,
   FlipHorizontal2,
   FlipVertical2,
+  Hash,
   HelpCircle,
   Move,
   PenLine,
@@ -25,22 +27,27 @@ import {
 } from '../../data/commonCompounds'
 import { useAppStore } from '../../store/useAppStore'
 import { toUnicodeFormula } from './chemText'
-import { parseSmilesToGraph } from './smilesParser'
+import { graphToSmiles, parseSmilesToGraph } from './smilesParser'
 import {
   ACS_FONT_FAMILY,
   ACS_FONT_SIZE,
   ACS_LINE_WIDTH,
   addChainPoints,
   addChairRing,
+  addHaworthRing,
   addOrUpdateBond,
   addRing,
   analyzeFormula,
   BOND_LEN,
   computeBondGeometry,
+  computeCurvedArrowGeometry,
   computeZigzagChain,
   deleteAtom,
   deleteAtoms,
   deleteBond,
+  dist,
+  duplicateAtoms,
+  elementInkColor,
   EMPTY_GRAPH,
   exportOrganicSvg,
   findNearestAtom,
@@ -48,6 +55,7 @@ import {
   findValenceErrors,
   fuseRingOnBond,
   layoutAtomLabel,
+  layoutAtomLocant,
   layoutAtomMarks,
   makePreset,
   nextBondAngle,
@@ -56,16 +64,25 @@ import {
   transformAtoms,
   type BondType,
   type OrgAtom,
+  type OrgBracket,
+  type OrgCurvedArrow,
   type OrgGraph,
+  type OrgReactionArrow,
+  type OrgRenderOptions,
 } from './organicGraph'
 
 type Tool =
   | { kind: 'bond'; type: BondType }
   | { kind: 'chain' }
-  | { kind: 'ring'; sides: number; aromatic?: boolean; chair?: boolean }
+  | { kind: 'ring'; sides: number; aromatic?: boolean; chair?: boolean; haworth?: 5 | 6 }
   | { kind: 'atom'; label: string }
   | { kind: 'charge'; delta: 1 | -1 }
   | { kind: 'electrons' }
+  | { kind: 'locant' }
+  | { kind: 'bracket'; bracketKind: 'polymer' | 'ts' }
+  | { kind: 'plus' }
+  | { kind: 'reaction'; arrowKind: 'forward' | 'equilibrium' | 'resonance' }
+  | { kind: 'curved'; electrons: 2 | 1 }
   | { kind: 'move' }
   | { kind: 'erase' }
 
@@ -75,12 +92,24 @@ const BOND_TOOLS: { type: BondType; label: string; glyph: string; key: string }[
   { type: 'triple', label: 'Liên kết ba (3)', glyph: '≡', key: '3' },
   { type: 'wedge', label: 'Nêm đặc (W)', glyph: '▶', key: 'W' },
   { type: 'dash', label: 'Nêm đứt (D)', glyph: '┆', key: 'D' },
+  { type: 'hbond', label: 'Liên kết hiđro (nét chấm)', glyph: '⋯', key: '' },
+  { type: 'partial', label: 'Liên kết bán phần / TS (nét đứt)', glyph: '---', key: '' },
 ]
 
-const RING_TOOLS: { sides: number; aromatic?: boolean; chair?: boolean; label: string; glyph: string; key: string }[] = [
+const RING_TOOLS: {
+  sides: number
+  aromatic?: boolean
+  chair?: boolean
+  haworth?: 5 | 6
+  label: string
+  glyph: string
+  key: string
+}[] = [
   { sides: 6, aromatic: true, label: 'Vòng benzen (R / 7 · click liên kết để ghép chung cạnh)', glyph: '⌬', key: 'R' },
   { sides: 6, label: 'Cyclohexane (6 · click liên kết để ghép chung cạnh)', glyph: '⬡', key: '6' },
   { sides: 6, chair: true, label: 'Vòng ghế Cyclohexane', glyph: 'Ghế', key: '' },
+  { sides: 6, haworth: 6, label: 'Vòng Haworth 6 cạnh (Glucozơ)', glyph: 'H6', key: '' },
+  { sides: 5, haworth: 5, label: 'Vòng Haworth 5 cạnh (Fructozơ)', glyph: 'H5', key: '' },
   { sides: 5, label: 'Cyclopentane (5 · click liên kết để ghép chung cạnh)', glyph: '⬠', key: '5' },
   { sides: 4, label: 'Cyclobutane (4)', glyph: '▢', key: '4' },
   { sides: 3, label: 'Cyclopropane', glyph: '△', key: '' },
@@ -152,8 +181,22 @@ export default function OrganicEditorModal() {
     () => COMMON_COMPOUNDS.find((c) => c.id === 'benzene') ?? null,
   )
   const [formulaInserted, setFormulaInserted] = useState(false)
+  const [smilesCopied, setSmilesCopied] = useState(false)
 
-  // Trạng thái kéo vẽ liên kết, kéo mạch zigzag hoặc di chuyển nguyên tử
+  // Tùy chọn hiển thị chuẩn IUPAC / ReShiki / reaction-draw
+  const [colorByElement, setColorByElement] = useState(false)
+  const [circledCharge, setCircledCharge] = useState(false)
+  const [showTerminalMethyl, setShowTerminalMethyl] = useState(false)
+
+  // Tham số cho dấu ngoặc polyme & điều kiện trên/dưới mũi tên phản ứng
+  const [polymerSub, setPolymerSub] = useState('n')
+  const [arrowAbove, setArrowAbove] = useState('t°, xt')
+  const [arrowBelow, setArrowBelow] = useState('')
+
+  // Bộ nhớ tạm Copy/Paste trong editor
+  const clipboardIds = useRef<Set<string>>(new Set())
+
+  // Trạng thái kéo vẽ liên kết, mạch, ngoặc, mũi tên phản ứng/cong hoặc di chuyển
   const [dragBond, setDragBond] = useState<{ from: OrgAtom; toX: number; toY: number } | null>(null)
   const [dragChain, setDragChain] = useState<{
     startAtomId: string | null
@@ -161,6 +204,9 @@ export default function OrganicEditorModal() {
     startY: number
     points: { x: number; y: number }[]
   } | null>(null)
+  const [dragBracket, setDragBracket] = useState<OrgBracket | null>(null)
+  const [dragReaction, setDragReaction] = useState<OrgReactionArrow | null>(null)
+  const [dragCurved, setDragCurved] = useState<OrgCurvedArrow | null>(null)
   const dragMove = useRef<{ ids: Set<string>; lastX: number; lastY: number } | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
 
@@ -269,12 +315,25 @@ export default function OrganicEditorModal() {
     [commit, graph],
   )
 
+  const renderOpts = useMemo<OrgRenderOptions>(
+    () => ({ colorByElement, circledCharge, showTerminalMethyl, isDark }),
+    [colorByElement, circledCharge, showTerminalMethyl, isDark],
+  )
+
   const handleInsert = useCallback(() => {
-    const exported = exportOrganicSvg(graph, inkColor())
+    const exported = exportOrganicSvg(graph, inkColor(), renderOpts)
     if (exported && insertImage(exported.dataURL, 'image/svg+xml', exported.width, exported.height)) {
       closeWidget()
     }
-  }, [graph, closeWidget])
+  }, [graph, renderOpts, closeWidget])
+
+  const handleCopySmiles = async () => {
+    const sm = graphToSmiles(graph)
+    if (!sm) return
+    await navigator.clipboard.writeText(sm)
+    setSmilesCopied(true)
+    setTimeout(() => setSmilesCopied(false), 1500)
+  }
 
   // Hệ thống phím tắt chuẩn ChemDraw / Reshiki (chỉ hoạt động khi không gõ trong input/textarea)
   useEffect(() => {
@@ -342,6 +401,32 @@ export default function OrganicEditorModal() {
         e.preventDefault()
         setSelectedIds(new Set(graph.atoms.map((a) => a.id)))
         setTool({ kind: 'move' })
+        return
+      }
+
+      // Ctrl + C -> Copy nhóm chọn (hoặc cả phân tử)
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault()
+        clipboardIds.current =
+          selectedIds.size > 0 ? new Set(selectedIds) : new Set(graph.atoms.map((a) => a.id))
+        return
+      }
+
+      // Ctrl + V hoặc Ctrl + D -> Dán / Nhân đôi nhóm chọn
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 'v' || e.key.toLowerCase() === 'd')
+      ) {
+        e.preventDefault()
+        const src = e.key.toLowerCase() === 'v' && clipboardIds.current.size > 0 ? clipboardIds.current : selectedIds
+        const { graph: nextG, newIds } = duplicateAtoms(graph, src, 54, 34)
+        if (newIds.size > 0) {
+          commit(nextG)
+          setSelectedIds(newIds)
+          setTool({ kind: 'move' })
+        }
         return
       }
 
@@ -486,8 +571,115 @@ export default function OrganicEditorModal() {
     const hitBond = hitAtom ? null : findNearestBond(graph, x, y)
 
     if (tool.kind === 'erase') {
-      if (hitAtom) commit(deleteAtom(graph, hitAtom.id))
-      else if (hitBond) commit(deleteBond(graph, hitBond.id))
+      if (hitAtom) {
+        commit(deleteAtom(graph, hitAtom.id))
+        return
+      }
+      if (hitBond) {
+        commit(deleteBond(graph, hitBond.id))
+        return
+      }
+      // Xóa dấu +, mũi tên phản ứng, mũi tên cong hoặc dấu ngoặc khi click gần
+      const hitPlus = (graph.plusSigns ?? []).find((p) => dist(p.x, p.y, x, y) < 18)
+      if (hitPlus) {
+        commit({ ...graph, plusSigns: (graph.plusSigns ?? []).filter((p) => p.id !== hitPlus.id) })
+        return
+      }
+      const hitArrow = (graph.reactionArrows ?? []).find(
+        (r) => dist((r.x1 + r.x2) / 2, (r.y1 + r.y2) / 2, x, y) < 35,
+      )
+      if (hitArrow) {
+        commit({ ...graph, reactionArrows: (graph.reactionArrows ?? []).filter((r) => r.id !== hitArrow.id) })
+        return
+      }
+      const hitCurved = (graph.curvedArrows ?? []).find(
+        (c) =>
+          dist((c.x1 + c.x2) / 2, (c.y1 + c.y2) / 2, x, y) < 28 ||
+          dist(c.x1, c.y1, x, y) < 16 ||
+          dist(c.x2, c.y2, x, y) < 16,
+      )
+      if (hitCurved) {
+        commit({ ...graph, curvedArrows: (graph.curvedArrows ?? []).filter((c) => c.id !== hitCurved.id) })
+        return
+      }
+      const hitBr = (graph.brackets ?? []).find(
+        (br) =>
+          (Math.abs(x - br.x1) < 14 || Math.abs(x - br.x2) < 14) &&
+          y >= Math.min(br.y1, br.y2) - 10 &&
+          y <= Math.max(br.y1, br.y2) + 10,
+      )
+      if (hitBr) {
+        commit({ ...graph, brackets: (graph.brackets ?? []).filter((br) => br.id !== hitBr.id) })
+      }
+      return
+    }
+
+    if (tool.kind === 'locant') {
+      if (hitAtom) {
+        const nextNum = hitAtom.locant
+          ? undefined
+          : Math.max(0, ...graph.atoms.map((a) => a.locant ?? 0)) + 1
+        commit({
+          ...graph,
+          atoms: graph.atoms.map((a) => (a.id === hitAtom.id ? { ...a, locant: nextNum } : a)),
+        })
+      }
+      return
+    }
+
+    if (tool.kind === 'plus') {
+      commit({
+        ...graph,
+        plusSigns: [
+          ...(graph.plusSigns ?? []),
+          { id: Math.random().toString(36).slice(2, 9), x: Math.round(x), y: Math.round(y) },
+        ],
+      })
+      return
+    }
+
+    if (tool.kind === 'bracket') {
+      setDragBracket({
+        id: Math.random().toString(36).slice(2, 9),
+        x1: Math.round(x),
+        y1: Math.round(y),
+        x2: Math.round(x),
+        y2: Math.round(y),
+        kind: tool.bracketKind,
+        subscript: tool.bracketKind === 'polymer' ? polymerSub.trim() || 'n' : '‡',
+      })
+      e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
+
+    if (tool.kind === 'reaction') {
+      setDragReaction({
+        id: Math.random().toString(36).slice(2, 9),
+        x1: Math.round(x),
+        y1: Math.round(y),
+        x2: Math.round(x),
+        y2: Math.round(y),
+        kind: tool.arrowKind,
+        above: toUnicodeFormula(arrowAbove.trim()),
+        below: toUnicodeFormula(arrowBelow.trim()),
+      })
+      e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
+
+    if (tool.kind === 'curved') {
+      const sx = hitAtom ? hitAtom.x : Math.round(x)
+      const sy = hitAtom ? hitAtom.y : Math.round(y)
+      setDragCurved({
+        id: Math.random().toString(36).slice(2, 9),
+        x1: sx,
+        y1: sy,
+        x2: sx,
+        y2: sy,
+        electrons: tool.electrons,
+        flip: e.shiftKey,
+      })
+      e.currentTarget.setPointerCapture(e.pointerId)
       return
     }
 
@@ -548,6 +740,8 @@ export default function OrganicEditorModal() {
     if (tool.kind === 'ring') {
       if (tool.chair) {
         commit(addChairRing(graph, x, y))
+      } else if (tool.haworth) {
+        commit(addHaworthRing(graph, tool.haworth, x, y))
       } else if (hitBond) {
         commit(fuseRingOnBond(graph, hitBond.id, tool.sides, tool.aromatic))
       } else if (hitAtom) {
@@ -612,6 +806,19 @@ export default function OrganicEditorModal() {
       setMarquee({ ...marquee, x2: x, y2: y })
       return
     }
+    if (dragBracket) {
+      setDragBracket({ ...dragBracket, x2: Math.round(x), y2: Math.round(y) })
+      return
+    }
+    if (dragReaction) {
+      const ny = Math.abs(y - dragReaction.y1) < 18 ? dragReaction.y1 : Math.round(y)
+      setDragReaction({ ...dragReaction, x2: Math.round(x), y2: ny })
+      return
+    }
+    if (dragCurved) {
+      setDragCurved({ ...dragCurved, x2: Math.round(x), y2: Math.round(y), flip: e.shiftKey })
+      return
+    }
     if (dragChain) {
       const pts = computeZigzagChain(dragChain.startX, dragChain.startY, x, y, e.shiftKey)
       setDragChain({ ...dragChain, points: pts })
@@ -654,6 +861,30 @@ export default function OrganicEditorModal() {
               .map((a) => a.id),
           ),
         )
+      }
+      return
+    }
+    if (dragBracket) {
+      const br = dragBracket
+      setDragBracket(null)
+      if (Math.abs(br.x2 - br.x1) > 12 && Math.abs(br.y2 - br.y1) > 12) {
+        commit({ ...graph, brackets: [...(graph.brackets ?? []), br] })
+      }
+      return
+    }
+    if (dragReaction) {
+      const ra = dragReaction
+      setDragReaction(null)
+      if (dist(ra.x1, ra.y1, ra.x2, ra.y2) > 16) {
+        commit({ ...graph, reactionArrows: [...(graph.reactionArrows ?? []), ra] })
+      }
+      return
+    }
+    if (dragCurved) {
+      const ca = dragCurved
+      setDragCurved(null)
+      if (dist(ca.x1, ca.y1, ca.x2, ca.y2) > 14) {
+        commit({ ...graph, curvedArrows: [...(graph.curvedArrows ?? []), ca] })
       }
       return
     }
@@ -705,12 +936,12 @@ export default function OrganicEditorModal() {
   const stroke = isDark ? '#f5f5f0' : '#1e1e1e'
   const atomMap = useMemo(() => new Map(graph.atoms.map((a) => [a.id, a])), [graph.atoms])
   const labelMap = useMemo(
-    () => new Map(graph.atoms.map((a) => [a.id, layoutAtomLabel(graph, a)])),
-    [graph],
+    () => new Map(graph.atoms.map((a) => [a.id, layoutAtomLabel(graph, a, renderOpts)])),
+    [graph, renderOpts],
   )
   const marksMap = useMemo(
-    () => new Map(graph.atoms.map((a) => [a.id, layoutAtomMarks(graph, a, labelMap.get(a.id) ?? null)])),
-    [graph, labelMap],
+    () => new Map(graph.atoms.map((a) => [a.id, layoutAtomMarks(graph, a, labelMap.get(a.id) ?? null, renderOpts)])),
+    [graph, labelMap, renderOpts],
   )
 
   const isSelected = (t: Tool) => JSON.stringify(t) === JSON.stringify(tool)
@@ -867,7 +1098,7 @@ export default function OrganicEditorModal() {
 
           <div className="flex items-center gap-1">
             {RING_TOOLS.map((r) => {
-              const t: Tool = { kind: 'ring', sides: r.sides, aromatic: r.aromatic, chair: r.chair }
+              const t: Tool = { kind: 'ring', sides: r.sides, aromatic: r.aromatic, chair: r.chair, haworth: r.haworth }
               return (
                 <button key={r.label} title={r.label} onClick={() => setTool(t)} className={toolBtn(isSelected(t))}>
                   {r.glyph}
@@ -981,6 +1212,123 @@ export default function OrganicEditorModal() {
             <HelpCircle size={14} />
             <span>Phím tắt</span>
           </button>
+
+          {/* Thanh công cụ phụ: Sơ đồ phản ứng, Cơ chế, Ngoặc Polyme/TS, Đánh số & Tùy chọn hiển thị */}
+          <div className="flex w-full flex-wrap items-center gap-1 border-t border-slate-200/80 pt-1.5">
+            <button
+              title="Đánh số nguyên tử IUPAC (click đỉnh để gắn 1, 2, 3...; click lại để xóa)"
+              onClick={() => setTool({ kind: 'locant' })}
+              className={`flex items-center gap-1 ${toolBtn(tool.kind === 'locant')}`}
+            >
+              <Hash size={13} /> 1,2,3
+            </button>
+            <button
+              title="Đặt dấu + giữa các chất tham gia / sản phẩm"
+              onClick={() => setTool({ kind: 'plus' })}
+              className={toolBtn(tool.kind === 'plus')}
+            >
+              +
+            </button>
+            <button
+              title="Kéo vẽ mũi tên phản ứng một chiều (→) kèm điều kiện trên/dưới"
+              onClick={() => setTool({ kind: 'reaction', arrowKind: 'forward' })}
+              className={toolBtn(isSelected({ kind: 'reaction', arrowKind: 'forward' }))}
+            >
+              →
+            </button>
+            <button
+              title="Kéo vẽ mũi tên thuận nghịch (⇌)"
+              onClick={() => setTool({ kind: 'reaction', arrowKind: 'equilibrium' })}
+              className={toolBtn(isSelected({ kind: 'reaction', arrowKind: 'equilibrium' }))}
+            >
+              ⇌
+            </button>
+            <button
+              title="Kéo vẽ mũi tên cộng hưởng (↔)"
+              onClick={() => setTool({ kind: 'reaction', arrowKind: 'resonance' })}
+              className={toolBtn(isSelected({ kind: 'reaction', arrowKind: 'resonance' }))}
+            >
+              ↔
+            </button>
+            <span className="mx-0.5 h-4 w-px bg-slate-300" />
+            <button
+              title="Mũi tên cong chuyển 2 electron (giữ Shift để đảo chiều cong)"
+              onClick={() => setTool({ kind: 'curved', electrons: 2 })}
+              className={toolBtn(isSelected({ kind: 'curved', electrons: 2 }))}
+            >
+              ↷ 2e
+            </button>
+            <button
+              title="Mũi tên móc câu chuyển 1 electron / gốc tự do (giữ Shift để đảo chiều cong)"
+              onClick={() => setTool({ kind: 'curved', electrons: 1 })}
+              className={toolBtn(isSelected({ kind: 'curved', electrons: 1 }))}
+            >
+              ⇁ 1e
+            </button>
+            <span className="mx-0.5 h-4 w-px bg-slate-300" />
+            <button
+              title="Kéo khung ngoặc vuông Polyme [...]n"
+              onClick={() => setTool({ kind: 'bracket', bracketKind: 'polymer' })}
+              className={toolBtn(isSelected({ kind: 'bracket', bracketKind: 'polymer' }))}
+            >
+              [ ]n
+            </button>
+            <button
+              title="Kéo khung ngoặc Trạng thái chuyển tiếp [...]‡"
+              onClick={() => setTool({ kind: 'bracket', bracketKind: 'ts' })}
+              className={toolBtn(isSelected({ kind: 'bracket', bracketKind: 'ts' }))}
+            >
+              [ ]‡
+            </button>
+            {tool.kind === 'bracket' && tool.bracketKind === 'polymer' && (
+              <input
+                value={polymerSub}
+                onChange={(e) => setPolymerSub(e.target.value)}
+                placeholder="n"
+                title="Chỉ số polyme (vd: n, m, x)"
+                className="w-10 rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-center font-serif text-xs italic outline-none"
+              />
+            )}
+            {tool.kind === 'reaction' && (
+              <div className="flex items-center gap-1">
+                <input
+                  value={arrowAbove}
+                  onChange={(e) => setArrowAbove(e.target.value)}
+                  placeholder="Trên mũi tên (vd: t°, xt)"
+                  className="w-32 rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-xs outline-none"
+                />
+                <input
+                  value={arrowBelow}
+                  onChange={(e) => setArrowBelow(e.target.value)}
+                  placeholder="Dưới (vd: H2SO4)"
+                  className="w-28 rounded border border-indigo-300 bg-white px-1.5 py-0.5 text-xs outline-none"
+                />
+              </div>
+            )}
+            <div className="ml-auto flex items-center gap-1">
+              <button
+                title="Bật/tắt tô màu dị tố (O đỏ, N xanh, Cl xanh lá...)"
+                onClick={() => setColorByElement((v) => !v)}
+                className={toolBtn(colorByElement)}
+              >
+                Màu dị tố
+              </button>
+              <button
+                title="Vẽ vòng tròn mảnh quanh điện tích ⊕ / ⊖"
+                onClick={() => setCircledCharge((v) => !v)}
+                className={toolBtn(circledCharge)}
+              >
+                ⊕ Vòng
+              </button>
+              <button
+                title="Hiện/ẩn CH₃ ở các đầu mạch carbon"
+                onClick={() => setShowTerminalMethyl((v) => !v)}
+                className={toolBtn(showTerminalMethyl)}
+              >
+                Hiện CH₃
+              </button>
+            </div>
+          </div>
 
           {showShortcuts && (
             <div className="absolute right-2 top-full z-50 mt-1 w-96 rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-700 shadow-2xl">
@@ -1104,7 +1452,18 @@ export default function OrganicEditorModal() {
                       />
                     )}
                     {geom.lines.map((l, idx) => (
-                      <line key={idx} x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} />
+                      <line
+                        key={idx}
+                        x1={l.x1}
+                        y1={l.y1}
+                        x2={l.x2}
+                        y2={l.y2}
+                        strokeWidth={l.strokeWidth ?? ACS_LINE_WIDTH}
+                        strokeDasharray={l.dashArray}
+                      />
+                    ))}
+                    {geom.dots?.map((d, idx) => (
+                      <circle key={idx} cx={d.x} cy={d.y} r={d.r} fill={stroke} stroke="none" />
                     ))}
                     {geom.polygon && <polygon fill={stroke} stroke="none" points={geom.polygon} />}
                   </g>
@@ -1160,12 +1519,174 @@ export default function OrganicEditorModal() {
               />
             )}
 
-            {/* Nhãn nguyên tử (neo đúng tâm nguyên tử đầu mối + auto-orient), điện tích/electron, cảnh báo sai hóa trị & điểm hover/chọn */}
+            {/* Dấu ngoặc Polyme [...]n & Trạng thái chuyển tiếp [...]‡ */}
+            {[...(graph.brackets ?? []), ...(dragBracket ? [dragBracket] : [])].map((br) => {
+              const lx = Math.min(br.x1, br.x2)
+              const rx = Math.max(br.x1, br.x2)
+              const ty = Math.min(br.y1, br.y2)
+              const by = Math.max(br.y1, br.y2)
+              const lip = 8
+              return (
+                <g key={br.id}>
+                  <path
+                    d={`M ${lx + lip} ${ty} H ${lx} V ${by} H ${lx + lip}`}
+                    stroke={stroke}
+                    strokeWidth={ACS_LINE_WIDTH}
+                    fill="none"
+                  />
+                  <path
+                    d={`M ${rx - lip} ${ty} H ${rx} V ${by} H ${rx - lip}`}
+                    stroke={stroke}
+                    strokeWidth={ACS_LINE_WIDTH}
+                    fill="none"
+                  />
+                  {br.kind === 'ts' ? (
+                    <text
+                      x={rx + 4}
+                      y={ty + 10}
+                      fontFamily={ACS_FONT_FAMILY}
+                      fontSize={18}
+                      fill={stroke}
+                    >
+                      ‡
+                    </text>
+                  ) : (
+                    br.subscript && (
+                      <text
+                        x={rx + 4}
+                        y={by + 5}
+                        fontFamily={ACS_FONT_FAMILY}
+                        fontSize={18}
+                        fontStyle="italic"
+                        fill={stroke}
+                      >
+                        {br.subscript}
+                      </text>
+                    )
+                  )}
+                </g>
+              )
+            })}
+
+            {/* Dấu + giữa các chất */}
+            {(graph.plusSigns ?? []).map((p) => (
+              <text
+                key={p.id}
+                x={p.x}
+                y={p.y + 8}
+                textAnchor="middle"
+                dominantBaseline="alphabetic"
+                fontFamily={ACS_FONT_FAMILY}
+                fontSize={26}
+                fill={stroke}
+              >
+                +
+              </text>
+            ))}
+
+            {/* Mũi tên phản ứng (→, ⇌, ↔) + điều kiện trên/dưới */}
+            {[...(graph.reactionArrows ?? []), ...(dragReaction ? [dragReaction] : [])].map((ra) => {
+              const dx = ra.x2 - ra.x1
+              const dy = ra.y2 - ra.y1
+              const len = Math.hypot(dx, dy) || 1
+              const ux = dx / len
+              const uy = dy / len
+              const nx = -uy
+              const ny = ux
+              const mx = (ra.x1 + ra.x2) / 2
+              const my = (ra.y1 + ra.y2) / 2
+              return (
+                <g key={ra.id} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} fill="none">
+                  {ra.kind === 'equilibrium' ? (
+                    <>
+                      <line x1={ra.x1 + nx * 3.2} y1={ra.y1 + ny * 3.2} x2={ra.x2 + nx * 3.2} y2={ra.y2 + ny * 3.2} />
+                      <path
+                        d={`M ${ra.x2 + nx * 3.2} ${ra.y2 + ny * 3.2} L ${ra.x2 + nx * 3.2 - ux * 9 + nx * 4} ${ra.y2 + ny * 3.2 - uy * 9 + ny * 4}`}
+                      />
+                      <line x1={ra.x1 - nx * 3.2} y1={ra.y1 - ny * 3.2} x2={ra.x2 - nx * 3.2} y2={ra.y2 - ny * 3.2} />
+                      <path
+                        d={`M ${ra.x1 - nx * 3.2} ${ra.y1 - ny * 3.2} L ${ra.x1 - nx * 3.2 + ux * 9 - nx * 4} ${ra.y1 - ny * 3.2 + uy * 9 - ny * 4}`}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <line x1={ra.x1} y1={ra.y1} x2={ra.x2} y2={ra.y2} />
+                      <polygon
+                        fill={stroke}
+                        stroke="none"
+                        points={`${ra.x2},${ra.y2} ${ra.x2 - ux * 10 + nx * 4},${ra.y2 - uy * 10 + ny * 4} ${ra.x2 - ux * 10 - nx * 4},${ra.y2 - uy * 10 - ny * 4}`}
+                      />
+                      {ra.kind === 'resonance' && (
+                        <polygon
+                          fill={stroke}
+                          stroke="none"
+                          points={`${ra.x1},${ra.y1} ${ra.x1 + ux * 10 + nx * 4},${ra.y1 + uy * 10 + ny * 4} ${ra.x1 + ux * 10 - nx * 4},${ra.y1 + uy * 10 - ny * 4}`}
+                        />
+                      )}
+                    </>
+                  )}
+                  {ra.above && (
+                    <text
+                      x={mx}
+                      y={my - 10}
+                      textAnchor="middle"
+                      dominantBaseline="alphabetic"
+                      fontFamily={ACS_FONT_FAMILY}
+                      fontSize={16}
+                      fill={stroke}
+                      stroke="none"
+                    >
+                      {ra.above}
+                    </text>
+                  )}
+                  {ra.below && (
+                    <text
+                      x={mx}
+                      y={my + 20}
+                      textAnchor="middle"
+                      dominantBaseline="alphabetic"
+                      fontFamily={ACS_FONT_FAMILY}
+                      fontSize={16}
+                      fill={stroke}
+                      stroke="none"
+                    >
+                      {ra.below}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+
+            {/* Mũi tên cong chuyển electron (2e đầy / 1e fishhook) */}
+            {[...(graph.curvedArrows ?? []), ...(dragCurved ? [dragCurved] : [])].map((ca) => {
+              const g = computeCurvedArrowGeometry(ca)
+              const isDraft = ca === dragCurved
+              return (
+                <g key={ca.id} opacity={isDraft ? 0.75 : 1}>
+                  <path
+                    d={g.path}
+                    stroke={stroke}
+                    strokeWidth={1.4}
+                    strokeDasharray={isDraft ? '4 3' : undefined}
+                    fill="none"
+                  />
+                  {ca.electrons === 1 ? (
+                    <path d={g.head} stroke={stroke} strokeWidth={1.4} fill="none" />
+                  ) : (
+                    <polygon fill={stroke} stroke="none" points={g.head} />
+                  )}
+                </g>
+              )
+            })}
+
+            {/* Nhãn nguyên tử (neo đúng tâm nguyên tử đầu mối + auto-orient), điện tích/electron, đánh số IUPAC, cảnh báo sai hóa trị & điểm hover/chọn */}
             {graph.atoms.map((a) => {
               const lbl = labelMap.get(a.id)
               const mk = marksMap.get(a.id)
+              const loc = layoutAtomLocant(graph, a)
               const valenceMsg = valenceErrors.get(a.id)
               const isSel = selectedIds.has(a.id)
+              const atomColor = elementInkColor(lbl?.text ?? a.label, stroke, renderOpts)
               return (
                 <g key={a.id}>
                   {isSel && (
@@ -1195,31 +1716,69 @@ export default function OrganicEditorModal() {
                       dominantBaseline="alphabetic"
                       fontFamily={ACS_FONT_FAMILY}
                       fontSize={ACS_FONT_SIZE}
-                      fill={stroke}
+                      fill={atomColor}
                     >
                       {lbl.text}
                     </text>
                   )}
                   {mk && (
                     <>
-                      {mk.chargeText && (
-                        <text
-                          x={mk.chargeX}
-                          y={mk.chargeY}
-                          textAnchor="start"
-                          dominantBaseline="alphabetic"
-                          fontFamily={ACS_FONT_FAMILY}
-                          fontSize={16}
-                          fontWeight="600"
-                          fill={stroke}
-                        >
-                          {mk.chargeText}
-                        </text>
+                      {mk.chargeCircle ? (
+                        <>
+                          <circle
+                            cx={mk.chargeCircle.cx}
+                            cy={mk.chargeCircle.cy}
+                            r={mk.chargeCircle.r}
+                            fill="none"
+                            stroke={atomColor}
+                            strokeWidth="1.1"
+                          />
+                          <text
+                            x={mk.chargeCircle.cx}
+                            y={mk.chargeCircle.cy + 4.5}
+                            textAnchor="middle"
+                            dominantBaseline="alphabetic"
+                            fontFamily={ACS_FONT_FAMILY}
+                            fontSize={13}
+                            fontWeight="600"
+                            fill={atomColor}
+                          >
+                            {mk.chargeText}
+                          </text>
+                        </>
+                      ) : (
+                        mk.chargeText && (
+                          <text
+                            x={mk.chargeX}
+                            y={mk.chargeY}
+                            textAnchor="start"
+                            dominantBaseline="alphabetic"
+                            fontFamily={ACS_FONT_FAMILY}
+                            fontSize={16}
+                            fontWeight="600"
+                            fill={atomColor}
+                          >
+                            {mk.chargeText}
+                          </text>
+                        )
                       )}
                       {mk.dots.map((d, idx) => (
-                        <circle key={idx} cx={d.x} cy={d.y} r={d.r} fill={stroke} />
+                        <circle key={idx} cx={d.x} cy={d.y} r={d.r} fill={atomColor} />
                       ))}
                     </>
+                  )}
+                  {loc && (
+                    <text
+                      x={loc.x}
+                      y={loc.y}
+                      textAnchor="middle"
+                      dominantBaseline="alphabetic"
+                      fontFamily={ACS_FONT_FAMILY}
+                      fontSize={13}
+                      fill={stroke}
+                    >
+                      {loc.text}
+                    </text>
                   )}
                 </g>
               )
@@ -1257,14 +1816,25 @@ export default function OrganicEditorModal() {
           ) : (
             <span className="text-xs text-slate-400">Vẽ cấu trúc hoặc tìm tên hợp chất để xem CTPT và phân tử khối M.</span>
           )}
-          <button
-            onClick={handleInsertFormulaText}
-            disabled={!formulaInfo}
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
-          >
-            {formulaInserted ? <Check size={14} className="text-emerald-600" /> : <Type size={14} />}
-            {formulaInserted ? 'Đã chèn CTPT!' : 'Chèn CTPT & M lên bảng'}
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              onClick={handleCopySmiles}
+              disabled={graph.atoms.length === 0}
+              title="Copy chuỗi SMILES của phân tử đang vẽ"
+              className="flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+            >
+              {smilesCopied ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+              {smilesCopied ? 'Đã copy SMILES!' : 'Copy SMILES'}
+            </button>
+            <button
+              onClick={handleInsertFormulaText}
+              disabled={!formulaInfo}
+              className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+            >
+              {formulaInserted ? <Check size={14} className="text-emerald-600" /> : <Type size={14} />}
+              {formulaInserted ? 'Đã chèn CTPT!' : 'Chèn CTPT & M lên bảng'}
+            </button>
+          </div>
         </div>
 
         {/* Footer */}

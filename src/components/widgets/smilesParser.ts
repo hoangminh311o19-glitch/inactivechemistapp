@@ -519,3 +519,136 @@ export function parseSmilesToGraph(input: string, cx = 380, cy = 210): OrgGraph 
 
   return { atoms: orgAtoms, bonds: orgBonds }
 }
+
+/* ==================== XUẤT SMILES TỪ ĐỒ THỊ (GRAPH -> SMILES) ==================== */
+
+const GROUP_TO_SMILES: Record<string, string> = {
+  OH: 'O',
+  HO: 'O',
+  'NH₂': 'N',
+  'H₂N': 'N',
+  NH: 'N',
+  HN: 'N',
+  SH: 'S',
+  HS: 'S',
+  'CH₃': 'C',
+  'H₃C': 'C',
+  'CH₂': 'C',
+  'H₂C': 'C',
+  CH: 'C',
+  HC: 'C',
+  'CH₄': 'C',
+  'CH₂OH': 'CO',
+  'HOCH₂': 'CO',
+  COOH: 'C(=O)O',
+  HOOC: 'C(=O)O',
+  CHO: 'C=O',
+  OHC: 'C=O',
+  'NO₂': '[N+](=O)[O-]',
+  'O₂N': '[N+](=O)[O-]',
+  'SO₃H': 'S(=O)(=O)O',
+  'HO₃S': 'S(=O)(=O)O',
+  CN: 'C#N',
+  NC: 'C#N',
+  'OCH₃': 'OC',
+  'H₃CO': 'OC',
+  'C₂H₅': 'CC',
+  'H₅C₂': 'CC',
+}
+
+function atomToSmilesToken(a: OrgAtom): string {
+  const raw = a.label.trim()
+  const ch = a.charge ?? 0
+  if (ch !== 0) {
+    const sym = !raw ? 'C' : raw.match(/^([A-Z][a-z]?)/)?.[1] ?? 'C'
+    const sign = ch > 0 ? '+' : '-'
+    const mag = Math.abs(ch) > 1 ? String(Math.abs(ch)) : ''
+    return `[${sym}${sign}${mag}]`
+  }
+  if (!raw) return 'C'
+  if (raw in GROUP_TO_SMILES) return GROUP_TO_SMILES[raw]
+  if (/^(Cl|Br|[BCNOPSFHI])$/.test(raw)) return raw
+  return `[${raw}]`
+}
+
+function bondSym(t: BondType): string {
+  if (t === 'double') return '='
+  if (t === 'triple') return '#'
+  return ''
+}
+
+/** Xuất đồ thị phân tử sang chuỗi SMILES chuẩn (DFS spanning tree + đóng vòng tự động + nhiều thành phần). */
+export function graphToSmiles(graph: OrgGraph): string {
+  if (graph.atoms.length === 0) return ''
+
+  // Chỉ lấy liên kết cộng hóa trị (bỏ qua liên kết H / bán phần)
+  const covBonds = graph.bonds.filter((b) => b.type !== 'hbond' && b.type !== 'partial')
+  const adj = new Map<string, { to: string; bond: OrgBond }[]>()
+  for (const a of graph.atoms) adj.set(a.id, [])
+  for (const b of covBonds) {
+    adj.get(b.from)?.push({ to: b.to, bond: b })
+    adj.get(b.to)?.push({ to: b.from, bond: b })
+  }
+
+  const visited = new Set<string>()
+  const parent = new Map<string, string | null>()
+  const treeChildren = new Map<string, { to: string; bond: OrgBond }[]>()
+  const ringClosures = new Map<string, { num: number; sym: string }[]>()
+  const seenBackEdges = new Set<string>()
+  let nextRing = 1
+
+  const addClosure = (id: string, num: number, sym: string) => {
+    const list = ringClosures.get(id) ?? []
+    list.push({ num, sym })
+    ringClosures.set(id, list)
+  }
+
+  const dfsBuild = (u: string, p: string | null) => {
+    visited.add(u)
+    parent.set(u, p)
+    const children: { to: string; bond: OrgBond }[] = []
+    for (const edge of adj.get(u) ?? []) {
+      if (edge.to === p) continue
+      if (!visited.has(edge.to)) {
+        children.push(edge)
+        dfsBuild(edge.to, u)
+      } else {
+        const key = [u, edge.to].sort().join('|')
+        if (!seenBackEdges.has(key)) {
+          seenBackEdges.add(key)
+          const rNum = nextRing++
+          addClosure(u, rNum, bondSym(edge.bond.type))
+          addClosure(edge.to, rNum, '')
+        }
+      }
+    }
+    treeChildren.set(u, children)
+  }
+
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+  const formatRingNum = (n: number) => (n >= 10 ? `%${n}` : String(n))
+
+  const emit = (u: string): string => {
+    const a = atomMap.get(u)!
+    let out = atomToSmilesToken(a)
+    for (const cl of ringClosures.get(u) ?? []) {
+      out += cl.sym + formatRingNum(cl.num)
+    }
+    const children = treeChildren.get(u) ?? []
+    for (let i = 0; i < children.length; i++) {
+      const ch = children[i]
+      const seg = bondSym(ch.bond.type) + emit(ch.to)
+      out += i < children.length - 1 ? `(${seg})` : seg
+    }
+    return out
+  }
+
+  const components: string[] = []
+  for (const a of graph.atoms) {
+    if (!visited.has(a.id)) {
+      dfsBuild(a.id, null)
+      components.push(emit(a.id))
+    }
+  }
+  return components.join('.')
+}

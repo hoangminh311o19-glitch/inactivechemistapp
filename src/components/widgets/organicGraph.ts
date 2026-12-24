@@ -1,6 +1,6 @@
 import { ELEMENTS } from '../../data/elements'
 
-export type BondType = 'single' | 'double' | 'triple' | 'wedge' | 'dash'
+export type BondType = 'single' | 'double' | 'triple' | 'wedge' | 'dash' | 'hbond' | 'partial' | 'bold'
 
 export interface OrgAtom {
   id: string
@@ -14,6 +14,8 @@ export interface OrgAtom {
   radical?: boolean
   /** Số cặp electron tự do (0..3, vẽ dạng cặp chấm :) */
   lonePairs?: number
+  /** Số thứ tự đánh số mạch chính IUPAC (1, 2, 3...) */
+  locant?: number
 }
 
 export interface OrgBond {
@@ -23,9 +25,61 @@ export interface OrgBond {
   type: BondType
 }
 
+export interface OrgBracket {
+  id: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  kind: 'polymer' | 'ts'
+  subscript: string
+}
+
+export interface OrgReactionArrow {
+  id: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  kind: 'forward' | 'equilibrium' | 'resonance'
+  above: string
+  below: string
+}
+
+export interface OrgPlus {
+  id: string
+  x: number
+  y: number
+}
+
+export interface OrgCurvedArrow {
+  id: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  electrons: 2 | 1
+  flip?: boolean
+}
+
 export interface OrgGraph {
   atoms: OrgAtom[]
   bonds: OrgBond[]
+  brackets?: OrgBracket[]
+  reactionArrows?: OrgReactionArrow[]
+  plusSigns?: OrgPlus[]
+  curvedArrows?: OrgCurvedArrow[]
+}
+
+export interface OrgRenderOptions {
+  /** Tô màu dị tố chuẩn IUPAC (O đỏ, N xanh dương, Cl/F xanh lá, Br nâu, S vàng) */
+  colorByElement?: boolean
+  /** Vẽ vòng tròn mảnh quanh điện tích đơn (+ / −) */
+  circledCharge?: boolean
+  /** Tự hiển thị CH₃ / H₃C ở các đầu mạch carbon bậc 1 */
+  showTerminalMethyl?: boolean
+  /** Nền tối (Dark Chalkboard) để cân chỉnh độ sáng màu dị tố */
+  isDark?: boolean
 }
 
 /**
@@ -389,6 +443,157 @@ export function deleteAtom(graph: OrgGraph, atomId: string): OrgGraph {
   }
 }
 
+/** Nhân đôi nhóm nguyên tử chọn (hoặc toàn bộ phân tử) dịch chuyển (dx, dy) — dùng cho Ctrl+C / Ctrl+V / Ctrl+D. */
+export function duplicateAtoms(
+  graph: OrgGraph,
+  selectedIds: Set<string>,
+  dx = 48,
+  dy = 32,
+): { graph: OrgGraph; newIds: Set<string> } {
+  const srcAtoms = selectedIds.size > 0 ? graph.atoms.filter((a) => selectedIds.has(a.id)) : graph.atoms
+  if (srcAtoms.length === 0) return { graph, newIds: new Set() }
+
+  const idMap = new Map<string, string>()
+  const addedAtoms: OrgAtom[] = srcAtoms.map((a) => {
+    const nid = uid()
+    idMap.set(a.id, nid)
+    return { ...a, id: nid, x: Math.round(a.x + dx), y: Math.round(a.y + dy) }
+  })
+  const addedBonds: OrgBond[] = graph.bonds
+    .filter((b) => idMap.has(b.from) && idMap.has(b.to))
+    .map((b) => ({ ...b, id: uid(), from: idMap.get(b.from)!, to: idMap.get(b.to)! }))
+
+  return {
+    graph: {
+      ...graph,
+      atoms: [...graph.atoms, ...addedAtoms],
+      bonds: [...graph.bonds, ...addedBonds],
+    },
+    newIds: new Set(addedAtoms.map((a) => a.id)),
+  }
+}
+
+/**
+ * Vòng Haworth 5 hoặc 6 cạnh (chuẩn dạy Glucozơ / Fructozơ Hóa 12):
+ * hình chiếu phối cảnh dẹt ngang với cạnh đáy trước nét đậm (`bold`) và nguyên tử O nằm trên vòng.
+ */
+export function addHaworthRing(graph: OrgGraph, sides: 5 | 6, cx: number, cy: number): OrgGraph {
+  const L = BOND_LEN
+  const pts: { x: number; y: number; label: string }[] =
+    sides === 6
+      ? [
+          { x: -L * 1.15, y: 0, label: '' }, // C4 (trái)
+          { x: -L * 0.55, y: -L * 0.55, label: '' }, // C5 (trên-trái)
+          { x: L * 0.55, y: -L * 0.55, label: 'O' }, // O vòng (trên-phải)
+          { x: L * 1.15, y: 0, label: '' }, // C1 (phải)
+          { x: L * 0.55, y: L * 0.55, label: '' }, // C2 (dưới-phải)
+          { x: -L * 0.55, y: L * 0.55, label: '' }, // C3 (dưới-trái)
+        ]
+      : [
+          { x: 0, y: -L * 0.65, label: 'O' }, // O đỉnh trên
+          { x: L * 1.05, y: -L * 0.05, label: '' }, // C2 (phải)
+          { x: L * 0.6, y: L * 0.55, label: '' }, // C3 (dưới-phải)
+          { x: -L * 0.6, y: L * 0.55, label: '' }, // C4 (dưới-trái)
+          { x: -L * 1.05, y: -L * 0.05, label: '' }, // C5 (trái)
+        ]
+
+  const nextAtoms = [...graph.atoms]
+  const ids: string[] = []
+  for (const p of pts) {
+    const id = uid()
+    nextAtoms.push({ id, x: Math.round(cx + p.x), y: Math.round(cy + p.y), label: p.label })
+    ids.push(id)
+  }
+
+  let next: OrgGraph = { ...graph, atoms: nextAtoms, bonds: [...graph.bonds] }
+  for (let i = 0; i < ids.length; i++) {
+    // Cạnh đáy trước đậm (C2-C3 của vòng 6 hoặc C3-C4 của vòng 5)
+    const isFront = (sides === 6 && i === 4) || (sides === 5 && i === 2)
+    next = addOrUpdateBond(next, ids[i], ids[(i + 1) % ids.length], isFront ? 'bold' : 'single')
+  }
+  return next
+}
+
+/** Tính vị trí đặt số đánh số mạch chính IUPAC (`1, 2, 3...`) né các liên kết kề. */
+export function layoutAtomLocant(graph: OrgGraph, atom: OrgAtom): { x: number; y: number; text: string } | null {
+  if (!atom.locant) return null
+  const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
+  const used: number[] = []
+  for (const b of graph.bonds) {
+    const otherId = b.from === atom.id ? b.to : b.to === atom.id ? b.from : null
+    if (!otherId) continue
+    const o = atomMap.get(otherId)
+    if (o) used.push(Math.atan2(o.y - atom.y, o.x - atom.x))
+  }
+  const cands = [-Math.PI / 2, Math.PI / 2, -Math.PI / 4, (3 * Math.PI) / 4, 0, Math.PI]
+  let bestAng = -Math.PI / 2
+  let bestSep = -1
+  for (const c of cands) {
+    let minSep = Math.PI
+    for (const u of used) {
+      let d = Math.abs(c - u) % (2 * Math.PI)
+      if (d > Math.PI) d = 2 * Math.PI - d
+      if (d < minSep) minSep = d
+    }
+    if (minSep > bestSep) {
+      bestSep = minSep
+      bestAng = c
+    }
+  }
+  const r = atom.label ? 18 : 13
+  return {
+    x: atom.x + Math.cos(bestAng) * r,
+    y: atom.y + Math.sin(bestAng) * r + 4,
+    text: String(atom.locant),
+  }
+}
+
+/** Hình học mũi tên cong cơ chế phản ứng (Bezier bậc 2 + đầu mũi tên 2e đầy hoặc móc câu 1e fishhook). */
+export function computeCurvedArrowGeometry(a: OrgCurvedArrow): { path: string; head: string } {
+  const dx = a.x2 - a.x1
+  const dy = a.y2 - a.y1
+  const len = Math.hypot(dx, dy) || 1
+  const nx = -dy / len
+  const ny = dx / len
+  const side = a.flip ? 1 : -1
+  const bulge = Math.max(22, Math.min(55, len * 0.38)) * side
+  const cx = (a.x1 + a.x2) / 2 + nx * bulge
+  const cy = (a.y1 + a.y2) / 2 + ny * bulge
+
+  // Tiếp tuyến tại đầu mút (x2, y2) của đường Bezier bậc 2 là vector (x2 - cx, y2 - cy)
+  const tx = a.x2 - cx
+  const ty = a.y2 - cy
+  const tLen = Math.hypot(tx, ty) || 1
+  const ux = tx / tLen
+  const uy = ty / tLen
+  const px = -uy
+  const py = ux
+  const headLen = 9
+  const headHalf = 3.8
+
+  const bx = a.x2 - ux * headLen
+  const by = a.y2 - uy * headLen
+  const path = `M ${a.x1.toFixed(1)} ${a.y1.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${a.x2.toFixed(1)} ${a.y2.toFixed(1)}`
+
+  if (a.electrons === 1) {
+    // Móc câu 1 nửa (fishhook) hướng về phía lồi của đường cong
+    const wingX = bx + px * headHalf * 1.25 * side
+    const wingY = by + py * headHalf * 1.25 * side
+    return {
+      path,
+      head: `M ${a.x2.toFixed(1)} ${a.y2.toFixed(1)} L ${wingX.toFixed(1)} ${wingY.toFixed(1)}`,
+    }
+  }
+  const p1x = bx + px * headHalf
+  const p1y = by + py * headHalf
+  const p2x = bx - px * headHalf
+  const p2y = by - py * headHalf
+  return {
+    path,
+    head: `${a.x2.toFixed(1)},${a.y2.toFixed(1)} ${p1x.toFixed(1)},${p1y.toFixed(1)} ${p2x.toFixed(1)},${p2y.toFixed(1)}`,
+  }
+}
+
 export function deleteAtoms(graph: OrgGraph, atomIds: Set<string>): OrgGraph {
   return {
     atoms: graph.atoms.filter((a) => !atomIds.has(a.id)),
@@ -566,8 +771,21 @@ export interface AtomLabelLayout {
  * nằm đúng tọa độ (atom.x, atom.y), tự đảo chiều khi liên kết đến từ bên phải,
  * và căn dọc theo tâm cap-height (alphabetic baseline).
  */
-export function layoutAtomLabel(graph: OrgGraph, atom: OrgAtom): AtomLabelLayout | null {
-  const raw = atom.label.trim()
+export function layoutAtomLabel(
+  graph: OrgGraph,
+  atom: OrgAtom,
+  opts?: OrgRenderOptions,
+): AtomLabelLayout | null {
+  let raw = atom.label.trim()
+  if (!raw && opts?.showTerminalMethyl && !(atom.charge ?? 0) && !atom.radical) {
+    // Hiện CH₃ / H₃C tự động trên các đỉnh C bậc 1 có đúng 1 liên kết đơn
+    const covBonds = graph.bonds.filter(
+      (b) => b.type !== 'hbond' && b.type !== 'partial' && (b.from === atom.id || b.to === atom.id),
+    )
+    if (covBonds.length === 1 && (covBonds[0].type === 'single' || covBonds[0].type === 'wedge' || covBonds[0].type === 'dash')) {
+      raw = 'CH₃'
+    }
+  }
   if (!raw) return null
 
   const map = new Map(graph.atoms.map((a) => [a.id, a]))
@@ -725,8 +943,39 @@ export function ringInteriorSide(graph: OrgGraph, bond: OrgBond, nx: number, ny:
   return dot >= 0 ? 1 : -1
 }
 
+/** Màu dị tố chuẩn IUPAC (tự điều chỉnh sáng hơn khi ở nền Bảng đen để đảm bảo tương phản). */
+export function elementInkColor(label: string, defaultColor: string, opts?: OrgRenderOptions): string {
+  if (!opts?.colorByElement || !label) return defaultColor
+  const lead = label.match(/^([A-Z][a-z]?)/)?.[1] ?? ''
+  // Nếu nhãn bị đảo ngược (HO, H₂N, HO₃S, O₂N) lấy dị tố đặc trưng
+  const key =
+    lead === 'H'
+      ? label.includes('O') && !label.includes('C') && !label.includes('S')
+        ? 'O'
+        : label.includes('N')
+          ? 'N'
+          : label.includes('S')
+            ? 'S'
+            : lead
+      : lead
+  const dark = !!opts.isDark
+  const palette: Record<string, [string, string]> = {
+    O: ['#dc2626', '#f87171'],
+    N: ['#2563eb', '#60a5fa'],
+    Cl: ['#16a34a', '#4ade80'],
+    F: ['#059669', '#34d399'],
+    Br: ['#9a3412', '#fb923c'],
+    I: ['#7e22ce', '#c084fc'],
+    S: ['#b45309', '#facc15'],
+    P: ['#ea580c', '#fb923c'],
+  }
+  const pair = palette[key]
+  return pair ? (dark ? pair[1] : pair[0]) : defaultColor
+}
+
 export interface BondDrawPrimitives {
-  lines: { x1: number; y1: number; x2: number; y2: number }[]
+  lines: { x1: number; y1: number; x2: number; y2: number; strokeWidth?: number; dashArray?: string }[]
+  dots?: { x: number; y: number; r: number }[]
   polygon?: string
 }
 
@@ -752,6 +1001,25 @@ export function computeBondGeometry(
 
   if (bond.type === 'single') {
     return { lines: [{ x1, y1, x2, y2 }] }
+  }
+
+  if (bond.type === 'bold') {
+    return { lines: [{ x1, y1, x2, y2, strokeWidth: ACS_BOLD_WIDTH }] }
+  }
+
+  if (bond.type === 'partial') {
+    return { lines: [{ x1, y1, x2, y2, dashArray: '4 3.5' }] }
+  }
+
+  if (bond.type === 'hbond') {
+    const segLen = Math.hypot(x2 - x1, y2 - y1)
+    const count = Math.max(3, Math.floor(segLen / 5.5))
+    const dots: { x: number; y: number; r: number }[] = []
+    for (let i = 1; i <= count; i++) {
+      const t = i / (count + 1)
+      dots.push({ x: x1 + (x2 - x1) * t, y: y1 + (y2 - y1) * t, r: 1.45 })
+    }
+    return { lines: [], dots }
   }
 
   if (bond.type === 'double') {
@@ -826,6 +1094,8 @@ export interface AtomMarksLayout {
   chargeText: string
   chargeX: number
   chargeY: number
+  /** Vòng tròn quanh điện tích đơn (+ / −) khi bật chế độ IUPAC circledCharge */
+  chargeCircle?: { cx: number; cy: number; r: number }
   dots: { x: number; y: number; r: number }[]
 }
 
@@ -834,6 +1104,7 @@ export function layoutAtomMarks(
   graph: OrgGraph,
   atom: OrgAtom,
   lbl: AtomLabelLayout | null,
+  opts?: OrgRenderOptions,
 ): AtomMarksLayout | null {
   const charge = atom.charge ?? 0
   const radical = !!atom.radical
@@ -841,8 +1112,10 @@ export function layoutAtomMarks(
   if (charge === 0 && !radical && lonePairs === 0) return null
 
   const chargeText = formatCharge(charge)
-  const chargeX = lbl ? lbl.boxRight + 2 : atom.x + 8
+  const isUnitCircled = !!opts?.circledCharge && (charge === 1 || charge === -1)
+  const chargeX = lbl ? lbl.boxRight + (isUnitCircled ? 7 : 2) : atom.x + (isUnitCircled ? 12 : 8)
   const chargeY = lbl ? lbl.boxTop + 5 : atom.y - 6
+  const chargeCircle = isUnitCircled ? { cx: chargeX, cy: chargeY - 4.5, r: 6.5 } : undefined
 
   const dots: { x: number; y: number; r: number }[] = []
   if (radical || lonePairs > 0) {
@@ -889,19 +1162,29 @@ export function layoutAtomMarks(
     }
   }
 
-  return { chargeText, chargeX, chargeY, dots }
+  return { chargeText, chargeX, chargeY, chargeCircle, dots }
 }
 
 /** Xuất đồ thị thành SVG vector chuẩn ACS Document 1996 + ChemDraw label anchor, font Times New Roman. */
 export function exportOrganicSvg(
   graph: OrgGraph,
   color: string,
+  opts?: OrgRenderOptions,
 ): { dataURL: string; width: number; height: number } | null {
-  if (graph.atoms.length === 0) return null
+  if (
+    graph.atoms.length === 0 &&
+    !(graph.reactionArrows?.length) &&
+    !(graph.plusSigns?.length) &&
+    !(graph.brackets?.length)
+  ) {
+    return null
+  }
   const atomMap = new Map(graph.atoms.map((a) => [a.id, a]))
-  const labels = new Map<string, AtomLabelLayout | null>(graph.atoms.map((a) => [a.id, layoutAtomLabel(graph, a)]))
+  const labels = new Map<string, AtomLabelLayout | null>(
+    graph.atoms.map((a) => [a.id, layoutAtomLabel(graph, a, opts)]),
+  )
   const marks = new Map<string, AtomMarksLayout | null>(
-    graph.atoms.map((a) => [a.id, layoutAtomMarks(graph, a, labels.get(a.id) ?? null)]),
+    graph.atoms.map((a) => [a.id, layoutAtomMarks(graph, a, labels.get(a.id) ?? null, opts)]),
   )
 
   let minX = Infinity
@@ -924,8 +1207,8 @@ export function exportOrganicSvg(
     }
     if (mk) {
       if (mk.chargeText) {
-        maxX = Math.max(maxX, mk.chargeX + mk.chargeText.length * 10)
-        minY = Math.min(minY, mk.chargeY - 12)
+        maxX = Math.max(maxX, mk.chargeX + mk.chargeText.length * 10 + 6)
+        minY = Math.min(minY, mk.chargeY - 14)
       }
       for (const d of mk.dots) {
         minX = Math.min(minX, d.x - d.r - 2)
@@ -934,6 +1217,38 @@ export function exportOrganicSvg(
         maxY = Math.max(maxY, d.y + d.r + 2)
       }
     }
+    const loc = layoutAtomLocant(graph, a)
+    if (loc) {
+      minX = Math.min(minX, loc.x - 10)
+      maxX = Math.max(maxX, loc.x + 10)
+      minY = Math.min(minY, loc.y - 12)
+      maxY = Math.max(maxY, loc.y + 4)
+    }
+  }
+
+  for (const br of graph.brackets ?? []) {
+    minX = Math.min(minX, br.x1 - 6, br.x2 - 6)
+    maxX = Math.max(maxX, br.x1 + 22, br.x2 + 22)
+    minY = Math.min(minY, br.y1 - 12, br.y2 - 12)
+    maxY = Math.max(maxY, br.y1 + 14, br.y2 + 14)
+  }
+  for (const ra of graph.reactionArrows ?? []) {
+    minX = Math.min(minX, ra.x1 - 10, ra.x2 - 10)
+    maxX = Math.max(maxX, ra.x1 + 10, ra.x2 + 10)
+    minY = Math.min(minY, ra.y1 - (ra.above ? 28 : 12), ra.y2 - (ra.above ? 28 : 12))
+    maxY = Math.max(maxY, ra.y1 + (ra.below ? 28 : 12), ra.y2 + (ra.below ? 28 : 12))
+  }
+  for (const p of graph.plusSigns ?? []) {
+    minX = Math.min(minX, p.x - 14)
+    maxX = Math.max(maxX, p.x + 14)
+    minY = Math.min(minY, p.y - 14)
+    maxY = Math.max(maxY, p.y + 14)
+  }
+  for (const ca of graph.curvedArrows ?? []) {
+    minX = Math.min(minX, ca.x1 - 24, ca.x2 - 24)
+    maxX = Math.max(maxX, ca.x1 + 24, ca.x2 + 24)
+    minY = Math.min(minY, ca.y1 - 24, ca.y2 - 24)
+    maxY = Math.max(maxY, ca.y1 + 24, ca.y2 + 24)
   }
 
   const pad = 12
@@ -947,7 +1262,14 @@ export function exportOrganicSvg(
     const geom = computeBondGeometry(graph, b, labels, atomMap)
     if (!geom) continue
     for (const l of geom.lines) {
-      parts.push(`<line x1="${l.x1.toFixed(1)}" y1="${l.y1.toFixed(1)}" x2="${l.x2.toFixed(1)}" y2="${l.y2.toFixed(1)}"/>`)
+      const sw = l.strokeWidth ? ` stroke-width="${l.strokeWidth}"` : ''
+      const da = l.dashArray ? ` stroke-dasharray="${l.dashArray}"` : ''
+      parts.push(`<line x1="${l.x1.toFixed(1)}" y1="${l.y1.toFixed(1)}" x2="${l.x2.toFixed(1)}" y2="${l.y2.toFixed(1)}"${sw}${da}/>`)
+    }
+    if (geom.dots) {
+      for (const d of geom.dots) {
+        parts.push(`<circle cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="${d.r}" fill="${color}" stroke="none"/>`)
+      }
     }
     if (geom.polygon) {
       parts.push(`<polygon fill="${color}" stroke="none" points="${geom.polygon}"/>`)
@@ -956,21 +1278,124 @@ export function exportOrganicSvg(
 
   for (const a of graph.atoms) {
     const lbl = labels.get(a.id)
+    const atomColor = elementInkColor(lbl?.text ?? a.label, color, opts)
     if (lbl) {
       parts.push(
-        `<text x="${lbl.textX.toFixed(1)}" y="${lbl.baselineY.toFixed(1)}" text-anchor="${lbl.textAnchor}" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${color}" stroke="none">${escapeXml(lbl.text)}</text>`,
+        `<text x="${lbl.textX.toFixed(1)}" y="${lbl.baselineY.toFixed(1)}" text-anchor="${lbl.textAnchor}" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="${ACS_FONT_SIZE}" fill="${atomColor}" stroke="none">${escapeXml(lbl.text)}</text>`,
       )
     }
     const mk = marks.get(a.id)
     if (mk) {
-      if (mk.chargeText) {
+      if (mk.chargeCircle) {
         parts.push(
-          `<text x="${mk.chargeX.toFixed(1)}" y="${mk.chargeY.toFixed(1)}" text-anchor="start" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" font-weight="600" fill="${color}" stroke="none">${escapeXml(mk.chargeText)}</text>`,
+          `<circle cx="${mk.chargeCircle.cx.toFixed(1)}" cy="${mk.chargeCircle.cy.toFixed(1)}" r="${mk.chargeCircle.r}" fill="none" stroke="${atomColor}" stroke-width="1.1"/>`,
+          `<text x="${mk.chargeCircle.cx.toFixed(1)}" y="${(mk.chargeCircle.cy + 4.5).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="13" font-weight="600" fill="${atomColor}" stroke="none">${escapeXml(mk.chargeText)}</text>`,
+        )
+      } else if (mk.chargeText) {
+        parts.push(
+          `<text x="${mk.chargeX.toFixed(1)}" y="${mk.chargeY.toFixed(1)}" text-anchor="start" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" font-weight="600" fill="${atomColor}" stroke="none">${escapeXml(mk.chargeText)}</text>`,
         )
       }
       for (const d of mk.dots) {
-        parts.push(`<circle cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="${d.r}" fill="${color}" stroke="none"/>`)
+        parts.push(`<circle cx="${d.x.toFixed(1)}" cy="${d.y.toFixed(1)}" r="${d.r}" fill="${atomColor}" stroke="none"/>`)
       }
+    }
+    const loc = layoutAtomLocant(graph, a)
+    if (loc) {
+      parts.push(
+        `<text x="${loc.x.toFixed(1)}" y="${loc.y.toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="13" fill="${color}" stroke="none">${escapeXml(loc.text)}</text>`,
+      )
+    }
+  }
+
+  // Dấu ngoặc Polyme [...]n & Trạng thái chuyển tiếp [...]‡
+  for (const br of graph.brackets ?? []) {
+    const lx = Math.min(br.x1, br.x2)
+    const rx = Math.max(br.x1, br.x2)
+    const ty = Math.min(br.y1, br.y2)
+    const by = Math.max(br.y1, br.y2)
+    const lip = 8
+    parts.push(
+      `<path d="M ${(lx + lip).toFixed(1)} ${ty.toFixed(1)} H ${lx.toFixed(1)} V ${by.toFixed(1)} H ${(lx + lip).toFixed(1)}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}" fill="none"/>`,
+      `<path d="M ${(rx - lip).toFixed(1)} ${ty.toFixed(1)} H ${rx.toFixed(1)} V ${by.toFixed(1)} H ${(rx - lip).toFixed(1)}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}" fill="none"/>`,
+    )
+    if (br.kind === 'ts') {
+      parts.push(
+        `<text x="${(rx + 4).toFixed(1)}" y="${(ty + 10).toFixed(1)}" text-anchor="start" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="18" fill="${color}" stroke="none">‡</text>`,
+      )
+    } else if (br.subscript) {
+      parts.push(
+        `<text x="${(rx + 4).toFixed(1)}" y="${(by + 5).toFixed(1)}" text-anchor="start" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="18" font-style="italic" fill="${color}" stroke="none">${escapeXml(br.subscript)}</text>`,
+      )
+    }
+  }
+
+  // Dấu + giữa các chất tham gia / sản phẩm
+  for (const p of graph.plusSigns ?? []) {
+    parts.push(
+      `<text x="${p.x.toFixed(1)}" y="${(p.y + 8).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="26" fill="${color}" stroke="none">+</text>`,
+    )
+  }
+
+  // Mũi tên phản ứng (→, ⇌, ↔) + điều kiện trên/dưới (Times New Roman)
+  for (const ra of graph.reactionArrows ?? []) {
+    const dx = ra.x2 - ra.x1
+    const dy = ra.y2 - ra.y1
+    const len = Math.hypot(dx, dy) || 1
+    const ux = dx / len
+    const uy = dy / len
+    const nx = -uy
+    const ny = ux
+    const mx = (ra.x1 + ra.x2) / 2
+    const my = (ra.y1 + ra.y2) / 2
+
+    if (ra.kind === 'equilibrium') {
+      const o = 3.2
+      const ax1 = ra.x1 + nx * o
+      const ay1 = ra.y1 + ny * o
+      const ax2 = ra.x2 + nx * o
+      const ay2 = ra.y2 + ny * o
+      const bx1 = ra.x1 - nx * o
+      const by1 = ra.y1 - ny * o
+      const bx2 = ra.x2 - nx * o
+      const by2 = ra.y2 - ny * o
+      parts.push(
+        `<line x1="${ax1.toFixed(1)}" y1="${ay1.toFixed(1)}" x2="${ax2.toFixed(1)}" y2="${ay2.toFixed(1)}"/>`,
+        `<path d="M ${ax2.toFixed(1)} ${ay2.toFixed(1)} L ${(ax2 - ux * 9 + nx * 4).toFixed(1)} ${(ay2 - uy * 9 + ny * 4).toFixed(1)}" fill="none"/>`,
+        `<line x1="${bx1.toFixed(1)}" y1="${by1.toFixed(1)}" x2="${bx2.toFixed(1)}" y2="${by2.toFixed(1)}"/>`,
+        `<path d="M ${bx1.toFixed(1)} ${by1.toFixed(1)} L ${(bx1 + ux * 9 - nx * 4).toFixed(1)} ${(by1 + uy * 9 - ny * 4).toFixed(1)}" fill="none"/>`,
+      )
+    } else {
+      parts.push(`<line x1="${ra.x1.toFixed(1)}" y1="${ra.y1.toFixed(1)}" x2="${ra.x2.toFixed(1)}" y2="${ra.y2.toFixed(1)}"/>`)
+      parts.push(
+        `<polygon fill="${color}" stroke="none" points="${ra.x2.toFixed(1)},${ra.y2.toFixed(1)} ${(ra.x2 - ux * 10 + nx * 4).toFixed(1)},${(ra.y2 - uy * 10 + ny * 4).toFixed(1)} ${(ra.x2 - ux * 10 - nx * 4).toFixed(1)},${(ra.y2 - uy * 10 - ny * 4).toFixed(1)}"/>`,
+      )
+      if (ra.kind === 'resonance') {
+        parts.push(
+          `<polygon fill="${color}" stroke="none" points="${ra.x1.toFixed(1)},${ra.y1.toFixed(1)} ${(ra.x1 + ux * 10 + nx * 4).toFixed(1)},${(ra.y1 + uy * 10 + ny * 4).toFixed(1)} ${(ra.x1 + ux * 10 - nx * 4).toFixed(1)},${(ra.y1 + uy * 10 - ny * 4).toFixed(1)}"/>`,
+        )
+      }
+    }
+    if (ra.above) {
+      parts.push(
+        `<text x="${mx.toFixed(1)}" y="${(my - 10).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" fill="${color}" stroke="none">${escapeXml(ra.above)}</text>`,
+      )
+    }
+    if (ra.below) {
+      parts.push(
+        `<text x="${mx.toFixed(1)}" y="${(my + 20).toFixed(1)}" text-anchor="middle" dominant-baseline="alphabetic" font-family="'Times New Roman', Times, serif" font-size="16" fill="${color}" stroke="none">${escapeXml(ra.below)}</text>`,
+      )
+    }
+  }
+
+  // Mũi tên cong chuyển electron (2e đầy / 1e fishhook)
+  for (const ca of graph.curvedArrows ?? []) {
+    const g = computeCurvedArrowGeometry(ca)
+    parts.push(`<path d="${g.path}" stroke="${color}" stroke-width="1.4" fill="none"/>`)
+    if (ca.electrons === 1) {
+      parts.push(`<path d="${g.head}" stroke="${color}" stroke-width="1.4" fill="none"/>`)
+    } else {
+      parts.push(`<polygon fill="${color}" stroke="none" points="${g.head}"/>`)
     }
   }
 
@@ -1073,6 +1498,7 @@ export interface FormulaAnalysis {
 }
 
 function bondOrder(type: BondType): number {
+  if (type === 'hbond' || type === 'partial') return 0
   if (type === 'double') return 2
   if (type === 'triple') return 3
   return 1
