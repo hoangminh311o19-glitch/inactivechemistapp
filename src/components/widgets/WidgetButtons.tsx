@@ -1,10 +1,11 @@
-import { Atom, Shapes, Sigma, Subscript } from 'lucide-react'
+import { Atom, Hexagon, Shapes, Sigma, Subscript } from 'lucide-react'
 import { useAppStore, type WidgetId } from '../../store/useAppStore'
 
 const ITEMS: { id: WidgetId; icon: typeof Atom; label: string; hint: string }[] = [
   { id: 'periodic', icon: Atom, label: 'Bảng tuần hoàn', hint: 'Bảng tuần hoàn (Ctrl + P)' },
   { id: 'formula', icon: Sigma, label: 'Công thức', hint: 'Chèn công thức KaTeX \\ce{}' },
   { id: 'subscript', icon: Subscript, label: 'Gõ nhanh', hint: 'Gõ nhanh H2SO4 → H₂SO₄' },
+  { id: 'organic', icon: Hexagon, label: 'Hữu cơ', hint: 'Vẽ công thức cấu tạo hữu cơ' },
   { id: 'stickers', icon: Shapes, label: 'Sticker', hint: 'Sticker dụng cụ hóa học' },
 ]
 

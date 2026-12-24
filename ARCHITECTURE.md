@@ -34,7 +34,7 @@ src/
     canvas/          # DrawingCanvas (Excalidraw, tự lưu) + boardApi (insertText, insertImage, inkColor)
     prep-mode/       # Sidebar (danh sách trang, Import PDF/OCR placeholder), TopToolbar
     teach-mode/      # FloatingDock (dock nổi), FrameOverlay (khung 16:9 nét đứt)
-    widgets/         # PeriodicTableModal (Ctrl+P), ChemFormulaModal (KaTeX + Auto-subscript), StickerDrawer, WidgetButtons, WidgetHost
+    widgets/         # PeriodicTableModal (Ctrl+P), ChemFormulaModal (KaTeX + Auto-subscript), OrganicEditorModal (vẽ cấu tạo hữu cơ SVG), StickerDrawer, WidgetButtons, WidgetHost
 dist/ , dist-electron/   # output build (không commit)
 ```
 
@@ -70,4 +70,4 @@ dist/ , dist-electron/   # output build (không commit)
 
 ## Lộ trình sau (chưa làm)
 
-Import PDF, OCR to Word, Ketcher, ghi video, xuất/nhập file bài giảng.
+Import PDF, OCR to Word, ghi video, xuất/nhập file bài giảng.

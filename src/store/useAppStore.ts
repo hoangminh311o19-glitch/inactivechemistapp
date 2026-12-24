@@ -4,7 +4,7 @@ import { persist } from 'zustand/middleware'
 export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
 /** Widget đang mở (chỉ UI, không lưu). 'subscript' = tab gõ nhanh của ChemFormulaModal. */
-export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'stickers'
+export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'stickers'
 
 /** Scene Excalidraw lưu dạng JSON thô (elements + files). */
 export interface PageScene {

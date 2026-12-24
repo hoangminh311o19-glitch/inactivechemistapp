@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useAppStore } from '../../store/useAppStore'
 import ChemFormulaModal from './ChemFormulaModal'
+import OrganicEditorModal from './OrganicEditorModal'
 import PeriodicTableModal from './PeriodicTableModal'
 import StickerDrawer from './StickerDrawer'
 
@@ -29,6 +30,7 @@ export default function WidgetHost() {
       {(widget === 'formula' || widget === 'subscript') && (
         <ChemFormulaModal initialTab={widget === 'subscript' ? 'unicode' : 'katex'} />
       )}
+      {widget === 'organic' && <OrganicEditorModal />}
       <StickerDrawer />
     </>
   )
