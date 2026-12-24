@@ -210,16 +210,42 @@ app.whenReady().then(() => {
     return process.platform === 'win32' ? 'python' : 'python3'
   }
 
-  const runPythonCli = (args: string[], apiKey?: string): Promise<Record<string, unknown>> =>
+  const runPythonCli = (
+    args: string[],
+    apiKey?: string,
+    model?: string,
+    onProgress?: (data: Record<string, unknown>) => void,
+  ): Promise<Record<string, unknown>> =>
     new Promise((resolve, reject) => {
       const py = resolvePython()
       const env = { ...process.env, PYTHONIOENCODING: 'utf-8' } as NodeJS.ProcessEnv
       if (apiKey?.trim()) env.GEMINI_API_KEY = apiKey.trim()
+      if (model?.trim()) env.GEMINI_MODEL = model.trim()
 
       const child = spawn(py, [cliScript, ...args], { cwd: backendDir, env })
       const outChunks: Buffer[] = []
       const errChunks: Buffer[] = []
-      child.stdout.on('data', (d) => outChunks.push(Buffer.from(d)))
+      let lineBuf = ''
+
+      child.stdout.on('data', (d) => {
+        const buf = Buffer.from(d)
+        outChunks.push(buf)
+        if (onProgress) {
+          lineBuf += buf.toString('utf8')
+          const parts = lineBuf.split(/\r?\n/)
+          lineBuf = parts.pop() ?? ''
+          for (const line of parts) {
+            const trimmed = line.trim()
+            if (!trimmed.startsWith('{')) continue
+            try {
+              const obj = JSON.parse(trimmed) as Record<string, unknown>
+              if (obj.event === 'progress') onProgress(obj)
+            } catch {
+              // Bỏ qua dòng không phải JSON progress
+            }
+          }
+        }
+      })
       child.stderr.on('data', (d) => errChunks.push(Buffer.from(d)))
       child.on('error', (err) => reject(new Error(`Không chạy được Python (${py}): ${err.message}`)))
       child.on('close', () => {
@@ -230,9 +256,21 @@ app.whenReady().then(() => {
           return
         }
         try {
-          // Phòng trường hợp thư viện C/Python in cảnh báo trước JSON, lấy từ dấu '{' cuối/đầu dòng JSON
-          const jsonLine = stdout.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{')) ?? stdout
-          const parsed = JSON.parse(jsonLine) as Record<string, unknown>
+          // Lấy dòng JSON kết quả cuối cùng (bỏ qua các dòng event progress)
+          const lines = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('{'))
+          let parsed: Record<string, unknown> | null = null
+          for (let i = lines.length - 1; i >= 0; i--) {
+            try {
+              const obj = JSON.parse(lines[i]) as Record<string, unknown>
+              if (obj.event !== 'progress') {
+                parsed = obj
+                break
+              }
+            } catch {
+              // Bỏ qua
+            }
+          }
+          if (!parsed) throw new Error(stderr || stdout.slice(0, 400))
           if (parsed.ok === false) reject(new Error(String(parsed.error || stderr || 'Lỗi Python backend')))
           else resolve(parsed)
         } catch {
@@ -262,7 +300,14 @@ app.whenReady().then(() => {
     'backend:import-pdf',
     async (
       _ev,
-      opts?: { inputPath?: string; extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number },
+      opts?: {
+        inputPath?: string
+        extractAnswers?: boolean
+        useGemini?: boolean
+        apiKey?: string
+        model?: string
+        gapPx?: number
+      },
     ) => {
       let srcPath = opts?.inputPath?.trim()
       if (!srcPath) {
@@ -282,7 +327,7 @@ app.whenReady().then(() => {
       } else {
         args.push('--skip-answers')
       }
-      const res = await runPythonCli(args, opts?.extractAnswers ? opts?.apiKey : undefined)
+      const res = await runPythonCli(args, opts?.extractAnswers ? opts?.apiKey : undefined, opts?.model)
       return {
         ...res,
         fileName: res.fileName || path.basename(srcPath, path.extname(srcPath)),
@@ -290,26 +335,74 @@ app.whenReady().then(() => {
     },
   )
 
-  ipcMain.handle('backend:ocr-word', async (_ev, opts?: { apiKey?: string }) => {
+  ipcMain.handle('backend:pick-ocr-files', async () => {
     const picked = await dialog.showOpenDialog({
-      title: 'Chọn file PDF hoặc ảnh đề thi để OCR sang Word (.docx)',
+      title: 'Chọn 1 file PDF hoặc nhiều ảnh đề thi để OCR sang Word (.docx)',
       filters: [{ name: 'Đề thi (PDF / Ảnh)', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp'] }],
-      properties: ['openFile'],
+      properties: ['openFile', 'multiSelections'],
     })
-    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
-    const srcPath = picked.filePaths[0]
-    const defaultOut = srcPath.replace(/\.[^.]+$/, '') + '_OCR.docx'
-    const saved = await dialog.showSaveDialog({
-      title: 'Lưu file Word (.docx)',
-      defaultPath: defaultOut,
-      filters: [{ name: 'Microsoft Word', extensions: ['docx'] }],
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true, files: [] }
+
+    const files = picked.filePaths.map((fp) => {
+      const ext = path.extname(fp).toLowerCase()
+      const isPdf = ext === '.pdf'
+      let thumbnailDataURL: string | undefined
+      if (!isPdf) {
+        try {
+          const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg'
+          thumbnailDataURL = `data:${mime};base64,${fs.readFileSync(fp).toString('base64')}`
+        } catch {
+          // Bỏ qua nếu không đọc được thumbnail
+        }
+      }
+      return {
+        filePath: fp,
+        fileName: path.basename(fp),
+        isPdf,
+        thumbnailDataURL,
+      }
     })
-    if (saved.canceled || !saved.filePath) return { canceled: true }
-    const res = await runPythonCli(['ocr-docx', '--input', srcPath, '--output', saved.filePath], opts?.apiKey)
-    return res
+    return { canceled: false, files }
   })
 
-  ipcMain.handle('backend:extract-answers', async (_ev, opts?: { useGemini?: boolean; apiKey?: string }) => {
+  ipcMain.handle(
+    'backend:ocr-word',
+    async (ev, opts?: { inputPaths?: string[]; apiKey?: string; model?: string }) => {
+      let srcPaths = (opts?.inputPaths ?? []).filter(Boolean)
+      if (srcPaths.length === 0) {
+        const picked = await dialog.showOpenDialog({
+          title: 'Chọn file PDF hoặc nhiều ảnh đề thi để OCR sang Word (.docx)',
+          filters: [{ name: 'Đề thi (PDF / Ảnh)', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp'] }],
+          properties: ['openFile', 'multiSelections'],
+        })
+        if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+        srcPaths = picked.filePaths
+      }
+
+      const defaultOut = srcPaths[0].replace(/\.[^.]+$/, '') + '_OCR.docx'
+      const saved = await dialog.showSaveDialog({
+        title: 'Lưu file Word (.docx)',
+        defaultPath: defaultOut,
+        filters: [{ name: 'Microsoft Word', extensions: ['docx'] }],
+      })
+      if (saved.canceled || !saved.filePath) return { canceled: true }
+
+      const tmpJson = path.join(os.tmpdir(), `chem-ocr-inputs-${Date.now()}.json`)
+      fs.writeFileSync(tmpJson, JSON.stringify({ inputs: srcPaths }), 'utf8')
+      try {
+        return await runPythonCli(
+          ['ocr-docx', '--inputs-json', tmpJson, '--output', saved.filePath],
+          opts?.apiKey,
+          opts?.model,
+          (prog) => ev.sender.send('ocr:progress', prog),
+        )
+      } finally {
+        fs.rmSync(tmpJson, { force: true })
+      }
+    },
+  )
+
+  ipcMain.handle('backend:extract-answers', async (_ev, opts?: { useGemini?: boolean; apiKey?: string; model?: string }) => {
     const picked = await dialog.showOpenDialog({
       title: 'Chọn file PDF / ảnh cần bóc tách đáp án',
       filters: [{ name: 'Đề thi / Bảng đáp án', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }],
@@ -319,7 +412,7 @@ app.whenReady().then(() => {
     const srcPath = picked.filePaths[0]
     const args = ['extract-answers', '--input', srcPath]
     if (opts?.useGemini) args.push('--use-gemini')
-    const res = await runPythonCli(args, opts?.apiKey)
+    const res = await runPythonCli(args, opts?.apiKey, opts?.model)
     return {
       ...res,
       fileName: path.basename(srcPath, path.extname(srcPath)),

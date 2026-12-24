@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   Check,
   Copy,
@@ -7,6 +9,7 @@ import {
   FileDown,
   FileText,
   FileUp,
+  Image as ImageIcon,
   KeyRound,
   ListChecks,
   Loader2,
@@ -27,6 +30,7 @@ export default function Sidebar() {
   const pages = useAppStore((s) => s.pages)
   const currentPageId = useAppStore((s) => s.currentPageId)
   const geminiApiKey = useAppStore((s) => s.geminiApiKey)
+  const geminiModel = useAppStore((s) => s.geminiModel)
   const createNotebook = useAppStore((s) => s.createNotebook)
   const selectNotebook = useAppStore((s) => s.selectNotebook)
   const renameNotebook = useAppStore((s) => s.renameNotebook)
@@ -37,6 +41,7 @@ export default function Sidebar() {
   const deletePage = useAppStore((s) => s.deletePage)
   const addImportedPages = useAppStore((s) => s.addImportedPages)
   const setGeminiApiKey = useAppStore((s) => s.setGeminiApiKey)
+  const setGeminiModel = useAppStore((s) => s.setGeminiModel)
 
   const activeNotebook = notebooks.find((nb) => nb.id === activeNotebookId) ?? notebooks[0]
   const [editingNotebook, setEditingNotebook] = useState(false)
@@ -65,7 +70,18 @@ export default function Sidebar() {
     extractAnswers: boolean
   } | null>(null)
 
-  // Modal xuất 1 / nhiều / toàn bộ trang Notebook sang PDF
+  // Modal sắp xếp nhiều ảnh trước khi OCR sang 1 file Word (.docx)
+  const [ocrQueue, setOcrQueue] = useState<
+    { filePath: string; fileName: string; isPdf: boolean; thumbnailDataURL?: string }[] | null
+  >(null)
+  const [ocrProgress, setOcrProgress] = useState<{ current: number; total: number; label?: string } | null>(null)
+
+  useEffect(() => {
+    if (!window.desktop?.onOcrProgress) return
+    return window.desktop.onOcrProgress((data) => {
+      setOcrProgress(data)
+    })
+  }, [])
   const [exportPdfDialog, setExportPdfDialog] = useState<{
     scope: 'current' | 'all' | 'custom'
     selectedIds: string[]
@@ -125,6 +141,7 @@ export default function Sidebar() {
         extractAnswers: opts.extractAnswers,
         useGemini: opts.extractAnswers && Boolean(geminiApiKey.trim()),
         apiKey: opts.extractAnswers ? geminiApiKey.trim() || undefined : undefined,
+        model: geminiModel,
         gapPx,
       })
       if (res.canceled) return
@@ -214,6 +231,37 @@ export default function Sidebar() {
     }
   }
 
+  const runOcrFiles = async (inputPaths?: string[]) => {
+    if (!window.desktop?.ocrToWord) return
+    setOcrQueue(null)
+    setBusy('ocr')
+    setOcrProgress(null)
+    setStatusMsg(null)
+    try {
+      const res = await window.desktop.ocrToWord({
+        inputPaths,
+        apiKey: geminiApiKey.trim(),
+        model: geminiModel,
+      })
+      if (res.canceled) return
+      const failNote =
+        res.failedPages && res.failedPages.length > 0
+          ? ` (${res.failedPages.length} trang lỗi đã ghi chú trong file)`
+          : ''
+      setStatusMsg({
+        kind: 'ok',
+        text: `Đã xuất Word (${res.questionCount ?? 0} câu, ${res.figureCount ?? 0} hình)${failNote}.`,
+        filePath: res.outputPath,
+        openLabel: 'Mở file Word',
+      })
+    } catch (err) {
+      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setBusy(null)
+      setOcrProgress(null)
+    }
+  }
+
   const handleOcrToWord = async () => {
     if (!window.desktop?.ocrToWord) {
       setStatusMsg({ kind: 'err', text: 'Tính năng OCR to Word yêu cầu chạy trong ứng dụng Electron Desktop.' })
@@ -224,21 +272,36 @@ export default function Sidebar() {
       setStatusMsg({ kind: 'err', text: 'Vui lòng nhập GEMINI_API_KEY trong Cài đặt trước khi OCR.' })
       return
     }
-    setBusy('ocr')
-    setStatusMsg(null)
-    try {
-      const res = await window.desktop.ocrToWord({ apiKey: geminiApiKey.trim() })
-      if (res.canceled) return
-      setStatusMsg({
-        kind: 'ok',
-        text: `Đã xuất Word (${res.questionCount ?? 0} câu, ${res.figureCount ?? 0} hình).`,
-        filePath: res.outputPath,
-      })
-    } catch (err) {
-      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
-    } finally {
-      setBusy(null)
+    if (window.desktop.pickOcrFiles) {
+      const picked = await window.desktop.pickOcrFiles()
+      if (picked.canceled || picked.files.length === 0) return
+      if (picked.files.length === 1) {
+        await runOcrFiles([picked.files[0].filePath])
+      } else {
+        setOcrQueue(picked.files)
+      }
+      return
     }
+    await runOcrFiles()
+  }
+
+  const handleAddMoreOcrFiles = async () => {
+    if (!window.desktop?.pickOcrFiles) return
+    const picked = await window.desktop.pickOcrFiles()
+    if (picked.canceled || picked.files.length === 0) return
+    setOcrQueue((prev) => [...(prev ?? []), ...picked.files])
+  }
+
+  const moveOcrItem = (idx: number, delta: -1 | 1) => {
+    setOcrQueue((prev) => {
+      if (!prev) return prev
+      const target = idx + delta
+      if (target < 0 || target >= prev.length) return prev
+      const copy = [...prev]
+      const [item] = copy.splice(idx, 1)
+      copy.splice(target, 0, item)
+      return copy
+    })
   }
 
   const handleExtractAnswers = async () => {
@@ -252,6 +315,7 @@ export default function Sidebar() {
       const res = await window.desktop.extractAnswers({
         useGemini: Boolean(geminiApiKey.trim()),
         apiKey: geminiApiKey.trim() || undefined,
+        model: geminiModel,
       })
       if (res.canceled) return
       if (res.answers) {
@@ -546,11 +610,13 @@ export default function Sidebar() {
         <button
           onClick={() => void handleOcrToWord()}
           disabled={busy !== null}
-          title="OCR PDF/Ảnh sang Word (.docx) chuẩn Times New Roman 12pt + OMML Equation"
+          title="OCR 1 file PDF hoặc nhiều ảnh sang 1 file Word (.docx) chuẩn Times New Roman 12pt + OMML"
           className="flex w-full items-center justify-center gap-2 rounded-md border border-indigo-300 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
         >
           {busy === 'ocr' ? <Loader2 size={16} className="animate-spin" /> : <ScanText size={16} />}
-          OCR to Word (.docx)
+          {busy === 'ocr' && ocrProgress
+            ? `Đang OCR ${ocrProgress.current}/${ocrProgress.total}...`
+            : 'OCR to Word (.docx)'}
         </button>
         <button
           onClick={() => void handleExtractAnswers()}
@@ -562,6 +628,109 @@ export default function Sidebar() {
           Bóc tách đáp án
         </button>
       </div>
+
+      {/* Modal sắp xếp nhiều ảnh trước khi OCR gộp vào 1 file Word (.docx) */}
+      {ocrQueue && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="flex max-h-[82vh] w-full max-w-md flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-2xl">
+            <div className="mb-2.5 flex items-center justify-between border-b border-slate-100 pb-2">
+              <span className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                <ScanText size={16} className="text-indigo-600" /> Sắp xếp ảnh OCR ({ocrQueue.length} file)
+              </span>
+              <button onClick={() => setOcrQueue(null)} className="rounded p-1 hover:bg-slate-100">
+                <X size={16} />
+              </button>
+            </div>
+
+            <p className="mb-2 text-[11px] text-slate-500">
+              Các ảnh sẽ được OCR tuần tự theo thứ tự từ trên xuống dưới và gộp chung vào <strong>1 file Word (.docx)</strong> duy nhất.
+            </p>
+
+            <div className="flex-1 space-y-1.5 overflow-y-auto pr-1">
+              {ocrQueue.map((item, idx) => (
+                <div
+                  key={`${item.filePath}_${idx}`}
+                  className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-1.5"
+                >
+                  <span className="w-5 text-center font-mono text-[11px] font-semibold text-slate-500">
+                    {idx + 1}
+                  </span>
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded border border-slate-200 bg-white">
+                    {item.thumbnailDataURL ? (
+                      <img src={item.thumbnailDataURL} alt={item.fileName} className="h-full w-full object-cover" />
+                    ) : (
+                      <ImageIcon size={16} className="text-slate-400" />
+                    )}
+                  </div>
+                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700" title={item.fileName}>
+                    {item.fileName}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => moveOcrItem(idx, -1)}
+                      title="Đưa lên"
+                      className="rounded p-1 text-slate-500 hover:bg-white hover:text-indigo-600 disabled:opacity-30"
+                    >
+                      <ArrowUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === ocrQueue.length - 1}
+                      onClick={() => moveOcrItem(idx, 1)}
+                      title="Đưa xuống"
+                      className="rounded p-1 text-slate-500 hover:bg-white hover:text-indigo-600 disabled:opacity-30"
+                    >
+                      <ArrowDown size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOcrQueue((prev) => {
+                          const next = (prev ?? []).filter((_, i) => i !== idx)
+                          return next.length > 0 ? next : null
+                        })
+                      }
+                      title="Xóa khỏi danh sách"
+                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+              <button
+                type="button"
+                onClick={() => void handleAddMoreOcrFiles()}
+                className="flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <Plus size={13} /> Thêm ảnh
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOcrQueue(null)}
+                  className="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void runOcrFiles(ocrQueue.map((i) => i.filePath))}
+                  disabled={ocrQueue.length === 0}
+                  className="rounded-md bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Bắt đầu OCR ({ocrQueue.length} ảnh)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal tùy chọn Import PDF */}
       {importPdfDialog && (
@@ -855,8 +1024,21 @@ export default function Sidebar() {
               placeholder="AIza..."
               className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
             />
+            <label className="mt-3 block text-xs font-medium text-slate-700">Model Gemini ưu tiên (OCR &amp; Bóc đáp án)</label>
+            <select
+              value={geminiModel}
+              onChange={(e) => setGeminiModel(e.target.value)}
+              className="mt-1 w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-medium text-slate-800 outline-none focus:border-indigo-500"
+            >
+              <option value="gemini-4-carbon">Gemini 4 Carbon (Ưu tiên #1)</option>
+              <option value="gemini-helium">Gemini Helium (Ưu tiên #2)</option>
+              <option value="gemini-hydrogen">Gemini Hydrogen (Ưu tiên #3)</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Dự phòng / Tiết kiệm)</option>
+            </select>
             <p className="mt-1 text-[11px] text-slate-500">
-              Dùng cho tính năng <strong>OCR to Word (.docx)</strong> và bóc tách đáp án thông minh. Import PDF cắt câu chạy 100% offline không cần key.
+              Khi model chính quá tải (503/429) hoặc rớt mạng, app tự động retry và fallback lần lượt qua{' '}
+              <code>gemini-4-carbon → gemini-helium → gemini-hydrogen → gemini-3.5-flash-lite</code>. Import PDF cắt câu
+              chạy 100% offline không cần key.
             </p>
 
             {backendInfo && (

@@ -22,10 +22,17 @@ from config import BackendConfig, call_gemini_with_retry, load_config, safe_pars
 from ocr_prompts import OCR_SYSTEM_PROMPT
 
 
+_REAL_STDOUT = sys.stdout
+
+
+def _emit_line(payload: dict[str, Any]) -> None:
+    _REAL_STDOUT.reconfigure(encoding="utf-8")
+    _REAL_STDOUT.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    _REAL_STDOUT.flush()
+
+
 def _emit(payload: dict[str, Any], exit_code: int = 0) -> None:
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False))
-    sys.stdout.flush()
+    _emit_line(payload)
     sys.exit(exit_code)
 
 
@@ -135,10 +142,23 @@ def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[s
     return {"ok": True, "answers": answers}
 
 
-def _ocr_file_to_blocks(
-    input_path: Path, cfg: BackendConfig
-) -> tuple[list[dict[str, Any]], list[bytes], dict[str, Any] | None]:
-    """Chuyển từng trang PDF / ảnh qua Gemini Vision API (300 DPI để crop hình sắc nét)."""
+def _mime_for_path(p: Path) -> str:
+    ext = p.suffix.lower()
+    if ext == ".png" or ext == ".pdf":
+        return "image/png"
+    if ext == ".webp":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _ocr_files_to_blocks(
+    input_paths: list[Path], cfg: BackendConfig, emit_progress: bool = True
+) -> tuple[list[dict[str, Any]], list[bytes], dict[str, Any] | None, list[str]]:
+    """
+    Chuyển 1 PDF hoặc nhiều ảnh (`.png`/`.jpg`/`.webp`) tuần tự qua Gemini Vision API (ưu tiên `gemini-helium`),
+    phát tiến trình `{"event": "progress", ...}` sau từng trang/ảnh, và giữ nguyên thứ tự vào 1 file `.docx`.
+    Nếu 1 trang/ảnh lỗi mạng sau khi retry hết lượt, chèn ghi chú lỗi vào đúng vị trí đó và tiếp tục xử lý phần còn lại.
+    """
     if not cfg.api_key:
         raise ValueError("Chưa cấu hình GEMINI_API_KEY. Hãy nhập API key trong nút Cài đặt (⚙) ở Sidebar.")
 
@@ -146,54 +166,98 @@ def _ocr_file_to_blocks(
     from google import genai
     from google.genai import types
 
-    page_images: list[bytes] = []
-    if input_path.suffix.lower() == ".pdf":
-        doc = pymupdf.open(str(input_path))
-        try:
-            mat = pymupdf.Matrix(cfg.figure_dpi / 72.0, cfg.figure_dpi / 72.0)
-            for page in doc:
-                page_images.append(page.get_pixmap(matrix=mat, alpha=False).tobytes("png"))
-        finally:
-            doc.close()
-    else:
-        page_images.append(input_path.read_bytes())
+    page_entries: list[tuple[bytes, str, str]] = []
+    for src in input_paths:
+        if src.suffix.lower() == ".pdf":
+            doc = pymupdf.open(str(src))
+            try:
+                mat = pymupdf.Matrix(cfg.figure_dpi / 72.0, cfg.figure_dpi / 72.0)
+                for idx, page in enumerate(doc, start=1):
+                    page_entries.append(
+                        (page.get_pixmap(matrix=mat, alpha=False).tobytes("png"), "image/png", f"{src.name} (trang {idx})")
+                    )
+            finally:
+                doc.close()
+        else:
+            page_entries.append((src.read_bytes(), _mime_for_path(src), src.name))
+
+    if not page_entries:
+        raise ValueError("Không tìm thấy trang hoặc ảnh nào để OCR.")
 
     client = genai.Client(api_key=cfg.api_key)
     all_blocks: list[dict[str, Any]] = []
+    page_images: list[bytes] = [e[0] for e in page_entries]
     doc_header: dict[str, Any] | None = None
-    mime = "image/png" if input_path.suffix.lower() in (".pdf", ".png") else "image/jpeg"
+    failed_pages: list[str] = []
+    total = len(page_entries)
 
-    for p_idx, img_bytes in enumerate(page_images):
-        resp = call_gemini_with_retry(
-            client,
-            cfg,
-            contents=[
-                OCR_SYSTEM_PROMPT,
-                types.Part.from_bytes(data=img_bytes, mime_type=mime),
-            ],
-            gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
-        )
-        raw = (resp.text or "{}").strip()
-        data = safe_parse_llm_json(raw)
-        if p_idx == 0 and isinstance(data.get("header"), dict):
-            doc_header = data["header"]
-        for blk in data.get("blocks") or []:
-            if blk.get("type") == "figure" and "page_index" not in blk:
-                blk["page_index"] = p_idx
-            for mb in blk.get("middle_blocks") or []:
-                if isinstance(mb, dict) and mb.get("type") == "figure" and "page_index" not in mb:
-                    mb["page_index"] = p_idx
-            all_blocks.append(blk)
+    for p_idx, (img_bytes, mime, label) in enumerate(page_entries):
+        if emit_progress:
+            _emit_line({"event": "progress", "current": p_idx + 1, "total": total, "label": label})
+        try:
+            resp = call_gemini_with_retry(
+                client,
+                cfg,
+                contents=[
+                    OCR_SYSTEM_PROMPT,
+                    types.Part.from_bytes(data=img_bytes, mime_type=mime),
+                ],
+                gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
+                thinking_level=cfg.thinking_level,
+            )
+            raw = (resp.text or "{}").strip()
+            data = safe_parse_llm_json(raw)
+            if p_idx == 0 and isinstance(data.get("header"), dict):
+                doc_header = data["header"]
+            for blk in data.get("blocks") or []:
+                if blk.get("type") == "figure" and "page_index" not in blk:
+                    blk["page_index"] = p_idx
+                for mb in blk.get("middle_blocks") or []:
+                    if isinstance(mb, dict) and mb.get("type") == "figure" and "page_index" not in mb:
+                        mb["page_index"] = p_idx
+                all_blocks.append(blk)
+        except Exception as exc:
+            failed_pages.append(f"{label}: {exc}")
+            print(f"[OCR] Lỗi tại {label}: {exc}", file=sys.stderr, flush=True)
+            all_blocks.append(
+                {
+                    "type": "paragraph",
+                    "alignment": "left",
+                    "segments": [
+                        {
+                            "type": "text",
+                            "text": f"[Lưu ý: Không thể OCR ảnh/trang {p_idx + 1} ({label}) do lỗi: {exc}]",
+                            "italic": True,
+                        }
+                    ],
+                }
+            )
 
-    return all_blocks, page_images, doc_header
+    return all_blocks, page_images, doc_header, failed_pages
 
 
 def _run_ocr_docx(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from docx_builder import build_docx
 
-    input_path = Path(args.input)
-    blocks, page_images, doc_header = _ocr_file_to_blocks(input_path, cfg)
-    return build_docx(blocks, args.output, source_page_images=page_images, header=doc_header)
+    input_paths: list[Path] = []
+    if args.inputs_json:
+        raw = Path(args.inputs_json).read_text(encoding="utf-8")
+        data = json.loads(raw)
+        input_paths = [Path(p) for p in (data.get("inputs") or []) if p]
+    elif args.inputs:
+        input_paths = [Path(p) for p in args.inputs if p]
+    elif args.input:
+        input_paths = [Path(args.input)]
+
+    if not input_paths:
+        raise ValueError("Cần truyền --input, --inputs hoặc --inputs-json cho lệnh ocr-docx.")
+
+    blocks, page_images, doc_header, failed_pages = _ocr_files_to_blocks(input_paths, cfg, emit_progress=True)
+    res = build_docx(blocks, args.output, source_page_images=page_images, header=doc_header)
+    res["totalInputs"] = len(page_images)
+    if failed_pages:
+        res["failedPages"] = failed_pages
+    return res
 
 
 def main() -> None:
@@ -212,7 +276,9 @@ def main() -> None:
     p_split.add_argument("--use-gemini", action="store_true")
 
     p_ocr = sub.add_parser("ocr-docx")
-    p_ocr.add_argument("--input", required=True)
+    p_ocr.add_argument("--input", default=None)
+    p_ocr.add_argument("--inputs", nargs="*", default=None)
+    p_ocr.add_argument("--inputs-json", default=None)
     p_ocr.add_argument("--output", required=True)
 
     p_ans = sub.add_parser("extract-answers")

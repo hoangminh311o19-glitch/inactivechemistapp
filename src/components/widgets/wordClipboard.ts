@@ -44,6 +44,7 @@ declare global {
         extractAnswers?: boolean
         useGemini?: boolean
         apiKey?: string
+        model?: string
         gapPx?: number
       }) => Promise<{
         canceled?: boolean
@@ -64,14 +65,21 @@ declare global {
         outputPath?: string
         pageCount?: number
       }>
-      ocrToWord?: (opts?: { apiKey?: string }) => Promise<{
+      pickOcrFiles?: () => Promise<{
+        canceled?: boolean
+        files: { filePath: string; fileName: string; isPdf: boolean; thumbnailDataURL?: string }[]
+      }>
+      ocrToWord?: (opts?: { inputPaths?: string[]; apiKey?: string; model?: string }) => Promise<{
         canceled?: boolean
         ok?: boolean
         outputPath?: string
         questionCount?: number
         figureCount?: number
+        totalInputs?: number
+        failedPages?: string[]
       }>
-      extractAnswers?: (opts?: { useGemini?: boolean; apiKey?: string }) => Promise<{
+      onOcrProgress?: (cb: (data: { current: number; total: number; label?: string }) => void) => () => void
+      extractAnswers?: (opts?: { useGemini?: boolean; apiKey?: string; model?: string }) => Promise<{
         canceled?: boolean
         ok?: boolean
         fileName?: string

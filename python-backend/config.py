@@ -9,9 +9,18 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-FALLBACK_MODELS: tuple[str, ...] = (
+DEFAULT_MODEL = "gemini-4-carbon"
+MODEL_FALLBACK_CHAIN: tuple[str, ...] = (
+    "gemini-4-carbon",
+    "gemini-helium",
+    "gemini-hydrogen",
     "gemini-3.5-flash-lite",
-    "gemini-3.5-flash",
+)
+FALLBACK_MODELS = MODEL_FALLBACK_CHAIN
+_THINKING_SUPPORTED_PREFIXES: tuple[str, ...] = (
+    "gemini-4-carbon",
+    "gemini-helium",
+    "gemini-hydrogen",
 )
 RETRY_DELAYS_SEC: tuple[int, ...] = (2, 5, 10)
 _TRANSIENT_MARKERS = (
@@ -116,15 +125,19 @@ def safe_parse_llm_json(raw_text: str) -> dict[str, Any]:
 @dataclass(frozen=True)
 class BackendConfig:
     api_key: str
-    model: str = "gemini-3.5-flash-lite"
+    model: str = DEFAULT_MODEL
+    thinking_level: str = "medium"
     pdf_dpi: int = 200
     figure_dpi: int = 300
 
 
 def load_config(cli_api_key: str | None = None, cli_model: str | None = None) -> BackendConfig:
     api_key = (cli_api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-    model = (cli_model or os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
-    return BackendConfig(api_key=api_key, model=model)
+    model = (cli_model or os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL).strip()
+    thinking = (os.environ.get("GEMINI_THINKING_LEVEL") or "medium").strip().lower()
+    if thinking not in ("low", "medium", "high"):
+        thinking = "medium"
+    return BackendConfig(api_key=api_key, model=model, thinking_level=thinking)
 
 
 def _is_transient_error(exc: Exception) -> bool:
@@ -140,35 +153,72 @@ def _is_transient_error(exc: Exception) -> bool:
     return False
 
 
+def _build_model_config(model_name: str, gen_config: Any, thinking_level: str | None) -> Any:
+    """Gắn `thinking_level` (`low`/`medium`/`high`) cho các model hỗ trợ (`gemini-4-carbon`, `gemini-helium`, `gemini-hydrogen`)."""
+    low_name = model_name.lower()
+    if not thinking_level or not low_name.startswith(_THINKING_SUPPORTED_PREFIXES) or gen_config is None:
+        return gen_config
+    try:
+        from google.genai import types
+
+        if hasattr(types, "ThinkingConfig") and hasattr(gen_config, "model_copy"):
+            tc = types.ThinkingConfig(thinking_level=thinking_level)
+            return gen_config.model_copy(update={"thinking_config": tc})
+    except Exception:
+        pass
+    return gen_config
+
+
 def call_gemini_with_retry(
     client: Any,
     cfg: BackendConfig,
     contents: Any,
     gen_config: Any,
+    thinking_level: str | None = None,
 ) -> Any:
     """
-    Gọi `client.models.generate_content` kèm Exponential Backoff (2s -> 5s -> 10s)
-    và tự động chuyển sang model dự phòng trong `FALLBACK_MODELS` khi gặp lỗi 503/429 tạm thời.
+    Gọi `client.models.generate_content` kèm Exponential Backoff (2s -> 5s -> 10s),
+    hỗ trợ `thinking_level` an toàn cho `gemini-4-carbon` / `gemini-helium` / `gemini-hydrogen`
+    và tự động fallback theo `MODEL_FALLBACK_CHAIN`.
     """
     models: list[str] = [cfg.model]
-    for fb in FALLBACK_MODELS:
+    for fb in MODEL_FALLBACK_CHAIN:
         if fb not in models:
             models.append(fb)
 
+    eff_thinking = thinking_level or cfg.thinking_level
     last_exc: Exception | None = None
     saw_overload = False
 
     for m_idx, model_name in enumerate(models):
+        model_cfg = _build_model_config(model_name, gen_config, eff_thinking)
+        dropped_thinking = False
         for attempt in range(len(RETRY_DELAYS_SEC) + 1):
             try:
                 return client.models.generate_content(
                     model=model_name,
                     contents=contents,
-                    config=gen_config,
+                    config=model_cfg,
                 )
             except Exception as exc:
                 last_exc = exc
                 msg_low = str(exc).lower()
+                # Nếu model từ chối tham số ThinkingConfig -> tự bỏ ThinkingConfig và gọi lại ngay
+                if not dropped_thinking and model_cfg is not gen_config and (
+                    "thinking" in msg_low or "invalid_argument" in msg_low or "400" in msg_low
+                ):
+                    dropped_thinking = True
+                    model_cfg = gen_config
+                    try:
+                        return client.models.generate_content(
+                            model=model_name,
+                            contents=contents,
+                            config=model_cfg,
+                        )
+                    except Exception as exc2:
+                        last_exc = exc2
+                        exc = exc2
+                        msg_low = str(exc2).lower()
                 if _is_transient_error(exc):
                     saw_overload = True
                     if attempt < len(RETRY_DELAYS_SEC):

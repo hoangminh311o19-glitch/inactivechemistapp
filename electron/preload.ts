@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('desktop', {
     extractAnswers?: boolean
     useGemini?: boolean
     apiKey?: string
+    model?: string
     gapPx?: number
   }): Promise<{
     canceled?: boolean
@@ -54,14 +55,25 @@ contextBridge.exposeInMainWorld('desktop', {
     outputPath?: string
     pageCount?: number
   }> => ipcRenderer.invoke('backend:export-pdf', opts),
-  ocrToWord: (opts?: { apiKey?: string }): Promise<{
+  pickOcrFiles: (): Promise<{
+    canceled?: boolean
+    files: { filePath: string; fileName: string; isPdf: boolean; thumbnailDataURL?: string }[]
+  }> => ipcRenderer.invoke('backend:pick-ocr-files'),
+  ocrToWord: (opts?: { inputPaths?: string[]; apiKey?: string; model?: string }): Promise<{
     canceled?: boolean
     ok?: boolean
     outputPath?: string
     questionCount?: number
     figureCount?: number
+    totalInputs?: number
+    failedPages?: string[]
   }> => ipcRenderer.invoke('backend:ocr-word', opts),
-  extractAnswers: (opts?: { useGemini?: boolean; apiKey?: string }): Promise<{
+  onOcrProgress: (cb: (data: { current: number; total: number; label?: string }) => void): (() => void) => {
+    const handler = (_ev: unknown, data: { current: number; total: number; label?: string }) => cb(data)
+    ipcRenderer.on('ocr:progress', handler)
+    return () => ipcRenderer.removeListener('ocr:progress', handler)
+  },
+  extractAnswers: (opts?: { useGemini?: boolean; apiKey?: string; model?: string }): Promise<{
     canceled?: boolean
     ok?: boolean
     fileName?: string

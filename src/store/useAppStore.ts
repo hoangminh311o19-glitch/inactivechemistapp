@@ -50,6 +50,7 @@ interface AppState {
   widget: WidgetId | null
   selectedLabware: { elementId: string; state: LabwareState } | null
   geminiApiKey: string
+  geminiModel: string
 
   toggleWidget: (id: WidgetId) => void
   closeWidget: () => void
@@ -60,6 +61,7 @@ interface AppState {
   toggleBackground: () => void
   toggleFrame169: () => void
   setGeminiApiKey: (key: string) => void
+  setGeminiModel: (model: string) => void
 
   // Quản lý Notebook (Sổ tay)
   createNotebook: (name?: string) => void
@@ -145,6 +147,7 @@ export const useAppStore = create<AppState>()(
       widget: null,
       selectedLabware: null,
       geminiApiKey: '',
+      geminiModel: 'gemini-4-carbon',
 
       toggleWidget: (id) => set({ widget: get().widget === id ? null : id }),
       closeWidget: () => set({ widget: null }),
@@ -156,6 +159,7 @@ export const useAppStore = create<AppState>()(
         set({ background: get().background === 'white' ? 'chalkboard' : 'white' }),
       toggleFrame169: () => set({ showFrame169: !get().showFrame169 }),
       setGeminiApiKey: (geminiApiKey) => set({ geminiApiKey }),
+      setGeminiModel: (geminiModel) => set({ geminiModel }),
 
       createNotebook: (name) => {
         const { notebooks } = get()
@@ -377,6 +381,7 @@ export const useAppStore = create<AppState>()(
         activeNotebookId: s.activeNotebookId,
         background: s.background,
         geminiApiKey: s.geminiApiKey,
+        geminiModel: s.geminiModel,
       }),
       // Tự động migrate dữ liệu localStorage cũ (chỉ có `pages` & `currentPageId`) sang cấu trúc `notebooks`
       merge: (persisted, current) => {
@@ -399,6 +404,7 @@ export const useAppStore = create<AppState>()(
           ...current,
           background: p.background ?? current.background,
           geminiApiKey: typeof p.geminiApiKey === 'string' ? p.geminiApiKey : current.geminiApiKey,
+          geminiModel: typeof p.geminiModel === 'string' && p.geminiModel.trim() ? p.geminiModel : 'gemini-4-carbon',
           ...synced,
         }
       },
