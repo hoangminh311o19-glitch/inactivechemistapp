@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Excalidraw } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
 import { useAppStore, type PageScene } from '../../store/useAppStore'
+import { setBoardApi } from './boardApi'
 
 const SAVE_DEBOUNCE_MS = 500
 
@@ -57,6 +58,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     >
       <Excalidraw
         initialData={initialData}
+        excalidrawAPI={setBoardApi}
         theme={background === 'chalkboard' ? 'dark' : 'light'}
         langCode="vi-VN"
         onChange={handleChange as never}

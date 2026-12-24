@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Frame, Moon, PencilRuler, Sun } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
+import WidgetButtons from '../widgets/WidgetButtons'
 
 const btn =
   'flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm text-white transition hover:bg-white/20 disabled:opacity-30 disabled:hover:bg-transparent'
@@ -41,6 +42,8 @@ export default function FloatingDock() {
         {background === 'white' ? <Moon size={18} /> : <Sun size={18} />}
         {background === 'white' ? 'Bảng đen' : 'Nền trắng'}
       </button>
+      <span className="mx-1 h-5 w-px bg-white/20" />
+      <WidgetButtons variant="dark" />
       <span className="mx-1 h-5 w-px bg-white/20" />
       <button className={btn} onClick={() => setMode('prep')} title="Ctrl + Tab">
         <PencilRuler size={18} /> Soạn bài

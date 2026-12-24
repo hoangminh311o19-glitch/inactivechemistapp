@@ -6,6 +6,8 @@ import electron from 'vite-plugin-electron/simple'
 // base './' là bắt buộc: khi đóng gói Electron tải file:// nên đường dẫn tuyệt đối "/" sẽ gây trắng màn hình.
 export default defineConfig({
   base: './',
+  // Nhúng font KaTeX (woff2) dạng data URI để chạy offline và nhúng được vào SVG khi chèn công thức.
+  build: { assetsInlineLimit: 1_000_000 },
   plugins: [
     react(),
     tailwindcss(),

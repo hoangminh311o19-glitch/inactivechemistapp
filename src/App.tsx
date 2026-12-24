@@ -1,9 +1,10 @@
-import { useEffect } from 'react'
+﻿import { useEffect } from 'react'
 import DrawingCanvas from './components/canvas/DrawingCanvas'
 import Sidebar from './components/prep-mode/Sidebar'
 import TopToolbar from './components/prep-mode/TopToolbar'
 import FloatingDock from './components/teach-mode/FloatingDock'
 import FrameOverlay from './components/teach-mode/FrameOverlay'
+import WidgetHost from './components/widgets/WidgetHost'
 import { useAppStore } from './store/useAppStore'
 
 export default function App() {
@@ -38,6 +39,7 @@ export default function App() {
           {teach && <FloatingDock />}
         </main>
       </div>
+      <WidgetHost />
     </div>
   )
 }

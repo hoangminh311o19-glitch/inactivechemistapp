@@ -12,25 +12,29 @@
 | Style | Tailwind CSS v4 (`@import 'tailwindcss'`, plugin `@tailwindcss/vite`) |
 | State | Zustand + middleware `persist` (localStorage, key `chem-teacher-store`) |
 | Bảng viết tay | `@excalidraw/excalidraw` |
+| Công thức Hóa | `katex` + `katex/contrib/mhchem` (font woff2 inline vào bundle qua `assetsInlineLimit`) |
 | Icon | `lucide-react` |
 
 ## Cấu trúc thư mục
 
 ```text
 electron/
-  main.ts            # tạo BrowserWindow; dev: loadURL, prod: loadFile(dist/index.html)
+  main.ts            # tạo BrowserWindow; dev: loadURL, prod: giao thức app:// phục vụ dist/
   preload.ts         # contextBridge -> window.desktop (API an toàn main <-> renderer)
 src/
-  main.tsx           # entry React
-  App.tsx            # layout 2 chế độ + phím tắt Ctrl+Tab
+  main.tsx           # entry React (import setup-assets trước App)
+  setup-assets.ts    # cấu hình window.EXCALIDRAW_ASSET_PATH nạp font local offline
+  App.tsx            # layout 2 chế độ + phím tắt Ctrl+Tab + WidgetHost
   index.css          # Tailwind + override nền Excalidraw
+  data/
+    elements.ts      # dữ liệu 118 nguyên tố hóa học (Z, ký hiệu, tên EN/VI, M, độ âm điện, cấu hình e)
   store/
-    useAppStore.ts   # TOÀN BỘ state: mode, background, showFrame169, pages, currentPageId
+    useAppStore.ts   # TOÀN BỘ state: mode, background, showFrame169, pages, currentPageId, widget
   components/
-    canvas/          # DrawingCanvas (Excalidraw, tự lưu scene theo trang)
+    canvas/          # DrawingCanvas (Excalidraw, tự lưu) + boardApi (insertText, insertImage, inkColor)
     prep-mode/       # Sidebar (danh sách trang, Import PDF/OCR placeholder), TopToolbar
     teach-mode/      # FloatingDock (dock nổi), FrameOverlay (khung 16:9 nét đứt)
-    widgets/         # (trống) Bảng tuần hoàn, Sticker, KaTeX... mỗi widget 1 thư mục con
+    widgets/         # PeriodicTableModal (Ctrl+P), ChemFormulaModal (KaTeX + Auto-subscript), StickerDrawer, WidgetButtons, WidgetHost
 dist/ , dist-electron/   # output build (không commit)
 ```
 
@@ -66,4 +70,4 @@ dist/ , dist-electron/   # output build (không commit)
 
 ## Lộ trình sau (chưa làm)
 
-Import PDF, OCR to Word, Ketcher, widget (Bảng tuần hoàn, Sticker, KaTeX), ghi video, xuất/nhập file bài giảng.
+Import PDF, OCR to Word, Ketcher, ghi video, xuất/nhập file bài giảng.

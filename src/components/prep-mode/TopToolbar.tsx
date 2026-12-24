@@ -1,5 +1,6 @@
 import { FlaskConical, Presentation } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
+import WidgetButtons from '../widgets/WidgetButtons'
 
 export default function TopToolbar() {
   const pages = useAppStore((s) => s.pages)
@@ -14,13 +15,16 @@ export default function TopToolbar() {
         Chem Teacher
         <span className="ml-3 text-sm font-normal text-slate-500">Soạn bài · {title}</span>
       </div>
-      <button
+      <div className="flex items-center gap-3">
+        <WidgetButtons variant="light" />
+        <button
         onClick={() => setMode('teach')}
         title="Ctrl + Tab"
         className="flex items-center gap-2 rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700"
       >
         <Presentation size={16} /> Chuyển sang Giảng dạy
       </button>
+      </div>
     </header>
   )
 }
