@@ -18,7 +18,7 @@ from typing import Any
 # Không để bất kỳ warning nào từ thư viện lọt sang stdout (stdout chỉ dành duy nhất cho JSON)
 warnings.filterwarnings("ignore")
 
-from config import BackendConfig, load_config, safe_parse_llm_json
+from config import BackendConfig, call_gemini_with_retry, load_config, safe_parse_llm_json
 from ocr_prompts import OCR_SYSTEM_PROMPT
 
 
@@ -98,13 +98,14 @@ def _ocr_file_to_blocks(input_path: Path, cfg: BackendConfig) -> tuple[list[dict
     mime = "image/png" if input_path.suffix.lower() in (".pdf", ".png") else "image/jpeg"
 
     for p_idx, img_bytes in enumerate(page_images):
-        resp = client.models.generate_content(
-            model=cfg.model,
+        resp = call_gemini_with_retry(
+            client,
+            cfg,
             contents=[
                 OCR_SYSTEM_PROMPT,
                 types.Part.from_bytes(data=img_bytes, mime_type=mime),
             ],
-            config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
+            gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
         )
         raw = (resp.text or "{}").strip()
         data = safe_parse_llm_json(raw)

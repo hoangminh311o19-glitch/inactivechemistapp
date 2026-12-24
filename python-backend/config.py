@@ -4,8 +4,30 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
+import time
 from dataclasses import dataclass
 from typing import Any
+
+FALLBACK_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+)
+RETRY_DELAYS_SEC: tuple[int, ...] = (2, 5, 10)
+_TRANSIENT_MARKERS = (
+    "503",
+    "429",
+    "unavailable",
+    "resource_exhausted",
+    "overloaded",
+    "high demand",
+    "temporarily unavailable",
+    "timed out",
+    "timeout",
+    "connection reset",
+    "connection aborted",
+    "remotedisconnected",
+)
 
 # Các lệnh LaTeX bắt đầu bằng chữ cái trùng escape JSON (\b, \f, \n, \r, \t)
 _LATEX_CONFLICT_RE = re.compile(
@@ -90,3 +112,76 @@ def load_config(cli_api_key: str | None = None, cli_model: str | None = None) ->
     api_key = (cli_api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
     model = (cli_model or os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
     return BackendConfig(api_key=api_key, model=model)
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    return any(marker in msg for marker in _TRANSIENT_MARKERS)
+
+
+def call_gemini_with_retry(
+    client: Any,
+    cfg: BackendConfig,
+    contents: Any,
+    gen_config: Any,
+) -> Any:
+    """
+    Gọi `client.models.generate_content` kèm Exponential Backoff (2s -> 5s -> 10s)
+    và tự động chuyển sang model dự phòng trong `FALLBACK_MODELS` khi gặp lỗi 503/429 tạm thời.
+    """
+    models: list[str] = [cfg.model]
+    for fb in FALLBACK_MODELS:
+        if fb not in models:
+            models.append(fb)
+
+    last_exc: Exception | None = None
+    saw_overload = False
+
+    for m_idx, model_name in enumerate(models):
+        for attempt in range(len(RETRY_DELAYS_SEC) + 1):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=gen_config,
+                )
+            except Exception as exc:
+                last_exc = exc
+                msg_low = str(exc).lower()
+                if _is_transient_error(exc):
+                    saw_overload = True
+                    if attempt < len(RETRY_DELAYS_SEC):
+                        delay = RETRY_DELAYS_SEC[attempt]
+                        print(
+                            f"[Gemini] {model_name} quá tải tạm thời, thử lại lần {attempt + 1}/{len(RETRY_DELAYS_SEC)} sau {delay}s...",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        time.sleep(delay)
+                        continue
+                    if m_idx + 1 < len(models):
+                        print(
+                            f"[Gemini] {model_name} vẫn bận, chuyển sang model dự phòng {models[m_idx + 1]}...",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    break
+                # Nếu model dự phòng không tồn tại (404) thì thử model tiếp theo; lỗi xác thực/khác thì báo ngay
+                if ("404" in msg_low or "not_found" in msg_low) and m_idx + 1 < len(models):
+                    print(
+                        f"[Gemini] Model {model_name} không khả dụng (404), thử {models[m_idx + 1]}...",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    break
+                if saw_overload and ("404" in msg_low or "not_found" in msg_low):
+                    break
+                raise
+
+    if saw_overload:
+        raise RuntimeError(
+            "Máy chủ Gemini đang quá tải tạm thời (503). Đã thử lại tự động nhưng chưa thành công, bạn chờ 1–2 phút rồi bấm lại nhé."
+        )
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("Không thể gọi Gemini API.")
