@@ -7,10 +7,13 @@ import WidgetButtons from '../widgets/WidgetButtons'
 import { renderPdfAnnotationOverlays } from './exportPagePng'
 
 export default function TopToolbar() {
-  const notebooks = useAppStore((s) => s.notebooks)
-  const activeNotebookId = useAppStore((s) => s.activeNotebookId)
-  const pages = useAppStore((s) => s.pages)
-  const currentPageId = useAppStore((s) => s.currentPageId)
+  const notebookName = useAppStore((s) => s.notebooks.find((nb) => nb.id === s.activeNotebookId)?.name ?? '')
+  const title = useAppStore((s) => s.pages.find((p) => p.id === s.currentPageId)?.title ?? '')
+  const sourcePdfPath = useAppStore((s) => s.pages.find((p) => p.id === s.currentPageId)?.sourcePdfPath ?? '')
+  const canOverwritePdf = useAppStore((s) => {
+    const p = s.pages.find((pg) => pg.id === s.currentPageId)
+    return Boolean(p?.sourcePdfPath && p.hasWhiteMargin === false && (p.sourcePdfPages?.length ?? 0) > 0)
+  })
   const background = useAppStore((s) => s.background)
   const widget = useAppStore((s) => s.widget)
   const activeBoardTool = useAppStore((s) => s.activeBoardTool)
@@ -18,23 +21,16 @@ export default function TopToolbar() {
   const toggleWidget = useAppStore((s) => s.toggleWidget)
   const closeWidget = useAppStore((s) => s.closeWidget)
   const setMode = useAppStore((s) => s.setMode)
-  const notebookName = notebooks.find((nb) => nb.id === activeNotebookId)?.name
-  const currentPage = pages.find((p) => p.id === currentPageId)
-  const title = currentPage?.title
 
   const isOrganic = widget === 'organic'
   const isLaser = !isOrganic && activeBoardTool === 'laser'
-
-  const canOverwritePdf = Boolean(
-    currentPage?.sourcePdfPath &&
-      currentPage.hasWhiteMargin === false &&
-      (currentPage.sourcePdfPages?.length ?? 0) > 0,
-  )
 
   const [savingPdf, setSavingPdf] = useState(false)
   const [saveNotice, setSaveNotice] = useState<{ ok: boolean; text: string } | null>(null)
 
   const handleOverwritePdf = async () => {
+    const state = useAppStore.getState()
+    const currentPage = state.pages.find((p) => p.id === state.currentPageId)
     if (!currentPage?.sourcePdfPath || !window.desktop?.overwritePdf) return
     setSavingPdf(true)
     setSaveNotice(null)
@@ -118,7 +114,7 @@ export default function TopToolbar() {
             type="button"
             onClick={() => void handleOverwritePdf()}
             disabled={savingPdf}
-            title={`Lưu đè trực tiếp các nét vẽ & ghi chú vào file PDF gốc: ${currentPage?.sourcePdfPath}`}
+            title={`Lưu đè trực tiếp các nét vẽ & ghi chú vào file PDF gốc: ${sourcePdfPath}`}
             className="flex h-9 items-center gap-1.5 rounded-lg bg-[#B83227] px-2.5 text-xs font-medium text-[#F5F3EE] transition hover:bg-[#99261D] active:bg-[#7F1F18] disabled:opacity-50"
           >
             {savingPdf ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}

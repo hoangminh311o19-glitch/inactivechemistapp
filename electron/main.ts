@@ -10,9 +10,7 @@ import zlib from 'node:zlib'
 const DEV_URL = process.env.VITE_DEV_SERVER_URL
 const DIST = path.join(__dirname, '../dist')
 
-// Tối ưu độ trễ mực & tốc độ khung hình cho bảng vẽ điện tử (Stylus / Windows Ink)
-app.commandLine.appendSwitch('disable-frame-rate-limit')
-app.commandLine.appendSwitch('disable-gpu-vsync')
+// Bật tăng tốc phần cứng GPU ổn định theo đúng tần số quét màn hình (tránh quá tải GPU/CPU)
 app.commandLine.appendSwitch('enable-gpu-rasterization')
 app.commandLine.appendSwitch('enable-zero-copy')
 

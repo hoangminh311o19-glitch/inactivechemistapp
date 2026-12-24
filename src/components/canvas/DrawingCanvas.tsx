@@ -19,7 +19,7 @@ import { useAppStore, type PageScene } from '../../store/useAppStore'
 import { centerViewportOnRect, resetBoardCanvas, setBoardApi } from './boardApi'
 import DirectInkLayer from './DirectInkLayer'
 
-const SAVE_DEBOUNCE_MS = 500
+const SAVE_DEBOUNCE_MS = 1500
 const PALM_COOLDOWN_MS = 1200
 
 /**

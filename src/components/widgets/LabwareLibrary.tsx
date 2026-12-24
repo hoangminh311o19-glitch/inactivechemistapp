@@ -249,7 +249,7 @@ export default function LabwareLibrary() {
   )
 
   return (
-    <aside className="fixed top-14 right-3 bottom-16 z-40 flex w-84 flex-col rounded-2xl border border-[#3E4A44] bg-[#2D3732]/95 text-[#F5F3EE] shadow-2xl backdrop-blur">
+    <aside className="fixed top-14 right-3 bottom-16 z-40 flex w-84 flex-col rounded-2xl border border-[#3E4A44] bg-[#2D3732] text-[#F5F3EE] shadow-2xl">
       {/* Header */}
       <div className="flex items-center justify-between border-b border-[#3E4A44] px-3.5 py-2.5">
         <span className="flex items-center gap-2 text-sm font-semibold">

@@ -8,7 +8,12 @@ const btn =
   'flex h-9 items-center justify-center gap-1.5 rounded-lg px-3 text-sm text-[#F5F3EE] transition hover:bg-[#3E4A44] disabled:opacity-30 disabled:hover:bg-transparent'
 
 export default function FloatingDock() {
-  const { pages, currentPageId, showFrame169, background, activeBoardTool, widget } = useAppStore()
+  const pageCount = useAppStore((s) => s.pages.length)
+  const index = useAppStore((s) => s.pages.findIndex((p) => p.id === s.currentPageId))
+  const showFrame169 = useAppStore((s) => s.showFrame169)
+  const background = useAppStore((s) => s.background)
+  const activeBoardTool = useAppStore((s) => s.activeBoardTool)
+  const widget = useAppStore((s) => s.widget)
   const toggleFrame169 = useAppStore((s) => s.toggleFrame169)
   const toggleBackground = useAppStore((s) => s.toggleBackground)
   const toggleWidget = useAppStore((s) => s.toggleWidget)
@@ -16,22 +21,21 @@ export default function FloatingDock() {
   const stepPage = useAppStore((s) => s.stepPage)
   const setMode = useAppStore((s) => s.setMode)
 
-  const index = pages.findIndex((p) => p.id === currentPageId)
   const isOrganic = widget === 'organic'
   const isLaser = !isOrganic && activeBoardTool === 'laser'
 
   return (
-    <div className="pointer-events-auto absolute bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/95 p-1.5 shadow-2xl backdrop-blur">
+    <div className="pointer-events-auto absolute bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] p-1.5 shadow-2xl">
       <button className={btn} onClick={() => stepPage(-1)} disabled={index <= 0} title="Trang trước">
         <ChevronLeft size={18} />
       </button>
       <span className="min-w-14 text-center text-xs font-medium text-[#B9C0BC]">
-        {index + 1} / {pages.length}
+        {index + 1} / {pageCount}
       </span>
       <button
         className={btn}
         onClick={() => stepPage(1)}
-        disabled={index >= pages.length - 1}
+        disabled={index >= pageCount - 1}
         title="Trang sau"
       >
         <ChevronRight size={18} />

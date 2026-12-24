@@ -113,8 +113,8 @@ export default function PenGallery() {
       ref={wrapRef}
       className="pointer-events-auto absolute top-14 left-1/2 z-40 flex -translate-x-1/2 flex-col items-center"
     >
-      {/* Thanh Hộp bút OneNote chính nằm gọn ngay dưới thanh công cụ trên cùng */}
-      <div className="flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/95 px-2 py-1 shadow-xl backdrop-blur">
+      {/* Thanh Hộp bút OneNote chính nằm gọn ngay dưới thanh công cụ trên cùng (nền đặc để GPU không phải blur lại canvas) */}
+      <div className="flex items-center gap-1 rounded-2xl border border-[#3E4A44] bg-[#2D3732] px-2 py-1 shadow-xl">
         {penPresets.map((pen) => {
           const active = isDrawActive && activePenId === pen.id
           const col = displayColor(pen)
@@ -209,7 +209,7 @@ export default function PenGallery() {
 
       {/* Popover chỉnh nhanh cây bút đang chọn (mở xuống dưới) */}
       {editingPen && (
-        <div className="mt-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/98 p-3.5 text-xs text-[#F5F3EE] shadow-2xl backdrop-blur">
+        <div className="mt-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732] p-3.5 text-xs text-[#F5F3EE] shadow-2xl">
           <div className="mb-2.5 flex items-center justify-between border-b border-[#3E4A44] pb-2">
             <span className="flex items-center gap-1.5 font-semibold text-[#F5F3EE]">
               {editingPen.kind === 'highlighter' ? (
@@ -394,7 +394,7 @@ export default function PenGallery() {
 
       {/* Popover "+ Thêm bút" mới (mở xuống dưới) */}
       {addingPen && (
-        <div className="mt-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/98 p-3.5 text-xs text-[#F5F3EE] shadow-2xl backdrop-blur">
+        <div className="mt-2 w-80 rounded-2xl border border-[#3E4A44] bg-[#2D3732] p-3.5 text-xs text-[#F5F3EE] shadow-2xl">
           <div className="mb-2.5 flex items-center justify-between border-b border-[#3E4A44] pb-2">
             <span className="flex items-center gap-1.5 font-semibold text-[#F5F3EE]">
               <Plus size={14} className="text-[#C8925A]" /> Thêm bút mới vào Hộp bút

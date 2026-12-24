@@ -1,7 +1,8 @@
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import type { LabwareState } from '../components/widgets/labwareEngine'
 import type { OrgGraph } from '../components/widgets/organicGraph'
+import { idbStorage } from './idbStorage'
 
 export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
@@ -567,6 +568,7 @@ export const useAppStore = create<AppState>()(
     }),
     {
       name: 'chem-teacher-store',
+      storage: createJSONStorage(() => idbStorage),
       partialize: (s) => ({
         notebooks: s.notebooks,
         activeNotebookId: s.activeNotebookId,

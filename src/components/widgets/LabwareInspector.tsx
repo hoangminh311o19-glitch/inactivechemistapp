@@ -26,7 +26,7 @@ export default function LabwareInspector() {
   }
 
   return (
-    <div className="fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-3 rounded-2xl border border-[#3E4A44] bg-[#2D3732]/95 px-3.5 py-2 text-[#F5F3EE] shadow-2xl backdrop-blur">
+    <div className="fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 flex-wrap items-center gap-3 rounded-2xl border border-[#3E4A44] bg-[#2D3732] px-3.5 py-2 text-[#F5F3EE] shadow-2xl">
       <div className="flex items-center gap-1.5 border-r border-[#3E4A44] pr-2.5 text-xs font-semibold">
         <Droplets size={14} className="text-[#C8925A]" />
         <span>{def.name}</span>
