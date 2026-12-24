@@ -64,7 +64,7 @@ function getElementBBox(el: LooseElement): { minX: number; minY: number; maxX: n
 /**
  * Render 1 trang Notebook (ảnh nền đề thi + nét viết tay Excalidraw) thành ảnh PNG sắc nét nền trắng.
  */
-export async function renderPageToPngDataUrl(page: Page): Promise<string> {
+export async function renderPageToPngDataUrl(page: Page, exportScale = 2): Promise<string> {
   const rawElements = (page.scene?.elements ?? []) as Array<{ isDeleted?: boolean }>
   const visibleElements = rawElements.filter((el) => !el?.isDeleted)
   if (visibleElements.length === 0) {
@@ -78,20 +78,21 @@ export async function renderPageToPngDataUrl(page: Page): Promise<string> {
       exportBackground: true,
       viewBackgroundColor: '#ffffff',
       exportWithDarkMode: false,
-      exportScale: 2,
+      exportScale,
     },
     mimeType: 'image/png',
-    exportPadding: 24,
+    exportPadding: exportScale >= 3 ? 8 : 24,
   })
   return blobToDataUrl(blob)
 }
 
 /**
  * Xuất riêng các nét vẽ tay, ghi chú, hình/dụng cụ người dùng thêm vào (bỏ qua ảnh nền PDF gốc đã khóa)
- * thành lớp ảnh PNG trong suốt khớp chính xác tọa độ từng trang PDF gốc để ghi đè an toàn bằng PyMuPDF.
+ * thành lớp ảnh PNG trong suốt khớp chính xác tọa độ từng trang PDF gốc để ghi đè / xuất PDF Full Resolution bằng PyMuPDF.
  */
 export async function renderPdfAnnotationOverlays(
   page: Page,
+  scale = 2,
 ): Promise<{ pageIndex: number; dataURL: string }[]> {
   const pdfPages = page.sourcePdfPages ?? []
   if (pdfPages.length === 0) return []
@@ -102,7 +103,7 @@ export async function renderPdfAnnotationOverlays(
   )
   if (allVisible.length === 0) return []
 
-  const SCALE = 2
+  const SCALE = scale
   const overlays: { pageIndex: number; dataURL: string }[] = []
 
   for (const sp of pdfPages) {

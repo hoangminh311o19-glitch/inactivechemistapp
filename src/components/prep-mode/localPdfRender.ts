@@ -9,7 +9,10 @@ GlobalWorkerOptions.workerSrc = pdfWorkerUrl
  * Dùng làm phương án dự phòng tự động khi máy người dùng chưa cài Python/PyMuPDF
  * hoặc khi file PDF có cấu trúc lạ (Google PDF, Cốc Cốc PDF, WPS PDF...).
  */
-export async function renderPdfBytesLocally(bytes: Uint8Array): Promise<ImportedBoardPage[]> {
+export async function renderPdfBytesLocally(
+  bytes: Uint8Array,
+  opts?: { fullResolution?: boolean },
+): Promise<ImportedBoardPage[]> {
   const copy = new Uint8Array(bytes.byteLength)
   copy.set(bytes)
 
@@ -17,11 +20,13 @@ export async function renderPdfBytesLocally(bytes: Uint8Array): Promise<Imported
   const pdf = await loadingTask.promise
   const pages: ImportedBoardPage[] = []
   const TARGET_DISPLAY_W = 860
+  const maxPx = opts?.fullResolution ? 2200 : 1600
+  const maxScale = opts?.fullResolution ? 2.8 : 2
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum)
     const baseVp = page.getViewport({ scale: 1 })
-    const scale = Math.min(2, Math.max(1.25, 1600 / Math.max(1, baseVp.width)))
+    const scale = Math.min(maxScale, Math.max(1.25, maxPx / Math.max(1, baseVp.width)))
     const viewport = page.getViewport({ scale })
 
     const canvas = document.createElement('canvas')

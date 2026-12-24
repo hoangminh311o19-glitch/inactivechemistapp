@@ -3,6 +3,8 @@ dist/
 dist-electron/
 release/
 *.zip
+*.7z
+*.rar
 *.exe
 .tmp/
 .env

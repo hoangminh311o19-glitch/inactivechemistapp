@@ -23,6 +23,7 @@ import {
   resetBoardCanvas,
   scrollBoardBy,
   setBoardApi,
+  setBoardScroll,
 } from './boardApi'
 import DirectInkLayer from './DirectInkLayer'
 
@@ -65,6 +66,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
 
   const currentPage = pages.find((p) => p.id === pageId)
   const pagePattern = currentPage?.pattern ?? 'none'
+  const isFullResPdf = Boolean(currentPage?.fullResolution && (currentPage.sourcePdfPages?.length ?? 0) > 0)
   const canOverwritePdf = Boolean(
     currentPage?.sourcePdfPath &&
       currentPage.hasWhiteMargin === false &&
@@ -388,6 +390,50 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
         patternRef.current.setAttribute('patternTransform', `translate(${sx * z} ${sy * z}) scale(${z})`)
       }
 
+      // Chế độ PDF Full Resolution: khóa khung cuộn gọn quanh các trang A4 (không trôi ra khoảng bảng trống xung quanh)
+      const curState = useAppStore.getState()
+      const curPg = curState.pages.find((p) => p.id === pageId)
+      if (curPg?.fullResolution && curPg.sourcePdfPages && curPg.sourcePdfPages.length > 0) {
+        const st = appState as { scrollX?: number; scrollY?: number; width?: number; height?: number; zoom?: { value?: number } } | null
+        const z = Number.isFinite(st?.zoom?.value) && (st?.zoom?.value ?? 0) > 0 ? st!.zoom!.value! : 1
+        const vw = Number.isFinite(st?.width) && (st?.width ?? 0) > 80 ? st!.width! : window.innerWidth
+        const vh = Number.isFinite(st?.height) && (st?.height ?? 0) > 80 ? st!.height! : window.innerHeight
+        const sx = Number.isFinite(st?.scrollX) ? st!.scrollX! : 0
+        const sy = Number.isFinite(st?.scrollY) ? st!.scrollY! : 0
+
+        let minX = Infinity
+        let maxX = -Infinity
+        let minY = Infinity
+        let maxY = -Infinity
+        for (const sp of curPg.sourcePdfPages) {
+          if (sp.x < minX) minX = sp.x
+          if (sp.x + sp.width > maxX) maxX = sp.x + sp.width
+          if (sp.y < minY) minY = sp.y
+          if (sp.y + sp.height > maxY) maxY = sp.y + sp.height
+        }
+        const pad = 48 / z
+        const contentW = maxX - minX
+        const viewWScene = vw / z
+        const viewHScene = vh / z
+
+        let nextSx = sx
+        if (contentW + pad * 2 <= viewWScene) {
+          nextSx = viewWScene / 2 - (minX + maxX) / 2
+        } else {
+          const minSx = viewWScene - (maxX + pad)
+          const maxSx = -(minX - pad)
+          nextSx = Math.max(minSx, Math.min(maxSx, sx))
+        }
+
+        const minSy = viewHScene - (maxY + pad)
+        const maxSy = -(minY - pad)
+        const nextSy = minSy > maxSy ? viewHScene / 2 - (minY + maxY) / 2 : Math.max(minSy, Math.min(maxSy, sy))
+
+        if (Math.abs(nextSx - sx) > 2 || Math.abs(nextSy - sy) > 2) {
+          setBoardScroll(nextSx, nextSy)
+        }
+      }
+
       // Đồng bộ công cụ đang chọn (Laser K, Bút 7, Tẩy 0...) lên store để highlight nút trên Toolbar/Dock
       const activeToolType = (appState as { activeTool?: { type?: string } } | null)?.activeTool?.type
       if (activeToolType && activeToolType !== useAppStore.getState().activeBoardTool) {
@@ -448,7 +494,11 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     }
   }
 
-  const bgColor = customBoardBg ?? (background === 'chalkboard' ? '#232B27' : '#ffffff')
+  const bgColor = isFullResPdf
+    ? background === 'chalkboard'
+      ? '#181F1C'
+      : '#D8DEE6'
+    : customBoardBg ?? (background === 'chalkboard' ? '#232B27' : '#ffffff')
   const isDarkBg = background === 'chalkboard'
   const patternStroke =
     pagePattern === 'hex'

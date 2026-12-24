@@ -110,6 +110,7 @@ export default function DirectInkLayer() {
     let style = getActiveStrokeStyle()
     let vp = getViewport()
     let rect = canvas.getBoundingClientRect()
+    let activePageBounds: { x: number; y: number; width: number; height: number } | null = null
 
     const clearCanvas = () => {
       ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -147,8 +148,23 @@ export default function DirectInkLayer() {
     }
 
     const pushSample = (clientX: number, clientY: number, pressure: number, pointerType: string) => {
-      const lx = clientX - rect.left
-      const ly = clientY - rect.top
+      let lx = clientX - rect.left
+      let ly = clientY - rect.top
+      let sx = lx / vp.zoom - vp.scrollX
+      let sy = ly / vp.zoom - vp.scrollY
+
+      // Chế độ PDF Full Resolution: khóa gọn nét viết/vẽ trong đúng khung trang A4 hiện tại
+      if (activePageBounds) {
+        const minX = activePageBounds.x
+        const maxX = activePageBounds.x + activePageBounds.width
+        const minY = activePageBounds.y
+        const maxY = activePageBounds.y + activePageBounds.height
+        sx = Math.max(minX, Math.min(maxX, sx))
+        sy = Math.max(minY, Math.min(maxY, sy))
+        lx = (sx + vp.scrollX) * vp.zoom
+        ly = (sy + vp.scrollY) * vp.zoom
+      }
+
       const last = samples[samples.length - 1]
       // Lọc nhiễu vi mô (< 0.4px) để nét mượt mà không bị răng cưa
       if (last && Math.hypot(lx - last.lx, ly - last.ly) < 0.4) return
@@ -158,8 +174,6 @@ export default function DirectInkLayer() {
         hasRealPressure = true
       }
 
-      const sx = lx / vp.zoom - vp.scrollX
-      const sy = ly / vp.zoom - vp.scrollY
       const next: RawSample = { lx, ly, sx, sy, p }
       const prev1 = samples[samples.length - 1] ?? null
       const prev2 = samples[samples.length - 2] ?? null
@@ -231,6 +245,25 @@ export default function DirectInkLayer() {
       resize()
       rect = canvas.getBoundingClientRect()
       vp = getViewport()
+
+      // Nếu đang ở chế độ PDF Full Resolution: chỉ cho phép bắt đầu vẽ bên trong 1 trang PDF A4
+      activePageBounds = null
+      const st = useAppStore.getState()
+      const curPage = st.pages.find((p) => p.id === st.currentPageId)
+      if (curPage?.fullResolution && curPage.sourcePdfPages && curPage.sourcePdfPages.length > 0) {
+        const startSx = (e.clientX - rect.left) / vp.zoom - vp.scrollX
+        const startSy = (e.clientY - rect.top) / vp.zoom - vp.scrollY
+        const hit = curPage.sourcePdfPages.find(
+          (sp) =>
+            startSx >= sp.x &&
+            startSx <= sp.x + sp.width &&
+            startSy >= sp.y &&
+            startSy <= sp.y + sp.height,
+        )
+        if (!hit) return
+        activePageBounds = { x: hit.x, y: hit.y, width: hit.width, height: hit.height }
+      }
+
       style = getActiveStrokeStyle()
       drawing = true
       activePointerId = e.pointerId

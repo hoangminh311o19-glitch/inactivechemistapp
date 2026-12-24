@@ -48,6 +48,7 @@ declare global {
         model?: string
         gapPx?: number
         autoDetect?: boolean
+        fullResolution?: boolean
       }) => Promise<{
         canceled?: boolean
         ok?: boolean
@@ -75,6 +76,16 @@ declare global {
         ok?: boolean
         outputPath?: string
         updatedPages?: number
+      }>
+      exportPdfFullResolution?: (opts: {
+        sourcePdfPath: string
+        overlays: { pageIndex: number; dataURL: string }[]
+        defaultName?: string
+      }) => Promise<{
+        canceled?: boolean
+        ok?: boolean
+        outputPath?: string
+        pageCount?: number
       }>
       pickOcrFiles?: () => Promise<{
         canceled?: boolean

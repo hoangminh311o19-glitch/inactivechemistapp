@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('desktop', {
     model?: string
     gapPx?: number
     autoDetect?: boolean
+    fullResolution?: boolean
   }): Promise<{
     canceled?: boolean
     ok?: boolean
@@ -67,6 +68,16 @@ contextBridge.exposeInMainWorld('desktop', {
     outputPath?: string
     updatedPages?: number
   }> => ipcRenderer.invoke('backend:overwrite-pdf', opts),
+  exportPdfFullResolution: (opts: {
+    sourcePdfPath: string
+    overlays: { pageIndex: number; dataURL: string }[]
+    defaultName?: string
+  }): Promise<{
+    canceled?: boolean
+    ok?: boolean
+    outputPath?: string
+    pageCount?: number
+  }> => ipcRenderer.invoke('backend:export-pdf-fullres', opts),
   pickOcrFiles: (): Promise<{
     canceled?: boolean
     files: { filePath: string; fileName: string; isPdf: boolean; thumbnailDataURL?: string }[]

@@ -406,6 +406,16 @@ export function scrollBoardBy(dxScreenPx: number, dyScreenPx: number): boolean {
   return true
 }
 
+/** Đặt trực tiếp tọa độ cuộn `(scrollX, scrollY)` của Excalidraw (dùng để khóa khung cuộn chế độ PDF Full Resolution). */
+export function setBoardScroll(scrollX: number, scrollY: number): boolean {
+  if (!api) return false
+  api.updateScene({
+    appState: { scrollX, scrollY },
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
+  return true
+}
+
 /**
  * Chọn toàn bộ các phần tử trên mặt bảng Excalidraw (nét vẽ, chữ, hình, dụng cụ chưa bị khóa)
  * thay vì bôi đen chữ giao diện của ứng dụng khi người dùng bấm Ctrl + A.

@@ -479,6 +479,41 @@ def overwrite_pdf_with_overlays(
     return {"ok": True, "outputPath": str(src), "updatedPages": updated_pages}
 
 
+def export_pdf_full_resolution(
+    source_pdf_path: str | Path,
+    overlays: list[dict[str, Any]],
+    output_path: str | Path,
+) -> dict[str, Any]:
+    """
+    Xuất ra file PDF MỚI ở độ phân giải gốc (Full Resolution):
+    Giữ nguyên 100% lớp vector/text sắc nét và kích thước trang A4 gốc của file PDF nguồn,
+    chỉ ghép thêm lớp ảnh PNG trong suốt độ phân giải cao (3x) chứa nét vẽ/ghi chú lên đúng từng trang.
+    """
+    import pymupdf
+
+    src = Path(source_pdf_path)
+    if not src.exists():
+        raise FileNotFoundError(f"Không tìm thấy file PDF gốc: {src}")
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    doc = pymupdf.open(str(src))
+    try:
+        for ov in overlays:
+            page_idx = int(ov.get("pageIndex", -1))
+            img_path = Path(str(ov.get("imagePath", "")))
+            if page_idx < 0 or page_idx >= len(doc) or not img_path.exists():
+                continue
+            page = doc[page_idx]
+            page.insert_image(page.rect, filename=str(img_path), overlay=True)
+
+        doc.save(str(out), deflate=True)
+        return {"ok": True, "outputPath": str(out), "pageCount": len(doc)}
+    finally:
+        doc.close()
+
+
 def extract_answers_local(pdf_path: str | Path) -> dict[str, Any]:
     """Bóc tách nhanh bảng đáp án từ lớp text của PDF bằng regex (không tốn API call)."""
     import pymupdf

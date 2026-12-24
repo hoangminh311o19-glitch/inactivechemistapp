@@ -77,11 +77,13 @@ def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, An
             effective_gap = 0
             allow_answers = False
 
-    # Bước 1 (100% local, không phụ thuộc mạng): cắt đề thi + giãn khoảng trắng (hoặc giữ nguyên bản nếu là PDF thường)
+    # Bước 1 (100% local, không phụ thuộc mạng): cắt đề thi + giãn khoảng trắng (hoặc giữ nguyên bản / Full Resolution)
+    full_res = bool(getattr(args, "full_res", False))
     pages = split_pdf_to_board_pages(
         args.input,
-        dpi=cfg.pdf_dpi,
-        question_gap_px=effective_gap,
+        dpi=240 if full_res else cfg.pdf_dpi,
+        question_gap_px=0 if full_res else effective_gap,
+        split_by_question=False if full_res else (effective_gap > 0),
     )
 
     # Bước 2 (tùy chọn): bóc tách đáp án — tuyệt đối không làm hỏng luồng Import PDF nếu mạng/Gemini bị gián đoạn
@@ -151,6 +153,15 @@ def _run_overwrite_pdf(args: argparse.Namespace) -> dict[str, Any]:
     data = json.loads(raw)
     overlays = data.get("overlays") or []
     return overwrite_pdf_with_overlays(args.source, overlays)
+
+
+def _run_export_pdf_fullres(args: argparse.Namespace) -> dict[str, Any]:
+    from pdf_splitter import export_pdf_full_resolution
+
+    raw = Path(args.manifest).read_text(encoding="utf-8")
+    data = json.loads(raw)
+    overlays = data.get("overlays") or []
+    return export_pdf_full_resolution(args.source, overlays, args.output)
 
 
 def _run_parse_ctp(args: argparse.Namespace) -> dict[str, Any]:
@@ -302,6 +313,7 @@ def main() -> None:
     p_split.add_argument("--input", required=True)
     p_split.add_argument("--gap-px", type=int, default=140)
     p_split.add_argument("--auto-detect", action="store_true")
+    p_split.add_argument("--full-res", action="store_true")
     p_split.add_argument("--extract-answers", action="store_true")
     p_split.add_argument("--skip-answers", action="store_true")
     p_split.add_argument("--use-gemini", action="store_true")
@@ -330,6 +342,11 @@ def main() -> None:
     p_ov.add_argument("--source", required=True)
     p_ov.add_argument("--manifest", required=True)
 
+    p_fr = sub.add_parser("export-pdf-fullres")
+    p_fr.add_argument("--source", required=True)
+    p_fr.add_argument("--manifest", required=True)
+    p_fr.add_argument("--output", required=True)
+
     p_ctp = sub.add_parser("parse-ctp")
     p_ctp.add_argument("--input", required=True)
     p_ctp.add_argument("--out-dir", required=True)
@@ -353,6 +370,8 @@ def main() -> None:
                 res = _run_export_pdf(args)
             elif args.command == "overwrite-pdf":
                 res = _run_overwrite_pdf(args)
+            elif args.command == "export-pdf-fullres":
+                res = _run_export_pdf_fullres(args)
             elif args.command == "parse-ctp":
                 res = _run_parse_ctp(args)
             else:

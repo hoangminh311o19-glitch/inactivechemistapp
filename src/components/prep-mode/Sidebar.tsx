@@ -78,10 +78,11 @@ export default function Sidebar() {
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
 
-  // Modal tùy chọn Import PDF (tự nhận diện PDF thường vs đề thi, thêm khoảng trắng + bóc đáp án)
+  // Modal tùy chọn Import PDF (Full Resolution, tự nhận diện PDF thường vs đề thi, thêm khoảng trắng + bóc đáp án)
   const [importPdfDialog, setImportPdfDialog] = useState<{
     filePath: string
     fileName: string
+    fullResolution: boolean
     autoDetect: boolean
     addQuestionGaps: boolean
     questionGapPx: number
@@ -119,7 +120,7 @@ export default function Sidebar() {
     scope: 'current' | 'all' | 'custom'
     selectedIds: string[]
     fileName: string
-    pageMode: 'fit' | 'a4'
+    pageMode: 'fit' | 'a4' | 'fullres'
   } | null>(null)
 
   const handleCheckBackend = async () => {
@@ -147,6 +148,7 @@ export default function Sidebar() {
       setImportPdfDialog({
         filePath: picked.filePath,
         fileName: picked.fileName || 'Tài liệu PDF',
+        fullResolution: false,
         autoDetect: true,
         addQuestionGaps: true,
         questionGapPx: 140,
@@ -154,7 +156,13 @@ export default function Sidebar() {
       })
       return
     }
-    await runImportPdf({ autoDetect: true, addQuestionGaps: true, questionGapPx: 140, extractAnswers: true })
+    await runImportPdf({
+      fullResolution: false,
+      autoDetect: true,
+      addQuestionGaps: true,
+      questionGapPx: 140,
+      extractAnswers: true,
+    })
   }
 
   const cleanIpcError = (err: unknown): string => {
@@ -168,6 +176,7 @@ export default function Sidebar() {
   const runImportPdf = async (opts: {
     filePath?: string
     fileName?: string
+    fullResolution: boolean
     autoDetect: boolean
     addQuestionGaps: boolean
     questionGapPx: number
@@ -177,34 +186,39 @@ export default function Sidebar() {
     setImportPdfDialog(null)
     setBusy('pdf')
     setStatusMsg(null)
-    const gapPx = opts.addQuestionGaps ? Math.max(0, Math.round(opts.questionGapPx)) : 0
+    const isFullRes = Boolean(opts.fullResolution)
+    const gapPx = isFullRes ? 0 : opts.addQuestionGaps ? Math.max(0, Math.round(opts.questionGapPx)) : 0
     const fallbackTitle = opts.fileName || 'Tài liệu PDF'
     try {
       const res = await window.desktop.importPdf({
         inputPath: opts.filePath,
-        extractAnswers: opts.extractAnswers,
-        useGemini: opts.extractAnswers && Boolean(geminiApiKey.trim()),
-        apiKey: opts.extractAnswers ? geminiApiKey.trim() || undefined : undefined,
+        extractAnswers: isFullRes ? false : opts.extractAnswers,
+        useGemini: !isFullRes && opts.extractAnswers && Boolean(geminiApiKey.trim()),
+        apiKey: !isFullRes && opts.extractAnswers ? geminiApiKey.trim() || undefined : undefined,
         model: geminiModel,
         gapPx,
-        autoDetect: opts.autoDetect,
+        autoDetect: isFullRes ? false : opts.autoDetect,
+        fullResolution: isFullRes,
       })
       if (res.canceled) return
       const imported = res.pages ?? []
       const pdfTitle = res.fileName?.trim() || fallbackTitle
       const isPlainDoc = res.isExam === false
-      const effectiveHasMargin = !isPlainDoc && gapPx > 0
+      const effectiveHasMargin = !isFullRes && !isPlainDoc && gapPx > 0
       // Luôn ưu tiên đưa toàn bộ nội dung lên 1 trang canvas duy nhất trước
       if (imported.length > 0) {
         addImportedPages(imported, pdfTitle, {
           sourcePdfPath: opts.filePath,
           hasWhiteMargin: effectiveHasMargin,
+          fullResolution: isFullRes,
         })
-        const modeNote = isPlainDoc
-          ? `PDF tài liệu thường (${imported.length} trang nguyên bản — không giãn dòng/đáp án)`
-          : effectiveHasMargin
-            ? `${imported.length} khối đề giãn ${gapPx}px`
-            : `${imported.length} trang gốc nguyên bản (có thể Lưu đè vào PDF gốc)`
+        const modeNote = isFullRes
+          ? `Full Resolution (${imported.length} trang A4 — khóa gọn trong trang)`
+          : isPlainDoc
+            ? `PDF tài liệu thường (${imported.length} trang nguyên bản — không giãn dòng/đáp án)`
+            : effectiveHasMargin
+              ? `${imported.length} khối đề giãn ${gapPx}px`
+              : `${imported.length} trang gốc nguyên bản (có thể Lưu đè vào PDF gốc)`
         setStatusMsg({
           kind: 'ok',
           text: res.warning
@@ -214,7 +228,7 @@ export default function Sidebar() {
       } else {
         setStatusMsg({ kind: 'err', text: 'Không tìm thấy nội dung trang nào trong PDF.' })
       }
-      if (opts.extractAnswers && !isPlainDoc) {
+      if (!isFullRes && opts.extractAnswers && !isPlainDoc) {
         const ans = res.answers
         if (ans && (ans.mcq.length > 0 || ans.true_false.length > 0 || ans.short_answer.length > 0)) {
           setAnswerPrompt({ answers: ans, fileName: pdfTitle, showDetails: false })
@@ -226,19 +240,22 @@ export default function Sidebar() {
         try {
           const bytes = await window.desktop.readFileBytes(opts.filePath)
           const { renderPdfBytesLocally } = await import('./localPdfRender')
-          const localPages = await renderPdfBytesLocally(bytes)
+          const localPages = await renderPdfBytesLocally(bytes, { fullResolution: isFullRes })
           if (localPages.length > 0) {
             addImportedPages(localPages, fallbackTitle, {
               sourcePdfPath: opts.filePath,
               hasWhiteMargin: false,
+              fullResolution: isFullRes,
             })
             const pyReason = cleanIpcError(pyErr)
             const noPy = /python|pymupdf|thư viện/i.test(pyReason)
             setStatusMsg({
               kind: 'ok',
-              text: noPy
-                ? `Đã nạp "${fallbackTitle}" (${localPages.length} trang bằng trình đọc PDF tích hợp — không cần Python).`
-                : `Đã nạp "${fallbackTitle}" (${localPages.length} trang bằng trình đọc PDF tích hợp).`,
+              text: isFullRes
+                ? `Đã nạp "${fallbackTitle}" (${localPages.length} trang A4 Full Resolution).`
+                : noPy
+                  ? `Đã nạp "${fallbackTitle}" (${localPages.length} trang bằng trình đọc PDF tích hợp — không cần Python).`
+                  : `Đã nạp "${fallbackTitle}" (${localPages.length} trang bằng trình đọc PDF tích hợp).`,
             })
             return
           }
@@ -255,11 +272,14 @@ export default function Sidebar() {
   const openExportPdfModal = () => {
     const curPage = pages.find((p) => p.id === currentPageId) ?? pages[0]
     const nbName = activeNotebook?.name ?? 'SoTayHoaHoc'
+    const canFullRes = Boolean(
+      curPage?.sourcePdfPath && curPage.hasWhiteMargin === false && (curPage.sourcePdfPages?.length ?? 0) > 0,
+    )
     setExportPdfDialog({
       scope: 'current',
       selectedIds: pages.map((p) => p.id),
       fileName: curPage ? `${nbName} - ${curPage.title}` : nbName,
-      pageMode: 'fit',
+      pageMode: curPage?.fullResolution && canFullRes ? 'fullres' : 'fit',
     })
   }
 
@@ -316,14 +336,41 @@ export default function Sidebar() {
     setBusy('export-pdf')
     setStatusMsg(null)
     try {
+      // Chế độ Full Resolution cho trang xuất phát từ file PDF gốc: giữ nguyên 100% vector PDF gốc + ghép nét viết tay 3x
+      const firstPg = targetPages[0]
+      if (
+        pageMode === 'fullres' &&
+        targetPages.length === 1 &&
+        firstPg?.sourcePdfPath &&
+        firstPg.hasWhiteMargin === false &&
+        (firstPg.sourcePdfPages?.length ?? 0) > 0 &&
+        window.desktop?.exportPdfFullResolution
+      ) {
+        const overlays = await renderPdfAnnotationOverlays(firstPg, 3)
+        const res = await window.desktop.exportPdfFullResolution({
+          sourcePdfPath: firstPg.sourcePdfPath,
+          overlays,
+          defaultName: fileName.trim() || firstPg.title,
+        })
+        if (res.canceled) return
+        setStatusMsg({
+          kind: 'ok',
+          text: `Đã xuất PDF Full Resolution (${res.pageCount ?? firstPg.sourcePdfPages?.length ?? 1} trang A4 gốc sắc nét).`,
+          filePath: res.outputPath,
+          openLabel: 'Mở file PDF',
+        })
+        return
+      }
+
       const pngUrls: string[] = []
+      const scale = pageMode === 'fullres' ? 3 : 2
       for (const pg of targetPages) {
-        pngUrls.push(await renderPageToPngDataUrl(pg))
+        pngUrls.push(await renderPageToPngDataUrl(pg, scale))
       }
       const res = await window.desktop.exportPagesToPdf({
         images: pngUrls,
         defaultName: fileName.trim() || activeNotebook?.name || 'SoTayHoaHoc',
-        pageMode,
+        pageMode: pageMode === 'fullres' ? 'a4' : pageMode,
       })
       if (res.canceled) return
       setStatusMsg({
@@ -333,7 +380,7 @@ export default function Sidebar() {
         openLabel: 'Mở file PDF',
       })
     } catch (err) {
-      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+      setStatusMsg({ kind: 'err', text: cleanIpcError(err) })
     } finally {
       setBusy(null)
     }
@@ -1005,95 +1052,124 @@ export default function Sidebar() {
             </div>
 
             <div className="space-y-3 overflow-y-auto text-xs text-[#F5F3EE]">
-              <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[#C8925A]/45 bg-[#232B27] p-2">
+              <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[#C8925A]/60 bg-[#232B27] p-2">
                 <input
                   type="checkbox"
-                  checked={importPdfDialog.autoDetect}
+                  checked={importPdfDialog.fullResolution}
                   onChange={(e) =>
-                    setImportPdfDialog((prev) => (prev ? { ...prev, autoDetect: e.target.checked } : null))
+                    setImportPdfDialog((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            fullResolution: e.target.checked,
+                            addQuestionGaps: e.target.checked ? false : prev.addQuestionGaps,
+                          }
+                        : null,
+                    )
                   }
                   className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
                 />
                 <span>
-                  <strong className="block text-[#C8925A]">Tự động nhận diện PDF tài liệu thường</strong>
+                  <strong className="block text-[#C8925A]">Chế độ PDF Full Resolution (khóa gọn trong trang A4)</strong>
                   <span className="text-[11px] text-[#B9C0BC]">
-                    Nếu là PDF sách, bài giảng, Google / Cốc Cốc / WPS PDF (không phải đề thi có Câu 1, Câu 2...) sẽ tự nhập nguyên bản, <strong>không thêm khoảng trắng</strong> và <strong>không bóc đáp án</strong>.
+                    Hiển thị nguyên bản độ phân giải cao. Chỉ viết và vẽ trực tiếp bên trong các trang PDF A4, <strong>không mở rộng khoảng bảng xung quanh</strong>.
                   </span>
                 </span>
               </label>
 
-              <label className="flex cursor-pointer items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={importPdfDialog.addQuestionGaps}
-                  onChange={(e) =>
-                    setImportPdfDialog((prev) => (prev ? { ...prev, addQuestionGaps: e.target.checked } : null))
-                  }
-                  className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
-                />
-                <span>
-                  <strong className="block text-[#F5F3EE]">Tự động thêm khoảng trắng giữa các câu hỏi</strong>
-                  <span className="text-[11px] text-[#B9C0BC]">
-                    Cắt theo từng câu để chừa khoảng trống viết lời giải tay. Tắt để ghép khít nguyên trang gốc.
-                  </span>
-                </span>
-              </label>
+              {!importPdfDialog.fullResolution && (
+                <>
+                  <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] p-2">
+                    <input
+                      type="checkbox"
+                      checked={importPdfDialog.autoDetect}
+                      onChange={(e) =>
+                        setImportPdfDialog((prev) => (prev ? { ...prev, autoDetect: e.target.checked } : null))
+                      }
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
+                    />
+                    <span>
+                      <strong className="block text-[#F5F3EE]">Tự động nhận diện PDF tài liệu thường</strong>
+                      <span className="text-[11px] text-[#B9C0BC]">
+                        Nếu là PDF sách, bài giảng, Google / Cốc Cốc / WPS PDF (không phải đề thi có Câu 1, Câu 2...) sẽ tự nhập nguyên bản, <strong>không thêm khoảng trắng</strong> và <strong>không bóc đáp án</strong>.
+                      </span>
+                    </span>
+                  </label>
 
-              {importPdfDialog.addQuestionGaps && (
-                <div className="ml-5 flex items-center gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] px-2.5 py-2">
-                  <span className="text-[11px] text-[#B9C0BC]">Khoảng trắng (px):</span>
-                  <div className="flex items-center gap-1">
-                    {[100, 140, 200].map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() =>
-                          setImportPdfDialog((prev) => (prev ? { ...prev, questionGapPx: v } : null))
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={importPdfDialog.addQuestionGaps}
+                      onChange={(e) =>
+                        setImportPdfDialog((prev) => (prev ? { ...prev, addQuestionGaps: e.target.checked } : null))
+                      }
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
+                    />
+                    <span>
+                      <strong className="block text-[#F5F3EE]">Tự động thêm khoảng trắng giữa các câu hỏi</strong>
+                      <span className="text-[11px] text-[#B9C0BC]">
+                        Cắt theo từng câu để chừa khoảng trống viết lời giải tay. Tắt để ghép khít nguyên trang gốc.
+                      </span>
+                    </span>
+                  </label>
+
+                  {importPdfDialog.addQuestionGaps && (
+                    <div className="ml-5 flex items-center gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] px-2.5 py-2">
+                      <span className="text-[11px] text-[#B9C0BC]">Khoảng trắng (px):</span>
+                      <div className="flex items-center gap-1">
+                        {[100, 140, 200].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() =>
+                              setImportPdfDialog((prev) => (prev ? { ...prev, questionGapPx: v } : null))
+                            }
+                            className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                              importPdfDialog.questionGapPx === v
+                                ? 'bg-[#B83227] text-[#F5F3EE]'
+                                : 'border border-[#3E4A44] bg-[#2D3732] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
+                            }`}
+                          >
+                            {v}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="number"
+                        min={0}
+                        max={600}
+                        step={10}
+                        value={importPdfDialog.questionGapPx}
+                        onChange={(e) =>
+                          setImportPdfDialog((prev) =>
+                            prev ? { ...prev, questionGapPx: Math.max(0, Number(e.target.value) || 0) } : null,
+                          )
                         }
-                        className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                          importPdfDialog.questionGapPx === v
-                            ? 'bg-[#B83227] text-[#F5F3EE]'
-                            : 'border border-[#3E4A44] bg-[#2D3732] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
-                        }`}
-                      >
-                        {v}
-                      </button>
-                    ))}
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={600}
-                    step={10}
-                    value={importPdfDialog.questionGapPx}
-                    onChange={(e) =>
-                      setImportPdfDialog((prev) =>
-                        prev ? { ...prev, questionGapPx: Math.max(0, Number(e.target.value) || 0) } : null,
-                      )
-                    }
-                    className="ml-auto w-16 rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
-                  />
-                </div>
-              )}
+                        className="ml-auto w-16 rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
+                      />
+                    </div>
+                  )}
 
-              <label className="flex cursor-pointer items-start gap-2">
-                <input
-                  type="checkbox"
-                  checked={importPdfDialog.extractAnswers}
-                  onChange={(e) =>
-                    setImportPdfDialog((prev) => (prev ? { ...prev, extractAnswers: e.target.checked } : null))
-                  }
-                  className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
-                />
-                <span>
-                  <strong className="block text-[#F5F3EE]">Tự động bóc tách &amp; hỏi xuất đáp án (.docx)</strong>
-                  <span className="text-[11px] text-[#B9C0BC]">
-                    {importPdfDialog.extractAnswers
-                      ? 'Nếu đề có bảng đáp án sẽ hỏi xác nhận trước khi xuất file Word riêng.'
-                      : 'Tắt bước gọi Gemini — import siêu nhanh và 100% offline.'}
-                  </span>
-                </span>
-              </label>
+                  <label className="flex cursor-pointer items-start gap-2">
+                    <input
+                      type="checkbox"
+                      checked={importPdfDialog.extractAnswers}
+                      onChange={(e) =>
+                        setImportPdfDialog((prev) => (prev ? { ...prev, extractAnswers: e.target.checked } : null))
+                      }
+                      className="mt-0.5 h-3.5 w-3.5 accent-[#B83227]"
+                    />
+                    <span>
+                      <strong className="block text-[#F5F3EE]">Tự động bóc tách &amp; hỏi xuất đáp án (.docx)</strong>
+                      <span className="text-[11px] text-[#B9C0BC]">
+                        {importPdfDialog.extractAnswers
+                          ? 'Nếu đề có bảng đáp án sẽ hỏi xác nhận trước khi xuất file Word riêng.'
+                          : 'Tắt bước gọi Gemini — import siêu nhanh và 100% offline.'}
+                      </span>
+                    </span>
+                  </label>
+                </>
+              )}
             </div>
 
             <div className="mt-4 flex justify-end gap-2 border-t border-[#3E4A44] pt-2.5">
@@ -1266,6 +1342,20 @@ export default function Sidebar() {
                     }`}
                   >
                     Chia trang in A4 chuẩn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExportPdfDialog((prev) => (prev ? { ...prev, pageMode: 'fullres' } : null))}
+                    className={`col-span-2 rounded-md border px-2.5 py-1.5 text-left text-[11px] ${
+                      exportPdfDialog.pageMode === 'fullres'
+                        ? 'border-[#C8925A] bg-[#B83227]/30 font-medium text-[#F5F3EE]'
+                        : 'border-[#3E4A44] bg-[#232B27] text-[#B9C0BC] hover:bg-[#3E4A44]'
+                    }`}
+                  >
+                    <span className="block font-semibold text-[#C8925A]">Full Resolution (Giữ nguyên chất lượng PDF gốc)</span>
+                    <span className="text-[10px] text-[#B9C0BC]">
+                      Giữ nguyên 100% độ phân giải &amp; kích thước trang A4 gốc của file PDF, ghép nét viết tay sắc nét 3×.
+                    </span>
                   </button>
                 </div>
               </div>

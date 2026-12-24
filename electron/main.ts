@@ -446,6 +446,7 @@ app.whenReady().then(() => {
         model?: string
         gapPx?: number
         autoDetect?: boolean
+        fullResolution?: boolean
       },
     ) => {
       let srcPath = opts?.inputPath?.trim()
@@ -462,8 +463,12 @@ app.whenReady().then(() => {
         srcPath = picked.filePaths[0]
       }
       const args = ['split-pdf', '--input', srcPath]
-      if (typeof opts?.gapPx === 'number' && opts.gapPx >= 0) args.push('--gap-px', String(Math.round(opts.gapPx)))
-      if (opts?.autoDetect) args.push('--auto-detect')
+      if (opts?.fullResolution) {
+        args.push('--full-res', '--gap-px', '0')
+      } else {
+        if (typeof opts?.gapPx === 'number' && opts.gapPx >= 0) args.push('--gap-px', String(Math.round(opts.gapPx)))
+        if (opts?.autoDetect) args.push('--auto-detect')
+      }
       if (opts?.extractAnswers) {
         args.push('--extract-answers')
         if (opts?.useGemini) args.push('--use-gemini')
@@ -648,6 +653,55 @@ app.whenReady().then(() => {
         const manifestPath = path.join(tmpDir, 'manifest.json')
         fs.writeFileSync(manifestPath, JSON.stringify({ overlays }), 'utf8')
         return await runPythonCli(['overwrite-pdf', '--source', srcPath, '--manifest', manifestPath])
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      }
+    },
+  )
+
+  ipcMain.handle(
+    'backend:export-pdf-fullres',
+    async (
+      _ev,
+      opts: {
+        sourcePdfPath: string
+        overlays: { pageIndex: number; dataURL: string }[]
+        defaultName?: string
+      },
+    ) => {
+      const srcPath = opts?.sourcePdfPath?.trim()
+      if (!srcPath) throw new Error('Không xác định được đường dẫn file PDF gốc.')
+      if (!fs.existsSync(srcPath)) throw new Error(`File PDF gốc không còn tồn tại: ${srcPath}`)
+
+      const baseName = (opts?.defaultName || path.basename(srcPath, '.pdf') + '_FullRes').replace(/[\\/:*?"<>|]/g, '_')
+      const saved = await dialog.showSaveDialog({
+        title: 'Xuất PDF Full Resolution (giữ nguyên vector PDF gốc)',
+        defaultPath: `${baseName}.pdf`,
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+      })
+      if (saved.canceled || !saved.filePath) return { canceled: true }
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chem-export-fullres-'))
+      try {
+        const overlays: { pageIndex: number; imagePath: string }[] = []
+        for (let i = 0; i < (opts.overlays ?? []).length; i++) {
+          const item = opts.overlays[i]
+          const b64 = item.dataURL.includes(',') ? item.dataURL.split(',')[1] : item.dataURL
+          const imgPath = path.join(tmpDir, `ov_${String(item.pageIndex).padStart(4, '0')}_${i}.png`)
+          fs.writeFileSync(imgPath, Buffer.from(b64, 'base64'))
+          overlays.push({ pageIndex: item.pageIndex, imagePath: imgPath })
+        }
+        const manifestPath = path.join(tmpDir, 'manifest.json')
+        fs.writeFileSync(manifestPath, JSON.stringify({ overlays }), 'utf8')
+        return await runPythonCli([
+          'export-pdf-fullres',
+          '--source',
+          srcPath,
+          '--manifest',
+          manifestPath,
+          '--output',
+          saved.filePath,
+        ])
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true })
       }

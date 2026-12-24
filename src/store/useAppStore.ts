@@ -131,6 +131,8 @@ export interface Page {
   sourcePdfPath?: string
   /** True nếu import PDF có chèn khoảng trắng giữa các câu; false nếu giữ nguyên bản trang gốc */
   hasWhiteMargin?: boolean
+  /** True nếu import PDF ở chế độ Full Resolution (khóa gọn viết/vẽ trong các trang A4, không mở rộng bảng xung quanh) */
+  fullResolution?: boolean
   /** Tọa độ từng trang PDF gốc trên scene Excalidraw (dùng để lưu đè nét vẽ đúng tọa độ lên PDF gốc) */
   sourcePdfPages?: SourcePdfPageMeta[]
   /** Kiểu dòng kẻ của trang: không kẻ / kẻ ngang / ô li vuông / lục giác đều hữu cơ */
@@ -216,7 +218,7 @@ interface AppState {
       y?: number
     }[],
     pageTitle?: string,
-    pdfMeta?: { sourcePdfPath?: string; hasWhiteMargin: boolean },
+    pdfMeta?: { sourcePdfPath?: string; hasWhiteMargin: boolean; fullResolution?: boolean },
   ) => void
   clearAutoCenter: (pageId: string) => void
   selectPage: (id: string) => void
@@ -400,9 +402,10 @@ export const useAppStore = create<AppState>()(
         const { notebooks, activeNotebookId } = get()
         const now = Date.now()
         const TARGET_W = 860
-        const hasWhiteMargin = pdfMeta ? pdfMeta.hasWhiteMargin : true
-        const QUESTION_GAP = hasWhiteMargin ? 140 : 12
-        const HEADER_GAP = hasWhiteMargin ? 20 : 12
+        const fullResolution = Boolean(pdfMeta?.fullResolution)
+        const hasWhiteMargin = fullResolution ? false : pdfMeta ? pdfMeta.hasWhiteMargin : true
+        const QUESTION_GAP = hasWhiteMargin ? 140 : fullResolution ? 18 : 12
+        const HEADER_GAP = hasWhiteMargin ? 20 : fullResolution ? 18 : 12
         const elements: unknown[] = []
         const files: Record<string, unknown> = {}
         const sourcePdfPages: SourcePdfPageMeta[] = []
@@ -477,6 +480,7 @@ export const useAppStore = create<AppState>()(
           scene: { elements, files },
           sourcePdfPath: pdfMeta?.sourcePdfPath,
           hasWhiteMargin,
+          fullResolution,
           sourcePdfPages: sourcePdfPages.length > 0 ? sourcePdfPages : undefined,
           needsAutoCenter: true,
         }
