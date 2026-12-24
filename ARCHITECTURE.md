@@ -32,10 +32,10 @@ src/
   store/
     useAppStore.ts   # TOÀN BỘ state: mode, background, showFrame169, pages, currentPageId, widget
   components/
-    canvas/          # DrawingCanvas (Excalidraw, tự lưu) + boardApi (insertText, insertImage, inkColor)
+    canvas/          # DrawingCanvas (Excalidraw, tự lưu) + boardApi (getViewport, insertText, insertImage, insertImageAt, inkColor)
     prep-mode/       # Sidebar (danh sách trang, Import PDF/OCR placeholder), TopToolbar
     teach-mode/      # FloatingDock (dock nổi), FrameOverlay (khung 16:9 nét đứt)
-    widgets/         # PeriodicTableModal (Ctrl+P), ChemFormulaModal (KaTeX + Auto-subscript), OrganicEditorModal (ACS 1996 + Times New Roman + SMILES + hotkeys), StickerDrawer, WidgetButtons, WidgetHost
+    widgets/         # PeriodicTableModal (Ctrl+P), ChemFormulaModal (KaTeX + Auto-subscript), OrganicCanvasOverlay (vẽ hữu cơ trực tiếp toàn màn hình trên bảng, Alt+O, ACS 1996 + Times New Roman + SMILES), StickerDrawer, WidgetButtons, WidgetHost
 dist/ , dist-electron/   # output build (không commit)
 ```
 

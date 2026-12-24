@@ -80,6 +80,8 @@ export interface OrgRenderOptions {
   showTerminalMethyl?: boolean
   /** Nền tối (Dark Chalkboard) để cân chỉnh độ sáng màu dị tố */
   isDark?: boolean
+  /** Hệ số phóng kích thước ảnh xuất (mặc định 1.6 cho modal; đặt 1 để khớp 1:1 tọa độ thực trên overlay) */
+  exportScale?: number
 }
 
 /**
@@ -1170,7 +1172,7 @@ export function exportOrganicSvg(
   graph: OrgGraph,
   color: string,
   opts?: OrgRenderOptions,
-): { dataURL: string; width: number; height: number } | null {
+): { dataURL: string; width: number; height: number; x: number; y: number } | null {
   if (
     graph.atoms.length === 0 &&
     !(graph.reactionArrows?.length) &&
@@ -1404,11 +1406,13 @@ export function exportOrganicSvg(
     parts.join('') +
     `</svg>`
 
-  // Phóng 1.6x khi dán lên Excalidraw để rõ nét khi giảng dạy (vẫn giữ nguyên 100% tỷ lệ ACS 1996)
+  const scale = opts?.exportScale ?? 1.6
   return {
     dataURL: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
-    width: Math.round(vw * 1.6),
-    height: Math.round(vh * 1.6),
+    width: Math.round(vw * scale),
+    height: Math.round(vh * scale),
+    x: vx,
+    y: vy,
   }
 }
 

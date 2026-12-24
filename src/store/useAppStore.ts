@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import type { OrgGraph } from '../components/widgets/organicGraph'
 
 export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
@@ -12,10 +13,19 @@ export interface PageScene {
   files: Record<string, unknown>
 }
 
+export interface SavedOrganicItem {
+  id: string
+  fileId: string
+  graph: OrgGraph
+  createdAt: number
+}
+
 export interface Page {
   id: string
   title: string
   scene: PageScene
+  /** Lịch sử đồ thị hữu cơ đã chèn lên trang (lưu để có thể mở sửa lại trực tiếp) */
+  organicGraphs?: SavedOrganicItem[]
 }
 
 interface AppState {
@@ -37,6 +47,7 @@ interface AppState {
   selectPage: (id: string) => void
   stepPage: (delta: 1 | -1) => void
   saveScene: (id: string, scene: PageScene) => void
+  saveOrganicGraph: (pageId: string, item: SavedOrganicItem) => void
 }
 
 const newPage = (n: number): Page => ({
@@ -79,6 +90,14 @@ export const useAppStore = create<AppState>()(
       },
       saveScene: (id, scene) =>
         set({ pages: get().pages.map((p) => (p.id === id ? { ...p, scene } : p)) }),
+      saveOrganicGraph: (pageId, item) =>
+        set({
+          pages: get().pages.map((p) =>
+            p.id === pageId
+              ? { ...p, organicGraphs: [...(p.organicGraphs ?? []).slice(-19), item] }
+              : p,
+          ),
+        }),
     }),
     {
       name: 'chem-teacher-store',

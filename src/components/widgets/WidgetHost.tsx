@@ -1,11 +1,10 @@
 import { useEffect } from 'react'
 import { useAppStore } from '../../store/useAppStore'
 import ChemFormulaModal from './ChemFormulaModal'
-import OrganicEditorModal from './OrganicEditorModal'
 import PeriodicTableModal from './PeriodicTableModal'
 import StickerDrawer from './StickerDrawer'
 
-/** Render các widget đang mở + phím tắt toàn cục (Ctrl+P, Esc). Gắn một lần ở App. */
+/** Render các widget đang mở + phím tắt toàn cục (Ctrl+P, Alt+O, Esc). Gắn một lần ở App. */
 export default function WidgetHost() {
   const widget = useAppStore((s) => s.widget)
   const toggleWidget = useAppStore((s) => s.toggleWidget)
@@ -16,6 +15,9 @@ export default function WidgetHost() {
       if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p') {
         e.preventDefault()
         toggleWidget('periodic')
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault()
+        toggleWidget('organic')
       } else if (e.key === 'Escape' && useAppStore.getState().widget) {
         closeWidget()
       }
@@ -30,7 +32,6 @@ export default function WidgetHost() {
       {(widget === 'formula' || widget === 'subscript') && (
         <ChemFormulaModal initialTab={widget === 'subscript' ? 'unicode' : 'katex'} />
       )}
-      {widget === 'organic' && <OrganicEditorModal />}
       <StickerDrawer />
     </>
   )
