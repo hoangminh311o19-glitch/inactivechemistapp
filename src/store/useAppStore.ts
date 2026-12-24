@@ -69,6 +69,7 @@ interface AppState {
   addImportedPages: (
     items: {
       title: string
+      kind?: 'header' | 'section' | 'question' | 'page'
       dataURL: string
       width: number
       height: number
@@ -208,6 +209,8 @@ export const useAppStore = create<AppState>()(
         const { notebooks, activeNotebookId } = get()
         const now = Date.now()
         const TARGET_W = 860
+        const QUESTION_GAP = 140
+        const HEADER_GAP = 20
         const elements: unknown[] = []
         const files: Record<string, unknown> = {}
         let cursorY = 0
@@ -215,10 +218,9 @@ export const useAppStore = create<AppState>()(
         for (const item of items) {
           const fileId = crypto.randomUUID()
           const w = item.displayWidth ?? (item.width > TARGET_W ? TARGET_W : item.width)
-          const h =
-            item.displayHeight ??
-            Math.max(1, Math.round(item.height * (item.width > 0 ? w / item.width : 1)))
-          const y = typeof item.y === 'number' ? item.y : cursorY
+          const h = Math.max(1, Math.round(item.height * (item.width > 0 ? w / item.width : 1)))
+          // Không bao giờ để 2 ảnh chồng lấn nhau: y luôn >= cursorY (đáy ảnh trước + khoảng cách)
+          const y = typeof item.y === 'number' ? Math.max(cursorY, item.y) : cursorY
           elements.push({
             id: crypto.randomUUID(),
             type: 'image',
@@ -255,7 +257,8 @@ export const useAppStore = create<AppState>()(
             mimeType: 'image/png',
             created: now,
           }
-          cursorY = y + h
+          const gapAfter = item.kind === 'header' || item.kind === 'section' ? HEADER_GAP : QUESTION_GAP
+          cursorY = y + h + gapAfter
         }
 
         const singlePage: Page = {

@@ -38,12 +38,31 @@ declare global {
       writeChemWord?: (payload: { pngBytes: Uint8Array; svgText: string; html: string }) => Promise<boolean>
       readChemClipboard?: () => Promise<{ pngList: Uint8Array[]; svgList: string[]; text: string }>
       checkBackend?: () => Promise<{ ok: boolean; python: string; packages: Record<string, boolean>; missing: string[] }>
-      importPdf?: (opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number }) => Promise<{
+      pickPdf?: () => Promise<{ canceled?: boolean; filePath?: string; fileName?: string }>
+      importPdf?: (opts?: {
+        inputPath?: string
+        extractAnswers?: boolean
+        useGemini?: boolean
+        apiKey?: string
+        gapPx?: number
+      }) => Promise<{
         canceled?: boolean
         ok?: boolean
         fileName?: string
         pages?: ImportedBoardPage[]
         answers?: ExtractedAnswers
+        answerKey?: ExtractedAnswers | null
+        warning?: string
+      }>
+      exportPagesToPdf?: (opts: {
+        images: string[]
+        defaultName?: string
+        pageMode?: 'fit' | 'a4'
+      }) => Promise<{
+        canceled?: boolean
+        ok?: boolean
+        outputPath?: string
+        pageCount?: number
       }>
       ocrToWord?: (opts?: { apiKey?: string }) => Promise<{
         canceled?: boolean

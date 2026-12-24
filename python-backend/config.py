@@ -17,6 +17,8 @@ RETRY_DELAYS_SEC: tuple[int, ...] = (2, 5, 10)
 _TRANSIENT_MARKERS = (
     "503",
     "429",
+    "10054",
+    "winerror",
     "unavailable",
     "resource_exhausted",
     "overloaded",
@@ -24,9 +26,20 @@ _TRANSIENT_MARKERS = (
     "temporarily unavailable",
     "timed out",
     "timeout",
+    "forcibly closed",
     "connection reset",
+    "connectionreseterror",
     "connection aborted",
+    "connectionabortederror",
     "remotedisconnected",
+    "protocolerror",
+    "sslerror",
+    "brokenpipeerror",
+    "eof",
+    "readerror",
+    "connecterror",
+    "httpx.readerror",
+    "httpx.connecterror",
 )
 
 # Các lệnh LaTeX bắt đầu bằng chữ cái trùng escape JSON (\b, \f, \n, \r, \t)
@@ -115,8 +128,16 @@ def load_config(cli_api_key: str | None = None, cli_model: str | None = None) ->
 
 
 def _is_transient_error(exc: Exception) -> bool:
-    msg = str(exc).lower()
-    return any(marker in msg for marker in _TRANSIENT_MARKERS)
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        cls_name = f"{type(cur).__module__}.{type(cur).__name__}".lower()
+        msg = f"{cls_name} {cur}".lower()
+        if any(marker in msg for marker in _TRANSIENT_MARKERS):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
 
 
 def call_gemini_with_retry(
@@ -179,6 +200,11 @@ def call_gemini_with_retry(
                 raise
 
     if saw_overload:
+        detail = str(last_exc) if last_exc is not None else ""
+        if any(k in detail.lower() for k in ("10054", "winerror", "forcibly closed", "connection", "ssl", "eof", "timeout", "timed out")):
+            raise RuntimeError(
+                "Kết nối tới máy chủ Gemini bị gián đoạn tạm thời (WinError 10054 / lỗi mạng). Đã thử lại tự động nhưng chưa thành công."
+            )
         raise RuntimeError(
             "Máy chủ Gemini đang quá tải tạm thời (503). Đã thử lại tự động nhưng chưa thành công, bạn chờ 1–2 phút rồi bấm lại nhé."
         )

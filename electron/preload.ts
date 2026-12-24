@@ -27,13 +27,33 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.invoke('chem-clipboard:read'),
   checkBackend: (): Promise<{ ok: boolean; python: string; packages: Record<string, boolean>; missing: string[] }> =>
     ipcRenderer.invoke('backend:check'),
-  importPdf: (opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number }): Promise<{
+  pickPdf: (): Promise<{ canceled?: boolean; filePath?: string; fileName?: string }> =>
+    ipcRenderer.invoke('backend:pick-pdf'),
+  importPdf: (opts?: {
+    inputPath?: string
+    extractAnswers?: boolean
+    useGemini?: boolean
+    apiKey?: string
+    gapPx?: number
+  }): Promise<{
     canceled?: boolean
     ok?: boolean
     fileName?: string
     pages?: ImportedBoardPage[]
     answers?: ExtractedAnswers
+    answerKey?: ExtractedAnswers | null
+    warning?: string
   }> => ipcRenderer.invoke('backend:import-pdf', opts),
+  exportPagesToPdf: (opts: {
+    images: string[]
+    defaultName?: string
+    pageMode?: 'fit' | 'a4'
+  }): Promise<{
+    canceled?: boolean
+    ok?: boolean
+    outputPath?: string
+    pageCount?: number
+  }> => ipcRenderer.invoke('backend:export-pdf', opts),
   ocrToWord: (opts?: { apiKey?: string }): Promise<{
     canceled?: boolean
     ok?: boolean

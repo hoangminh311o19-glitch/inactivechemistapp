@@ -13,6 +13,7 @@ from ocr_prompts import ANSWER_EXTRACT_PROMPT
 
 QUESTION_RE = re.compile(r"^\s*(Câu|Bài)\s+(\d+)\s*[\.:]", re.IGNORECASE)
 SECTION_RE = re.compile(r"^\s*PHẦN\s+(I{1,3}|IV|V|\d+)\b", re.IGNORECASE)
+SMALL_MARK_TEXT_RE = re.compile(r"^[\s•·∙⋅◦○●°\+\-–\*'\"`^~]+$")
 MCQ_ANS_RE = re.compile(r"(?:Câu\s*)?(\d+)\s*[\.\-:]\s*([A-D])\b")
 TF_ANS_RE = re.compile(
     r"(?:Câu\s*)?(\d+)\s*[\.\-:]?\s*a\s*[\)\.\-:]?\s*([ĐDS])\s*[,;\s]+b\s*[\)\.\-:]?\s*([ĐDS])\s*[,;\s]+c\s*[\)\.\-:]?\s*([ĐDS])\s*[,;\s]+d\s*[\)\.\-:]?\s*([ĐDS])",
@@ -20,36 +21,97 @@ TF_ANS_RE = re.compile(
 )
 
 
-def _pad_png_bottom(png_bytes: bytes, extra_height_px: int, target_width: int | None = None) -> tuple[bytes, int, int]:
-    """Thêm khoảng trắng nền trắng tinh phía dưới khối câu hỏi và đồng bộ độ rộng để xếp dọc mượt trên 1 trang canvas."""
+def _normalize_png_width(png_bytes: bytes, target_width: int) -> tuple[bytes, int, int]:
+    """Đồng bộ độ rộng ảnh nếu các trang PDF có bề rộng khác nhau (không thêm lề trắng phía dưới)."""
     from PIL import Image
 
     img = Image.open(io.BytesIO(png_bytes)).convert("RGB")
     w, h = img.size
-    out_w = max(w, target_width) if target_width else w
-    out_h = h + max(0, extra_height_px)
-    if out_w == w and out_h == h:
+    if target_width <= w:
         return png_bytes, w, h
-    canvas = Image.new("RGB", (out_w, out_h), (255, 255, 255))
+    canvas = Image.new("RGB", (target_width, h), (255, 255, 255))
     canvas.paste(img, (0, 0))
     out = io.BytesIO()
     canvas.save(out, format="PNG", optimize=True)
-    return out.getvalue(), out_w, out_h
+    return out.getvalue(), target_width, h
+
+
+def _page_content_bottom(page: Any, fallback_y1: float) -> float:
+    """Tìm tọa độ đáy thực tế của nội dung (chữ, hình, vector) trên trang để không cắt kèm khoảng trống thừa cuối trang."""
+    max_y = 0.0
+    text_dict = page.get_text("dict")
+    for blk in text_dict.get("blocks", []):
+        bbox = blk.get("bbox")
+        if not bbox:
+            continue
+        if blk.get("type", 0) == 0:
+            # Chỉ tính block chữ có nội dung thực
+            has_text = any(
+                (sp.get("text") or "").strip()
+                for ln in blk.get("lines", [])
+                for sp in ln.get("spans", [])
+            )
+            if has_text:
+                max_y = max(max_y, float(bbox[3]))
+        else:
+            # Block ảnh
+            max_y = max(max_y, float(bbox[3]))
+    for drw in page.get_drawings():
+        r = drw.get("rect")
+        if r is not None and r.y1 < page.rect.y1 - 6:
+            max_y = max(max_y, float(r.y1))
+    if max_y <= 0.0:
+        return fallback_y1
+    return min(fallback_y1, max_y + 8.0)
+
+
+def _is_white_row(gray_bytes: bytes, width: int, row: int, x0: int, x1: int, threshold: int = 245) -> bool:
+    """Kiểm tra hàng ngang `row` (trong khoảng [x0, x1)) có trắng hoàn toàn không."""
+    start = row * width + x0
+    end = row * width + x1
+    segment = gray_bytes[start:end]
+    return not segment or min(segment) >= threshold
+
+
+def _find_clean_cut_row(
+    gray_bytes: bytes,
+    width: int,
+    height: int,
+    x0: int,
+    x1: int,
+    lo_row: int,
+    hi_row: int,
+    prefer_row: int,
+) -> int:
+    """
+    Tìm hàng pixel trắng hoàn toàn trong khoảng [lo_row, hi_row], ưu tiên gần `prefer_row`
+    (ngay dưới mép đáy phương án A/B/C/D của câu trước, cách xa phần trên của Câu sau để bảo toàn dấu `•`, số mũ...).
+    """
+    lo = max(0, min(height - 1, lo_row))
+    hi = max(lo, min(height - 1, hi_row))
+    pref = max(lo, min(hi, prefer_row))
+
+    white_rows = [r for r in range(lo, hi + 1) if _is_white_row(gray_bytes, width, r, x0, x1)]
+    if not white_rows:
+        return pref
+    return min(white_rows, key=lambda r: (abs(r - pref), r))
 
 
 def split_pdf_to_board_pages(
     pdf_path: str | Path,
     dpi: int = 180,
-    question_gap_px: int = 220,
+    question_gap_px: int = 140,
     split_by_question: bool = True,
     canvas_width: int = 860,
 ) -> list[dict[str, Any]]:
     """
-    Quét toàn bộ các trang PDF bằng PyMuPDF, cắt từng khối câu hỏi (`Câu 1.`, `Câu 2.`..., `PHẦN I/II/III`)
-    kèm khoảng trắng nền trắng ở phía dưới mỗi câu (`question_gap_px`) để giáo viên viết lời giải tay,
-    và trả về danh sách khối nối tiếp theo chiều dọc kèm tọa độ `y` để hiển thị trên 1 trang Excalidraw duy nhất.
+    Quét toàn bộ các trang PDF bằng PyMuPDF, cắt trọn vẹn từng khối câu hỏi (`Câu 1.` → hết `A/B/C/D`,
+    kể cả dấu chấm gốc tự do `•`, số mũ `¹⁸O`, hình/bảng của câu đó) theo hàng pixel trắng thực sự giữa
+    2 câu (không cắt lẹm chữ hay tách rời dấu `•`, không chèn lề trắng vào bên trong ảnh).
+    Khoảng trắng giảng bài (`question_gap_px`) được tạo bằng tọa độ `y` trên Excalidraw.
     """
     import pymupdf
+    from PIL import Image
 
     doc = pymupdf.open(str(pdf_path))
     zoom = dpi / 72.0
@@ -61,107 +123,182 @@ def split_pdf_to_board_pages(
         for page_idx in range(len(doc)):
             page = doc[page_idx]
             rect = page.rect
-            anchors: list[tuple[float, str, str]] = []
 
-            if split_by_question:
-                # Quét ở cấp từng dòng (`lines`) trong `get_text("dict")` để không bỏ sót khi PyMuPDF gộp nhiều câu vào cùng 1 block
+            # Render trang 1 lần duy nhất ở DPI chuẩn để vừa dò hàng trắng vừa cắt chính xác đến từng pixel
+            page_pix = page.get_pixmap(matrix=mat, alpha=False)
+            page_img = Image.frombytes("RGB", (page_pix.width, page_pix.height), page_pix.samples)
+            gray_img = page_img.convert("L")
+            gray_bytes = gray_img.tobytes()
+            pw_full, ph_full = page_img.size
+
+            crop_x0 = max(0, min(pw_full - 1, round((rect.x0 + 12.0) * zoom)))
+            crop_x1 = max(crop_x0 + 1, min(pw_full, round((rect.x1 - 12.0) * zoom)))
+
+            anchors_row: list[tuple[int, str, str]] = []
+
+            # Khi người dùng tắt chèn khoảng trắng (question_gap_px <= 0), ghép khít các trang gốc không cắt câu
+            if split_by_question and question_gap_px > 0:
                 text_dict = page.get_text("dict")
-                lines: list[tuple[float, float, str]] = []
+                # Thu thập dòng chữ thực, dòng ký hiệu nhỏ (dấu chấm `•`, chỉ số trên rời) và mọi span
+                real_lines: list[tuple[float, float, float, str]] = []
+                small_marks: list[tuple[float, float]] = []
+
                 for blk in text_dict.get("blocks", []):
                     if blk.get("type", 0) != 0:
                         continue
                     for ln in blk.get("lines", []):
-                        ln_text = "".join(sp.get("text", "") for sp in ln.get("spans", [])).strip()
+                        spans = ln.get("spans", [])
+                        ln_text = "".join(sp.get("text", "") for sp in spans).strip()
                         if not ln_text:
                             continue
-                        x0, y0 = ln["bbox"][0], ln["bbox"][1]
-                        lines.append((y0, x0, ln_text))
-                lines.sort(key=lambda item: (round(item[0], 1), round(item[1], 1)))
+                        x0, y0, x1, y1 = (float(v) for v in ln["bbox"])
+                        lh = y1 - y0
+                        lw = x1 - x0
+                        # CHỈ xem là ký hiệu rời (dấu chấm gốc tự do `•`...) khi CẢ DÒNG là ký hiệu nhỏ;
+                        # TUYỆT ĐỐI không tách span chỉ số dưới (`FeCl3`, `Cu(OH)2`) ra khỏi dòng `A. B. C. D.`!
+                        if (lh < 12.0 and lw < 12.0) or SMALL_MARK_TEXT_RE.match(ln_text):
+                            small_marks.append((y0, y1))
+                        else:
+                            real_lines.append((y0, y1, x0, ln_text))
 
-                for y0, _x0, txt in lines:
+                # Thu thập thêm các vector/drawing nhỏ (dấu chấm tròn gốc tự do `•`, mũi tên nhỏ, dấu `+`/`-`...)
+                for drw in page.get_drawings():
+                    r = drw.get("rect")
+                    if r is not None and r.height < 12.0 and r.width < 12.0:
+                        small_marks.append((float(r.y0), float(r.y1)))
+
+                real_lines.sort(key=lambda item: (round(item[0], 1), round(item[2], 1)))
+
+                for y0, y1, _x0, txt in real_lines:
+                    kind: str | None = None
+                    label = ""
                     m_sec = SECTION_RE.match(txt)
                     if m_sec:
                         label = f"PHẦN {m_sec.group(1).upper()}"
-                        anchors.append((max(rect.y0, y0 - 6), label, "section"))
+                        kind = "section"
+                    else:
+                        m_q = QUESTION_RE.match(txt)
+                        if m_q:
+                            label = f"{m_q.group(1).capitalize()} {m_q.group(2)}"
+                            kind = "question"
+                    if not kind:
                         continue
-                    m_q = QUESTION_RE.match(txt)
-                    if m_q:
-                        label = f"{m_q.group(1).capitalize()} {m_q.group(2)}"
-                        anchors.append((max(rect.y0, y0 - 6), label, "question"))
 
-            if len(anchors) >= 1:
-                # Giữ lại phần đầu trang (ví dụ tiêu đề đề thi / phần đuôi câu từ trang trước) nếu có nội dung phía trên anchor đầu tiên
-                first_y = anchors[0][0]
-                if first_y - rect.y0 > 36:
-                    top_clip = pymupdf.Rect(rect.x0 + 14, rect.y0 + 10, rect.x1 - 14, first_y - 2)
-                    top_text = page.get_text("text", clip=top_clip).strip()
-                    if top_text:
-                        pix = page.get_pixmap(matrix=mat, clip=top_clip, alpha=False)
-                        raw_png = pix.tobytes("png")
-                        max_raw_w = max(max_raw_w, pix.width)
-                        # Nếu là phần tiếp nối từ trang trước (page_idx > 0), chừa khoảng trắng viết lời giải; nếu là header trang 1, chừa gọn
-                        pad_px = question_gap_px if page_idx > 0 else 48
+                    # 1) Tìm TRƯỚC đáy `prev_y1` của dòng nội dung thực liền trên (vd: dòng `A. B. C. D.` của câu trước)
+                    # để đảm bảo đường cắt KHÔNG BAO GIỜ nhảy lên trên dòng `A. B. C. D.`
+                    prev_y1 = max(
+                        (py1 for py0, py1, _px0, _pt in real_lines if py0 < y0 - 2.0 and py1 <= y0 + 2.5),
+                        default=None,
+                    )
+
+                    # 2) Mở rộng đỉnh dòng `eff_y0` lên trên để gom trọn các dấu chấm gốc tự do `•` / drawing nhỏ
+                    # nằm trong khoảng trống GIỮA `prev_y1` và `y0` (tối đa 10 pt phía trên `y0`, không bao giờ vượt qua `prev_y1`)
+                    eff_y0 = y0
+                    min_allowed_y0 = (prev_y1 + 0.5) if prev_y1 is not None else max(rect.y0, y0 - 10.0)
+                    for my0, my1 in small_marks:
+                        if my0 >= (min_allowed_y0 - 1.0) and (y0 - 10.0) <= my0 <= (y1 + 1.0) and my1 >= (y0 - 10.0):
+                            eff_y0 = min(eff_y0, max(min_allowed_y0, my0 - 1.5))
+
+                    # 3) Ưu tiên cắt tại hàng pixel trắng hoàn toàn nằm ngay dưới `prev_y1` (đáy A/B/C/D của câu trước)
+                    if prev_y1 is not None:
+                        lo_pt = prev_y1 + 0.5
+                        hi_pt = max(lo_pt, eff_y0 - 0.5)
+                        prefer_pt = min(hi_pt, prev_y1 + 2.0)
+                        cut_row = _find_clean_cut_row(
+                            gray_bytes,
+                            pw_full,
+                            ph_full,
+                            crop_x0,
+                            crop_x1,
+                            round(lo_pt * zoom),
+                            round(hi_pt * zoom),
+                            round(prefer_pt * zoom),
+                        )
+                    else:
+                        cut_row = max(0, round((eff_y0 - 4.0) * zoom))
+
+                    if anchors_row and cut_row - anchors_row[-1][0] < round(8.0 * zoom):
+                        continue
+                    anchors_row.append((cut_row, label, kind))
+
+            content_bottom_pt = _page_content_bottom(page, rect.y1 - 8.0)
+            content_bottom_row = max(1, min(ph_full, round(content_bottom_pt * zoom)))
+            top_margin_row = max(0, round((rect.y0 + 8.0) * zoom))
+
+            def _crop_to_png(r_top: int, r_bot: int, x_l: int, x_r: int) -> tuple[bytes, int, int]:
+                sub = page_img.crop((x_l, r_top, x_r, r_bot))
+                buf = io.BytesIO()
+                sub.save(buf, format="PNG", optimize=True)
+                return buf.getvalue(), sub.width, sub.height
+
+            if len(anchors_row) >= 1:
+                first_row = anchors_row[0][0]
+                if first_row - top_margin_row > round(20.0 * zoom):
+                    top_clip = pymupdf.Rect(rect.x0 + 12, rect.y0 + 8, rect.x1 - 12, first_row / zoom)
+                    if page.get_text("text", clip=top_clip).strip():
+                        raw_png, rw, rh = _crop_to_png(top_margin_row, first_row, crop_x0, crop_x1)
+                        max_raw_w = max(max_raw_w, rw)
                         raw_items.append(
                             {
                                 "title": f"Tiêu đề trang {page_idx + 1}" if page_idx == 0 else f"Tiếp trang {page_idx + 1}",
                                 "kind": "header" if page_idx == 0 else "question",
                                 "pageNumber": page_idx + 1,
                                 "png": raw_png,
-                                "padPx": pad_px,
+                                "width": rw,
+                                "height": rh,
                             }
                         )
 
-                for idx, (y_top, label, kind) in enumerate(anchors):
-                    y_bot = anchors[idx + 1][0] - 3 if idx + 1 < len(anchors) else rect.y1 - 14
-                    if y_bot - y_top < 18:
+                for idx, (r_top, label, kind) in enumerate(anchors_row):
+                    r_bot = anchors_row[idx + 1][0] if idx + 1 < len(anchors_row) else content_bottom_row
+                    if r_bot - r_top < round(10.0 * zoom):
                         continue
-                    clip = pymupdf.Rect(rect.x0 + 14, y_top, rect.x1 - 14, y_bot)
-                    pix = page.get_pixmap(matrix=mat, clip=clip, alpha=False)
-                    raw_png = pix.tobytes("png")
-                    max_raw_w = max(max_raw_w, pix.width)
-                    # Tiêu đề PHẦN chỉ cần khoảng cách nhỏ; mỗi Câu hỏi được chừa khoảng trắng rộng để viết lời giải
-                    pad_px = 36 if kind == "section" else max(160, int(question_gap_px))
+                    raw_png, rw, rh = _crop_to_png(r_top, r_bot, crop_x0, crop_x1)
+                    max_raw_w = max(max_raw_w, rw)
                     raw_items.append(
                         {
                             "title": label,
                             "kind": kind,
                             "pageNumber": page_idx + 1,
                             "png": raw_png,
-                            "padPx": pad_px,
+                            "width": rw,
+                            "height": rh,
                         }
                     )
             else:
-                # PDF scan hoặc trang không có nhãn Câu -> xuất nguyên trang với khoảng trắng giảng bài
-                pix = page.get_pixmap(matrix=mat, alpha=False)
-                raw_png = pix.tobytes("png")
-                max_raw_w = max(max_raw_w, pix.width)
-                pad_px = max(180, int(question_gap_px))
+                x_l = max(0, round((rect.x0 + 8.0) * zoom))
+                x_r = max(x_l + 1, min(pw_full, round((rect.x1 - 8.0) * zoom)))
+                raw_png, rw, rh = _crop_to_png(top_margin_row, content_bottom_row, x_l, x_r)
+                max_raw_w = max(max_raw_w, rw)
                 raw_items.append(
                     {
                         "title": f"Trang PDF {page_idx + 1}",
                         "kind": "page",
                         "pageNumber": page_idx + 1,
                         "png": raw_png,
-                        "padPx": pad_px,
+                        "width": rw,
+                        "height": rh,
                     }
                 )
     finally:
         doc.close()
 
-    # Đồng bộ độ rộng + tính sẵn tọa độ `y` tăng dần theo chiều dọc trên 1 trang Excalidraw duy nhất
+    # Xếp nối tiếp theo chiều dọc bằng tọa độ `y` trên Excalidraw (KHÔNG chèn khoảng trắng vào bên trong ảnh PNG)
+    q_gap = max(0, int(question_gap_px))
+    header_gap = 20 if q_gap > 0 else 0
     items: list[dict[str, Any]] = []
     cursor_y = 0
+
     for entry in raw_items:
-        padded_png, pw, ph = _pad_png_bottom(entry["png"], entry["padPx"], target_width=max_raw_w)
-        scale = canvas_width / pw if pw > 0 else 1.0
+        norm_png, pw, ph = _normalize_png_width(entry["png"], max_raw_w)
         disp_w = canvas_width if pw > 0 else pw
-        disp_h = max(1, round(ph * scale))
+        disp_h = max(1, round(ph * (disp_w / pw))) if pw > 0 else ph
         items.append(
             {
                 "title": entry["title"],
                 "kind": entry["kind"],
                 "pageNumber": entry["pageNumber"],
-                "dataURL": "data:image/png;base64," + base64.b64encode(padded_png).decode("ascii"),
+                "dataURL": "data:image/png;base64," + base64.b64encode(norm_png).decode("ascii"),
                 "width": pw,
                 "height": ph,
                 "displayWidth": disp_w,
@@ -169,9 +306,78 @@ def split_pdf_to_board_pages(
                 "y": cursor_y,
             }
         )
-        cursor_y += disp_h
+        gap_after = header_gap if entry["kind"] in ("header", "section") else q_gap
+        cursor_y += disp_h + gap_after
 
     return items
+
+
+def export_pngs_to_pdf(
+    image_paths: list[str | Path],
+    output_path: str | Path,
+    page_mode: str = "fit",
+) -> dict[str, Any]:
+    """
+    Ghép danh sách ảnh PNG độ phân giải cao (xuất từ scene Excalidraw) thành 1 file PDF duy nhất bằng PyMuPDF.
+    - `page_mode == "fit"`: giữ chiều rộng A4 (595 pt) và chiều cao tỷ lệ thực tế (tối ưu cho trang cuộn dọc).
+    - `page_mode == "a4"`: chia ảnh cao thành các trang in A4 chuẩn (595 x 842 pt).
+    """
+    import pymupdf
+    from PIL import Image
+
+    if not image_paths:
+        raise ValueError("Không có ảnh trang nào để xuất PDF.")
+
+    A4_W = 595.0
+    A4_H = 842.0
+    MARGIN = 18.0
+    CONTENT_W = A4_W - 2 * MARGIN
+    CONTENT_H = A4_H - 2 * MARGIN
+
+    doc = pymupdf.open()
+    try:
+        for img_path in image_paths:
+            p = Path(img_path)
+            if not p.exists():
+                continue
+            with Image.open(p) as im:
+                im_rgb = im.convert("RGB")
+                w_px, h_px = im_rgb.size
+                if w_px <= 0 or h_px <= 0:
+                    continue
+
+                if page_mode == "a4":
+                    # Tỷ lệ px -> pt theo chiều rộng nội dung A4
+                    scale = CONTENT_W / w_px
+                    slice_h_px = max(1, int(CONTENT_H / scale))
+                    y_px = 0
+                    while y_px < h_px:
+                        y_end = min(h_px, y_px + slice_h_px)
+                        chunk = im_rgb.crop((0, y_px, w_px, y_end))
+                        buf = io.BytesIO()
+                        chunk.save(buf, format="PNG")
+                        chunk_h_pt = (y_end - y_px) * scale
+                        page = doc.new_page(width=A4_W, height=A4_H)
+                        rect = pymupdf.Rect(MARGIN, MARGIN, MARGIN + CONTENT_W, MARGIN + chunk_h_pt)
+                        page.insert_image(rect, stream=buf.getvalue())
+                        y_px = y_end
+                else:
+                    # Giữ chiều rộng A4 (595 pt), chiều cao co giãn theo đúng tỷ lệ thực tế của trang
+                    scale = CONTENT_W / w_px
+                    page_h = max(A4_H * 0.5, h_px * scale + 2 * MARGIN)
+                    page = doc.new_page(width=A4_W, height=page_h)
+                    rect = pymupdf.Rect(MARGIN, MARGIN, MARGIN + CONTENT_W, MARGIN + h_px * scale)
+                    page.insert_image(rect, filename=str(p))
+
+        if len(doc) == 0:
+            raise ValueError("Không thể tạo trang PDF nào từ dữ liệu ảnh.")
+
+        out_path = Path(output_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(str(out_path), deflate=True)
+        return {"ok": True, "outputPath": str(out_path), "pageCount": len(doc)}
+    finally:
+        doc.close()
 
 
 def extract_answers_local(pdf_path: str | Path) -> dict[str, Any]:

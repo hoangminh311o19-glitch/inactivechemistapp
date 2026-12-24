@@ -243,21 +243,46 @@ app.whenReady().then(() => {
 
   ipcMain.handle('backend:check', () => runPythonCli(['check']))
 
+  ipcMain.handle('backend:pick-pdf', async () => {
+    const picked = await dialog.showOpenDialog({
+      title: 'Chọn file PDF đề thi / bài giảng',
+      filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+      properties: ['openFile'],
+    })
+    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+    const filePath = picked.filePaths[0]
+    return {
+      canceled: false,
+      filePath,
+      fileName: path.basename(filePath, path.extname(filePath)),
+    }
+  })
+
   ipcMain.handle(
     'backend:import-pdf',
-    async (_ev, opts?: { extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number }) => {
-      const picked = await dialog.showOpenDialog({
-        title: 'Chọn file PDF đề thi / bài giảng',
-        filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
-        properties: ['openFile'],
-      })
-      if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
-      const srcPath = picked.filePaths[0]
+    async (
+      _ev,
+      opts?: { inputPath?: string; extractAnswers?: boolean; useGemini?: boolean; apiKey?: string; gapPx?: number },
+    ) => {
+      let srcPath = opts?.inputPath?.trim()
+      if (!srcPath) {
+        const picked = await dialog.showOpenDialog({
+          title: 'Chọn file PDF đề thi / bài giảng',
+          filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+          properties: ['openFile'],
+        })
+        if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+        srcPath = picked.filePaths[0]
+      }
       const args = ['split-pdf', '--input', srcPath]
       if (typeof opts?.gapPx === 'number' && opts.gapPx >= 0) args.push('--gap-px', String(Math.round(opts.gapPx)))
-      if (opts?.extractAnswers) args.push('--extract-answers')
-      if (opts?.useGemini) args.push('--use-gemini')
-      const res = await runPythonCli(args, opts?.apiKey)
+      if (opts?.extractAnswers) {
+        args.push('--extract-answers')
+        if (opts?.useGemini) args.push('--use-gemini')
+      } else {
+        args.push('--skip-answers')
+      }
+      const res = await runPythonCli(args, opts?.extractAnswers ? opts?.apiKey : undefined)
       return {
         ...res,
         fileName: res.fileName || path.basename(srcPath, path.extname(srcPath)),
@@ -319,6 +344,47 @@ app.whenReady().then(() => {
         return await runPythonCli(args)
       } finally {
         fs.rmSync(tmpJson, { force: true })
+      }
+    },
+  )
+
+  ipcMain.handle(
+    'backend:export-pdf',
+    async (_ev, opts: { images: string[]; defaultName?: string; pageMode?: 'fit' | 'a4' }) => {
+      const imgs = Array.isArray(opts?.images) ? opts.images : []
+      if (imgs.length === 0) throw new Error('Không có trang nào để xuất PDF.')
+      const baseName = (opts?.defaultName || 'SoTayHoaHoc').replace(/[\\/:*?"<>|]/g, '_')
+      const saved = await dialog.showSaveDialog({
+        title: 'Xuất Sổ tay / Trang sang PDF',
+        defaultPath: `${baseName}.pdf`,
+        filters: [{ name: 'PDF Document', extensions: ['pdf'] }],
+      })
+      if (saved.canceled || !saved.filePath) return { canceled: true }
+
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'chem-export-pdf-'))
+      try {
+        const imagePaths: string[] = []
+        for (let i = 0; i < imgs.length; i++) {
+          const dataUrl = imgs[i]
+          const b64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl
+          const imgPath = path.join(tmpDir, `page_${String(i + 1).padStart(3, '0')}.png`)
+          fs.writeFileSync(imgPath, Buffer.from(b64, 'base64'))
+          imagePaths.push(imgPath)
+        }
+        const manifestPath = path.join(tmpDir, 'manifest.json')
+        fs.writeFileSync(manifestPath, JSON.stringify({ images: imagePaths }), 'utf8')
+        const pageMode = opts?.pageMode === 'a4' ? 'a4' : 'fit'
+        return await runPythonCli([
+          'export-pdf',
+          '--manifest',
+          manifestPath,
+          '--output',
+          saved.filePath,
+          '--page-mode',
+          pageMode,
+        ])
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
       }
     },
   )

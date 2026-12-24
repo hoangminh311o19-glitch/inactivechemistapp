@@ -50,18 +50,53 @@ def _run_check() -> dict[str, Any]:
 def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
     from pdf_splitter import extract_answers_local, extract_answers_with_gemini, split_pdf_to_board_pages
 
+    # Bước 1 (100% local, không phụ thuộc mạng): cắt đề thi + giãn khoảng trắng
     pages = split_pdf_to_board_pages(
         args.input,
         dpi=cfg.pdf_dpi,
         question_gap_px=args.gap_px,
     )
+
+    # Bước 2 (tùy chọn): bóc tách đáp án — tuyệt đối không làm hỏng luồng Import PDF nếu mạng/Gemini bị gián đoạn
     answers: dict[str, Any] = {"mcq": [], "true_false": [], "short_answer": []}
-    if args.extract_answers:
+    answer_key: dict[str, Any] | None = None
+    warning: str | None = None
+    if args.extract_answers and not args.skip_answers:
         if args.use_gemini and cfg.api_key:
-            answers = extract_answers_with_gemini(args.input, cfg)
+            try:
+                answers = extract_answers_with_gemini(args.input, cfg)
+                answer_key = answers
+            except Exception as exc:
+                print(f"[Import PDF] Bóc tách đáp án Gemini thất bại: {exc}", file=sys.stderr, flush=True)
+                # Thử fallback đọc đáp án offline bằng regex từ lớp text của PDF (nếu có)
+                try:
+                    local_ans = extract_answers_local(args.input)
+                    if local_ans["mcq"] or local_ans["true_false"] or local_ans["short_answer"]:
+                        answers = local_ans
+                        answer_key = local_ans
+                except Exception:
+                    pass
+                code_hint = " (10054)" if "10054" in str(exc) else ""
+                warning = (
+                    f"Đã import đề thi thành công nhưng chưa bóc tách được đáp án do kết nối Gemini bị gián đoạn{code_hint}."
+                )
         else:
-            answers = extract_answers_local(args.input)
-    return {"ok": True, "fileName": Path(args.input).stem, "pages": pages, "answers": answers}
+            try:
+                answers = extract_answers_local(args.input)
+                answer_key = answers
+            except Exception as exc:
+                print(f"[Import PDF] Đọc đáp án local thất bại: {exc}", file=sys.stderr, flush=True)
+
+    payload: dict[str, Any] = {
+        "ok": True,
+        "fileName": Path(args.input).stem,
+        "pages": pages,
+        "answers": answers,
+        "answerKey": answer_key,
+    }
+    if warning:
+        payload["warning"] = warning
+    return payload
 
 
 def _run_export_answers_docx(args: argparse.Namespace) -> dict[str, Any]:
@@ -70,6 +105,15 @@ def _run_export_answers_docx(args: argparse.Namespace) -> dict[str, Any]:
     raw = Path(args.input_json).read_text(encoding="utf-8")
     answers = json.loads(raw)
     return build_answers_docx(answers, args.output, title=args.title)
+
+
+def _run_export_pdf(args: argparse.Namespace) -> dict[str, Any]:
+    from pdf_splitter import export_pngs_to_pdf
+
+    raw = Path(args.manifest).read_text(encoding="utf-8")
+    data = json.loads(raw)
+    images = data.get("images") or []
+    return export_pngs_to_pdf(images, args.output, page_mode=args.page_mode)
 
 
 def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
@@ -155,8 +199,9 @@ def main() -> None:
 
     p_split = sub.add_parser("split-pdf")
     p_split.add_argument("--input", required=True)
-    p_split.add_argument("--gap-px", type=int, default=220)
+    p_split.add_argument("--gap-px", type=int, default=140)
     p_split.add_argument("--extract-answers", action="store_true")
+    p_split.add_argument("--skip-answers", action="store_true")
     p_split.add_argument("--use-gemini", action="store_true")
 
     p_ocr = sub.add_parser("ocr-docx")
@@ -171,6 +216,11 @@ def main() -> None:
     p_exp.add_argument("--input-json", required=True)
     p_exp.add_argument("--output", required=True)
     p_exp.add_argument("--title", default=None)
+
+    p_pdf = sub.add_parser("export-pdf")
+    p_pdf.add_argument("--manifest", required=True)
+    p_pdf.add_argument("--output", required=True)
+    p_pdf.add_argument("--page-mode", choices=("fit", "a4"), default="fit")
 
     args = parser.parse_args()
     cfg = load_config(args.api_key, args.model)
@@ -187,6 +237,8 @@ def main() -> None:
                 res = _run_extract_answers(args, cfg)
             elif args.command == "export-answers-docx":
                 res = _run_export_answers_docx(args)
+            elif args.command == "export-pdf":
+                res = _run_export_pdf(args)
             else:
                 res = {"ok": False, "error": f"Unknown command: {args.command}"}
         _emit(res, exit_code=0 if res.get("ok", True) else 1)
