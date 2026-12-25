@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from config import BackendConfig, call_gemini_with_retry, safe_parse_llm_json
-from ocr_prompts import ANSWER_EXTRACT_PROMPT
+from ocr_prompts import ANSWER_EXTRACT_PROMPT, SOLVE_EXAM_ANSWERS_PROMPT
 
 QUESTION_RE = re.compile(r"^\s*(Câu|Bài)\s+(\d+)\s*[\.:]", re.IGNORECASE)
 SECTION_RE = re.compile(r"^\s*PHẦN\s+(I{1,3}|IV|V|\d+)\b", re.IGNORECASE)
@@ -18,7 +18,12 @@ PAGE_FOOTER_RE = re.compile(
     re.IGNORECASE,
 )
 SMALL_MARK_TEXT_RE = re.compile(r"^[\s•·∙⋅◦○●°\+\-–\*'\"`^~]+$")
-MCQ_ANS_RE = re.compile(r"(?:Câu\s*)?(\d+)\s*[\.\-:]\s*([A-D])\b")
+# Khớp cặp (số câu 1..120 + đáp án A-D), KHÔNG khớp nhãn phương án kế tiếp như "140. B."
+MCQ_ANS_RE = re.compile(r"(?:^|[\s|;])(?:Câu\s*)?(\d{1,3})\s*[\.\-:]\s*([A-D])(?![A-Za-z0-9\.])")
+ANSWER_HEADER_RE = re.compile(
+    r"(?:^|\n)\s*(?:ĐÁP\s*ÁN|BẢNG\s*ĐÁP\s*ÁN|HƯỚNG\s*DẪN\s*CHẤM|ĐÁP\s*ÁN\s*THAM\s*KHẢO|ANSWER\s*KEY)\b",
+    re.IGNORECASE,
+)
 TF_ANS_RE = re.compile(
     r"(?:Câu\s*)?(\d+)\s*[\.\-:]?\s*a\s*[\)\.\-:]?\s*([ĐDS])\s*[,;\s]+b\s*[\)\.\-:]?\s*([ĐDS])\s*[,;\s]+c\s*[\)\.\-:]?\s*([ĐDS])\s*[,;\s]+d\s*[\)\.\-:]?\s*([ĐDS])",
     re.IGNORECASE,
@@ -528,42 +533,87 @@ def export_pdf_full_resolution(
 
 
 def extract_answers_local(pdf_path: str | Path) -> dict[str, Any]:
-    """Bóc tách nhanh bảng đáp án từ lớp text của PDF bằng regex (không tốn API call)."""
+    """
+    Bóc tách nhanh bảng đáp án từ lớp text của PDF bằng regex (không tốn API call).
+    BẮT BUỘC phải có tiêu đề bảng đáp án (`ĐÁP ÁN` / `HƯỚNG DẪN CHẤM` / `ANSWER KEY`) để tránh nhận nhầm
+    số kết quả cuối phương án A/B/C đứng liền trước chữ `B.`, `C.`, `D.` trong đề thi.
+    """
     import pymupdf
 
     doc = pymupdf.open(str(pdf_path))
     full_text = "\n".join(page.get_text("text") for page in doc)
     doc.close()
 
-    # Tìm vùng bắt đầu bảng đáp án nếu có
-    marker = re.search(r"(ĐÁP ÁN|BẢNG ĐÁP ÁN|HƯỚNG DẪN CHẤM)", full_text, re.IGNORECASE)
-    region = full_text[marker.start() :] if marker else full_text
+    # Chỉ quét phần sau tiêu đề bảng đáp án; nếu đề không có bảng đáp án thì trả về rỗng ngay
+    marker = ANSWER_HEADER_RE.search(full_text)
+    if not marker:
+        return {"mcq": [], "true_false": [], "short_answer": []}
+    region = full_text[marker.start() :]
 
-    mcq: list[dict[str, str]] = []
-    seen_mcq: set[str] = set()
+    mcq_map: dict[int, str] = {}
     for m in MCQ_ANS_RE.finditer(region):
-        q = f"Câu {m.group(1)}"
-        if q not in seen_mcq:
-            seen_mcq.add(q)
-            mcq.append({"question": q, "answer": m.group(2).upper()})
+        num = int(m.group(1))
+        if 1 <= num <= 120 and num not in mcq_map:
+            mcq_map[num] = m.group(2).upper()
+    mcq = [{"question": f"Câu {num}", "answer": mcq_map[num]} for num in sorted(mcq_map)]
 
-    true_false: list[dict[str, str]] = []
-    seen_tf: set[str] = set()
+    tf_map: dict[int, dict[str, str]] = {}
     for m in TF_ANS_RE.finditer(region):
-        q = f"Câu {m.group(1)}"
-        if q not in seen_tf:
-            seen_tf.add(q)
-            true_false.append(
-                {
-                    "question": q,
-                    "a": "Đ" if m.group(2).upper() in ("Đ", "D") else "S",
-                    "b": "Đ" if m.group(3).upper() in ("Đ", "D") else "S",
-                    "c": "Đ" if m.group(4).upper() in ("Đ", "D") else "S",
-                    "d": "Đ" if m.group(5).upper() in ("Đ", "D") else "S",
-                }
-            )
+        num = int(m.group(1))
+        if 1 <= num <= 120 and num not in tf_map:
+            tf_map[num] = {
+                "question": f"Câu {num}",
+                "a": "Đ" if m.group(2).upper() in ("Đ", "D") else "S",
+                "b": "Đ" if m.group(3).upper() in ("Đ", "D") else "S",
+                "c": "Đ" if m.group(4).upper() in ("Đ", "D") else "S",
+                "d": "Đ" if m.group(5).upper() in ("Đ", "D") else "S",
+            }
+    true_false = [tf_map[num] for num in sorted(tf_map)]
 
     return {"mcq": mcq, "true_false": true_false, "short_answer": []}
+
+
+def solve_exam_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> dict[str, Any]:
+    """Dùng Gemini Vision API (có suy luận thinking_level='medium') tự giải toàn bộ các trang đề thi và tạo bảng đáp án đầy đủ Phần I/II/III."""
+    if not cfg.api_key:
+        raise ValueError("Chưa cấu hình GEMINI_API_KEY trong Cài đặt (⚙) để dùng Gemini AI giải đề.")
+
+    import pymupdf
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(api_key=cfg.api_key)
+    path = Path(input_path)
+    parts: list[Any] = [SOLVE_EXAM_ANSWERS_PROMPT]
+
+    if path.suffix.lower() == ".pdf":
+        doc = pymupdf.open(str(path))
+        try:
+            # Gửi ĐẦY ĐỦ tất cả các trang đề thi (tối đa 16 trang) ở độ nét 150 DPI để AI không bỏ sót câu nào
+            mat = pymupdf.Matrix(150 / 72.0, 150 / 72.0)
+            for idx in range(min(len(doc), 16)):
+                png = doc[idx].get_pixmap(matrix=mat, alpha=False).tobytes("png")
+                parts.append(types.Part.from_bytes(data=png, mime_type="image/png"))
+        finally:
+            doc.close()
+    else:
+        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        parts.append(types.Part.from_bytes(data=path.read_bytes(), mime_type=mime))
+
+    resp = call_gemini_with_retry(
+        client,
+        cfg,
+        contents=parts,
+        gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
+        thinking_level="medium",
+    )
+    raw = (resp.text or "{}").strip()
+    data = safe_parse_llm_json(raw)
+    return {
+        "mcq": data.get("mcq") or [],
+        "true_false": data.get("true_false") or [],
+        "short_answer": data.get("short_answer") or [],
+    }
 
 
 def extract_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> dict[str, Any]:

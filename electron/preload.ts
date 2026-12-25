@@ -96,10 +96,18 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.on('ocr:progress', handler)
     return () => ipcRenderer.removeListener('ocr:progress', handler)
   },
-  extractAnswers: (opts?: { useGemini?: boolean; apiKey?: string; model?: string }): Promise<{
+  extractAnswers: (opts?: {
+    inputPath?: string
+    useGemini?: boolean
+    solveWithAi?: boolean
+    apiKey?: string
+    model?: string
+  }): Promise<{
     canceled?: boolean
     ok?: boolean
+    filePath?: string
     fileName?: string
+    solvedByAi?: boolean
     answers?: ExtractedAnswers
   }> => ipcRenderer.invoke('backend:extract-answers', opts),
   exportAnswersDocx: (opts: { answers: ExtractedAnswers; defaultName?: string }): Promise<{

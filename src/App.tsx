@@ -1,5 +1,5 @@
-﻿import { lazy, Suspense, useEffect, useRef } from 'react'
-import { ChevronRight } from 'lucide-react'
+﻿import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { ChevronRight, HelpCircle } from 'lucide-react'
 import { focusPageCenter, selectAllBoardElements } from './components/canvas/boardApi'
 import DrawingCanvas from './components/canvas/DrawingCanvas'
 import PenGallery from './components/canvas/PenGallery'
@@ -7,6 +7,7 @@ import Sidebar from './components/prep-mode/Sidebar'
 import TopToolbar from './components/prep-mode/TopToolbar'
 import FloatingDock from './components/teach-mode/FloatingDock'
 import FrameOverlay from './components/teach-mode/FrameOverlay'
+import HelpModal from './components/widgets/HelpModal'
 import WidgetHost from './components/widgets/WidgetHost'
 import { useAppStore } from './store/useAppStore'
 
@@ -30,6 +31,7 @@ export default function App() {
   const autoCollapsedRef = useRef(false)
   const prevMainSizeRef = useRef<{ width: number; height: number } | null>(null)
   const firstSidebarEffectRef = useRef(true)
+  const [showHelp, setShowHelp] = useState(false)
 
   // Tự động scale các thanh công cụ, tự ẩn Sidebar khi thu nhỏ cửa sổ và căn giữa trang
   useEffect(() => {
@@ -113,6 +115,15 @@ export default function App() {
   // - Ctrl + A: chỉ chọn toàn bộ phần tử trên mặt bảng (không bôi đen chữ UI của app)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault()
+        setShowHelp((v) => !v)
+        return
+      }
+      if (e.key === 'Escape' && showHelp) {
+        setShowHelp(false)
+        return
+      }
       if (e.ctrlKey && e.key === 'Tab') {
         e.preventDefault()
         toggleMode()
@@ -136,7 +147,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggleMode])
+  }, [toggleMode, showHelp])
 
   const teach = mode === 'teach'
 
@@ -169,9 +180,18 @@ export default function App() {
           )}
           {teach && showFrame169 && <FrameOverlay />}
           {teach && <FloatingDock />}
+          <button
+            type="button"
+            onClick={() => setShowHelp(true)}
+            title="Hướng dẫn sử dụng & Phím tắt Inactive Chemist (F1)"
+            className="pointer-events-auto absolute right-3 bottom-3 z-40 flex h-8 w-8 items-center justify-center rounded-lg border border-[#3E4A44] bg-[#2D3732] text-[#C8925A] shadow-lg transition hover:border-[#C8925A] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
+          >
+            <HelpCircle size={16} />
+          </button>
         </main>
       </div>
       <WidgetHost />
+      {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
     </div>
   )
 }

@@ -551,22 +551,33 @@ app.whenReady().then(() => {
     },
   )
 
-  ipcMain.handle('backend:extract-answers', async (_ev, opts?: { useGemini?: boolean; apiKey?: string; model?: string }) => {
-    const picked = await dialog.showOpenDialog({
-      title: 'Chọn file PDF / ảnh cần bóc tách đáp án',
-      filters: [{ name: 'Đề thi / Bảng đáp án', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }],
-      properties: ['openFile'],
-    })
-    if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
-    const srcPath = picked.filePaths[0]
-    const args = ['extract-answers', '--input', srcPath]
-    if (opts?.useGemini) args.push('--use-gemini')
-    const res = await runPythonCli(args, opts?.apiKey, opts?.model)
-    return {
-      ...res,
-      fileName: path.basename(srcPath, path.extname(srcPath)),
-    }
-  })
+  ipcMain.handle(
+    'backend:extract-answers',
+    async (
+      _ev,
+      opts?: { inputPath?: string; useGemini?: boolean; solveWithAi?: boolean; apiKey?: string; model?: string },
+    ) => {
+      let srcPath = opts?.inputPath?.trim()
+      if (!srcPath) {
+        const picked = await dialog.showOpenDialog({
+          title: 'Chọn file PDF / ảnh cần bóc tách hoặc giải đáp án',
+          filters: [{ name: 'Đề thi / Bảng đáp án', extensions: ['pdf', 'png', 'jpg', 'jpeg'] }],
+          properties: ['openFile'],
+        })
+        if (picked.canceled || picked.filePaths.length === 0) return { canceled: true }
+        srcPath = picked.filePaths[0]
+      }
+      const args = ['extract-answers', '--input', srcPath]
+      if (opts?.solveWithAi) args.push('--solve-with-ai')
+      else if (opts?.useGemini) args.push('--use-gemini')
+      const res = await runPythonCli(args, opts?.apiKey, opts?.model)
+      return {
+        ...res,
+        filePath: srcPath,
+        fileName: path.basename(srcPath, path.extname(srcPath)),
+      }
+    },
+  )
 
   ipcMain.handle(
     'backend:export-answers-docx',

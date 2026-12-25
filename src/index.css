@@ -94,11 +94,14 @@
 }
 
 /* Ẩn hoàn toàn panel thuộc tính tiếng Anh bên trái (Stroke, Background, Stroke width, Opacity, Layers),
-   nút Library góc trên phải và dòng gợi ý tiếng Anh dưới thanh công cụ */
+   nút Library góc trên phải, nút Help mặc định của Excalidraw góc dưới phải và dòng gợi ý tiếng Anh */
 .chem-canvas .App-menu__left,
 .chem-canvas .sidebar-trigger,
 .chem-canvas .default-sidebar-trigger,
 .chem-canvas [aria-label='Library'],
+.chem-canvas .help-icon,
+.chem-canvas [data-testid='help-button'],
+.chem-canvas .HelpDialog,
 .chem-canvas .HintViewer {
   display: none !important;
 }

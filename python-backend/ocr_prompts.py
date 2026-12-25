@@ -99,10 +99,27 @@ QUY TẮC ESCAPE JSON BẮT BUỘC: Mọi dấu gạch chéo ngược `\` trong 
 
 ANSWER_EXTRACT_PROMPT = """Bạn là bộ bóc tách bảng đáp án đề thi THPT Việt Nam sang JSON có cấu trúc.
 Chỉ trích xuất đúng các đáp án có trong tài liệu (KHÔNG tự giải nếu tài liệu không có đáp án).
+Nếu tài liệu chỉ có đề thi mà KHÔNG có bảng đáp án, trả về 3 mảng rỗng: {"mcq": [], "true_false": [], "short_answer": []}.
 Trả về JSON thuần theo đúng schema:
 {
   "mcq": [{"question": "Câu 1", "answer": "A"}],
   "true_false": [{"question": "Câu 1", "a": "Đ", "b": "S", "c": "Đ", "d": "S"}],
   "short_answer": [{"question": "Câu 1", "answer": "12,5"}]
+}
+"""
+
+SOLVE_EXAM_ANSWERS_PROMPT = """Bạn là giáo viên Hóa học THPT & Đánh giá năng lực xuất sắc của Việt Nam.
+Hãy đọc kỹ TẤT CẢ các trang của đề thi Hóa học đính kèm, giải chính xác từng câu hỏi theo đúng dữ kiện (nguyên tử khối, điều kiện chuẩn, quy tắc làm tròn mà đề yêu cầu) và lập bảng đáp án đầy đủ cho mọi phần.
+
+Quy tắc bắt buộc:
+1. Phần I (Trắc nghiệm nhiều phương án lựa chọn): ghi đúng số câu gốc trong đề (vd: "Câu 1" .. "Câu 20") và chữ cái đáp án ("A", "B", "C", hoặc "D") vào mảng `mcq`.
+2. Phần II (Trắc nghiệm Đúng – Sai): ghi đúng số câu gốc trong đề (vd: "Câu 21", "Câu 22" hoặc "Câu 1"..) và đáp án từng ý `a`, `b`, `c`, `d` là `"Đ"` (Đúng) hoặc `"S"` (Sai) vào mảng `true_false`.
+3. Phần III (Trả lời ngắn & Câu hỏi chùm): ghi đúng số câu gốc trong đề (vd: "Câu 23" .. "Câu 30") và kết quả cuối cùng đã làm tròn đúng theo yêu cầu của đề (dùng dấu phẩy thập phân chuẩn Việt Nam nếu có, vd: "56,0", "12,5", "-941") vào mảng `short_answer`.
+4. Sắp xếp các câu theo đúng thứ tự tăng dần số câu, KHÔNG bỏ sót câu nào.
+5. Chỉ trả về duy nhất 1 object JSON hợp lệ theo đúng schema (không kèm lời giải dài hay markdown):
+{
+  "mcq": [{"question": "Câu 1", "answer": "C"}],
+  "true_false": [{"question": "Câu 21", "a": "S", "b": "Đ", "c": "Đ", "d": "S"}],
+  "short_answer": [{"question": "Câu 23", "answer": "56,0"}]
 }
 """

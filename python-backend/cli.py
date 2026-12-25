@@ -172,15 +172,22 @@ def _run_parse_ctp(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any]:
-    from pdf_splitter import extract_answers_local, extract_answers_with_gemini
+    from pdf_splitter import (
+        extract_answers_local,
+        extract_answers_with_gemini,
+        solve_exam_answers_with_gemini,
+    )
 
+    if getattr(args, "solve_with_ai", False):
+        answers = solve_exam_answers_with_gemini(args.input, cfg)
+        return {"ok": True, "answers": answers, "solvedByAi": True}
     if args.use_gemini and cfg.api_key:
         answers = extract_answers_with_gemini(args.input, cfg)
     elif Path(args.input).suffix.lower() == ".pdf":
         answers = extract_answers_local(args.input)
     else:
         raise ValueError("Cần GEMINI_API_KEY để bóc tách đáp án từ file ảnh.")
-    return {"ok": True, "answers": answers}
+    return {"ok": True, "answers": answers, "solvedByAi": False}
 
 
 def _mime_for_path(p: Path) -> str:
@@ -327,6 +334,7 @@ def main() -> None:
     p_ans = sub.add_parser("extract-answers")
     p_ans.add_argument("--input", required=True)
     p_ans.add_argument("--use-gemini", action="store_true")
+    p_ans.add_argument("--solve-with-ai", action="store_true")
 
     p_exp = sub.add_parser("export-answers-docx")
     p_exp.add_argument("--input-json", required=True)

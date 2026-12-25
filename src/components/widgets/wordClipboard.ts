@@ -101,10 +101,18 @@ declare global {
         failedPages?: string[]
       }>
       onOcrProgress?: (cb: (data: { current: number; total: number; label?: string }) => void) => () => void
-      extractAnswers?: (opts?: { useGemini?: boolean; apiKey?: string; model?: string }) => Promise<{
+      extractAnswers?: (opts?: {
+        inputPath?: string
+        useGemini?: boolean
+        solveWithAi?: boolean
+        apiKey?: string
+        model?: string
+      }) => Promise<{
         canceled?: boolean
         ok?: boolean
+        filePath?: string
         fileName?: string
+        solvedByAi?: boolean
         answers?: ExtractedAnswers
       }>
       exportAnswersDocx?: (opts: { answers: ExtractedAnswers; defaultName?: string }) => Promise<{

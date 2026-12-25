@@ -68,11 +68,18 @@ export default function Sidebar() {
   const [pageDraft, setPageDraft] = useState('')
 
   const [busy, setBusy] = useState<'pdf' | 'ocr' | 'ans' | 'export-ans' | 'export-pdf' | null>(null)
-  const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string; filePath?: string; openLabel?: string } | null>(null)
+  const [statusMsg, setStatusMsg] = useState<{
+    kind: 'ok' | 'err'
+    text: string
+    filePath?: string
+    openLabel?: string
+    solveAiTarget?: { filePath: string; fileName: string }
+  } | null>(null)
   const [answerPrompt, setAnswerPrompt] = useState<{
     answers: ExtractedAnswers
     fileName: string
     showDetails: boolean
+    solvedByAi?: boolean
   } | null>(null)
   const [answersCopied, setAnswersCopied] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
@@ -255,6 +262,12 @@ export default function Sidebar() {
         const ans = res.answers
         if (ans && (ans.mcq.length > 0 || ans.true_false.length > 0 || ans.short_answer.length > 0)) {
           setAnswerPrompt({ answers: ans, fileName: pdfTitle, showDetails: false })
+        } else if (opts.filePath) {
+          setStatusMsg((prev) => ({
+            kind: 'ok',
+            text: `${prev?.text ? `${prev.text} ` : ''}Đề chưa có bảng đáp án sẵn ở cuối file.`,
+            solveAiTarget: { filePath: opts.filePath!, fileName: pdfTitle },
+          }))
         }
       }
     } catch (pyErr) {
@@ -482,6 +495,49 @@ export default function Sidebar() {
     })
   }
 
+  const handleSolveExamWithAi = async (target: { filePath: string; fileName: string }) => {
+    if (!window.desktop?.extractAnswers) return
+    if (!geminiApiKey.trim()) {
+      setShowSettings(true)
+      setStatusMsg({ kind: 'err', text: 'Vui lòng nhập GEMINI_API_KEY trong Cài đặt (⚙) để nhờ Gemini AI tự giải đề.' })
+      return
+    }
+    setBusy('ans')
+    setStatusMsg({ kind: 'ok', text: `Gemini AI đang đọc và giải toàn bộ đề "${target.fileName}"...` })
+    try {
+      const res = await window.desktop.extractAnswers({
+        inputPath: target.filePath,
+        useGemini: true,
+        solveWithAi: true,
+        apiKey: geminiApiKey.trim(),
+        model: geminiModel,
+      })
+      if (res.canceled) return
+      if (res.answers) {
+        const total =
+          res.answers.mcq.length + res.answers.true_false.length + res.answers.short_answer.length
+        if (total > 0) {
+          setAnswerPrompt({
+            answers: res.answers,
+            fileName: res.fileName?.trim() || target.fileName,
+            showDetails: true,
+            solvedByAi: true,
+          })
+          setStatusMsg({
+            kind: 'ok',
+            text: `Gemini AI đã giải xong ${total} câu (P.I: ${res.answers.mcq.length}, P.II: ${res.answers.true_false.length}, P.III: ${res.answers.short_answer.length}).`,
+          })
+        } else {
+          setStatusMsg({ kind: 'err', text: 'Gemini AI không trích xuất được câu hỏi nào từ tài liệu này.' })
+        }
+      }
+    } catch (err) {
+      setStatusMsg({ kind: 'err', text: cleanIpcError(err) })
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const handleExtractAnswers = async () => {
     if (!window.desktop?.extractAnswers) {
       setStatusMsg({ kind: 'err', text: 'Tính năng Bóc tách đáp án yêu cầu chạy trong ứng dụng Electron Desktop.' })
@@ -504,14 +560,21 @@ export default function Sidebar() {
             answers: res.answers,
             fileName: res.fileName?.trim() || 'DeThi',
             showDetails: true,
+            solvedByAi: false,
           })
           setStatusMsg({ kind: 'ok', text: `Đã bóc tách ${total} mục đáp án.` })
         } else {
-          setStatusMsg({ kind: 'err', text: 'Không tìm thấy bảng đáp án trong tài liệu này.' })
+          setStatusMsg({
+            kind: 'err',
+            text: 'Không tìm thấy bảng đáp án sẵn trong đề này.',
+            solveAiTarget: res.filePath
+              ? { filePath: res.filePath, fileName: res.fileName?.trim() || 'DeThi' }
+              : undefined,
+          })
         }
       }
     } catch (err) {
-      setStatusMsg({ kind: 'err', text: err instanceof Error ? err.message : String(err) })
+      setStatusMsg({ kind: 'err', text: cleanIpcError(err) })
     } finally {
       setBusy(null)
     }
@@ -915,6 +978,17 @@ export default function Sidebar() {
               className="mt-1.5 inline-flex items-center gap-1 rounded bg-[#4E9A6F] px-2 py-0.5 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#41825d]"
             >
               <ExternalLink size={11} /> {statusMsg.openLabel ?? 'Mở file Word'}
+            </button>
+          )}
+          {statusMsg.solveAiTarget && (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void handleSolveExamWithAi(statusMsg.solveAiTarget!)}
+              className="mt-1.5 flex w-full items-center justify-center gap-1 rounded bg-[#B83227] px-2 py-1 text-[11px] font-medium text-[#F5F3EE] transition hover:bg-[#99261D] disabled:opacity-50"
+            >
+              {busy === 'ans' ? <Loader2 size={11} className="animate-spin" /> : <ListChecks size={11} />}
+              Nhờ Gemini AI tự giải &amp; tạo đáp án
             </button>
           )}
         </div>
@@ -1560,7 +1634,7 @@ export default function Sidebar() {
           title={
             <>
               <ListChecks size={16} className="shrink-0 text-[#C8925A]" />
-              <span>Phát hiện bảng đáp án</span>
+              <span>{answerPrompt.solvedByAi ? 'Bảng đáp án do Gemini AI giải' : 'Phát hiện bảng đáp án'}</span>
             </>
           }
         >
