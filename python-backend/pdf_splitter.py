@@ -597,47 +597,197 @@ def extract_answers_local(pdf_path: str | Path) -> dict[str, Any]:
     return {"mcq": mcq, "true_false": true_false, "short_answer": []}
 
 
-def solve_exam_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> dict[str, Any]:
-    """Dùng Gemini Vision API (có suy luận thinking_level='medium') tự giải toàn bộ các trang đề thi và tạo bảng đáp án đầy đủ Phần I/II/III."""
+_SECTION_HEADER_RE = re.compile(r"\bPHẦN\s+(III|II|I)\b", re.IGNORECASE)
+_QUESTION_NUM_RE = re.compile(r"(\d+)")
+
+
+def _detect_last_section(text: str) -> str | None:
+    """Tìm tiêu đề PHẦN (I / II / III) cuối cùng xuất hiện trên 1 trang để truyền ngữ cảnh cho đợt sau."""
+    matches = list(_SECTION_HEADER_RE.finditer(text or ""))
+    if not matches:
+        return None
+    return matches[-1].group(1).upper()
+
+
+def _question_sort_key(label: str) -> tuple[int, str]:
+    m = _QUESTION_NUM_RE.search(label or "")
+    return (int(m.group(1)) if m else 10**9, label or "")
+
+
+def _norm_question_key(label: str) -> str:
+    m = _QUESTION_NUM_RE.search(label or "")
+    return f"Câu {int(m.group(1))}" if m else (label or "").strip()
+
+
+def merge_answer_batches(batches: list[dict[str, Any]]) -> dict[str, Any]:
+    """Gộp kết quả đáp án từ nhiều đợt trang: khử trùng lặp, sắp tăng dần và ghép các ý Đúng/Sai bị cắt qua ranh giới trang."""
+    mcq_map: dict[str, str] = {}
+    tf_map: dict[str, dict[str, str]] = {}
+    sa_map: dict[str, str] = {}
+
+    for batch in batches:
+        for item in batch.get("mcq") or []:
+            if not isinstance(item, dict):
+                continue
+            q = _norm_question_key(str(item.get("question", "")))
+            ans = str(item.get("answer", "")).strip().upper()
+            if q and ans and q not in mcq_map:
+                mcq_map[q] = ans
+
+        for item in batch.get("true_false") or []:
+            if not isinstance(item, dict):
+                continue
+            q = _norm_question_key(str(item.get("question", "")))
+            if not q:
+                continue
+            entry = tf_map.setdefault(q, {"question": q})
+            for k, v in item.items():
+                kl = str(k).strip().lower()
+                if len(kl) == 1 and "a" <= kl <= "z":
+                    val = str(v or "").strip().upper()
+                    if val in ("Đ", "D", "TRUE", "T"):
+                        entry[kl] = "Đ"
+                    elif val in ("S", "FALSE", "F"):
+                        entry[kl] = "S"
+                    elif val and kl not in entry:
+                        entry[kl] = val
+
+        for item in batch.get("short_answer") or []:
+            if not isinstance(item, dict):
+                continue
+            q = _norm_question_key(str(item.get("question", "")))
+            ans = str(item.get("answer", "")).strip()
+            if q and ans and q not in sa_map:
+                sa_map[q] = ans
+
+    mcq = [{"question": q, "answer": mcq_map[q]} for q in sorted(mcq_map, key=_question_sort_key)]
+    true_false: list[dict[str, str]] = []
+    for q in sorted(tf_map, key=_question_sort_key):
+        raw_entry = tf_map[q]
+        ordered: dict[str, str] = {"question": q}
+        for k in sorted(k for k in raw_entry if k != "question"):
+            ordered[k] = raw_entry[k]
+        if len(ordered) > 1:
+            true_false.append(ordered)
+    short_answer = [{"question": q, "answer": sa_map[q]} for q in sorted(sa_map, key=_question_sort_key)]
+    return {"mcq": mcq, "true_false": true_false, "short_answer": short_answer}
+
+
+def solve_exam_answers_with_gemini(
+    input_path: str | Path,
+    cfg: BackendConfig,
+    on_progress: Any | None = None,
+) -> dict[str, Any]:
+    """
+    Dùng Gemini Vision API (thinking_level='medium') tự giải toàn bộ đề thi (không giới hạn số trang)
+    bằng cách tự động chia đợt 7 trang/lần, giữ ngữ cảnh PHẦN I/II/III, báo tiến trình trực tiếp
+    và gộp sạch toàn bộ đáp án Phần I / II / III.
+    """
     if not cfg.api_key:
         raise ValueError("Chưa cấu hình GEMINI_API_KEY trong Cài đặt (⚙) để dùng Gemini AI giải đề.")
 
+    import sys
     import pymupdf
     from google import genai
     from google.genai import types
 
     client = genai.Client(api_key=cfg.api_key)
     path = Path(input_path)
-    parts: list[Any] = [SOLVE_EXAM_ANSWERS_PROMPT]
 
-    if path.suffix.lower() == ".pdf":
-        doc = pymupdf.open(str(path))
-        try:
-            # Gửi ĐẦY ĐỦ tất cả các trang đề thi (tối đa 16 trang) ở độ nét 150 DPI để AI không bỏ sót câu nào
-            mat = pymupdf.Matrix(150 / 72.0, 150 / 72.0)
-            for idx in range(min(len(doc), 16)):
-                png = doc[idx].get_pixmap(matrix=mat, alpha=False).tobytes("png")
-                parts.append(types.Part.from_bytes(data=png, mime_type="image/png"))
-        finally:
-            doc.close()
-    else:
+    if path.suffix.lower() != ".pdf":
+        if on_progress:
+            on_progress(1, 1, "Đang giải ảnh đề thi...")
         mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
-        parts.append(types.Part.from_bytes(data=path.read_bytes(), mime_type=mime))
+        resp = call_gemini_with_retry(
+            client,
+            cfg,
+            contents=[SOLVE_EXAM_ANSWERS_PROMPT, types.Part.from_bytes(data=path.read_bytes(), mime_type=mime)],
+            gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
+            thinking_level="medium",
+        )
+        data = safe_parse_llm_json((resp.text or "{}").strip())
+        merged = merge_answer_batches([data])
+        merged["failedBatches"] = []
+        return merged
 
-    resp = call_gemini_with_retry(
-        client,
-        cfg,
-        contents=parts,
-        gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
-        thinking_level="medium",
-    )
-    raw = (resp.text or "{}").strip()
-    data = safe_parse_llm_json(raw)
-    return {
-        "mcq": data.get("mcq") or [],
-        "true_false": data.get("true_false") or [],
-        "short_answer": data.get("short_answer") or [],
-    }
+    BATCH_SIZE = 7
+    doc = pymupdf.open(str(path))
+    try:
+        total_pages = len(doc)
+        if total_pages == 0:
+            return {"mcq": [], "true_false": [], "short_answer": [], "failedBatches": []}
+
+        # Chia thành các đợt (nếu <= 8 trang thì gửi gọn trong 1 đợt duy nhất)
+        if total_pages <= 8:
+            ranges = [(0, total_pages - 1)]
+        else:
+            ranges = [
+                (start, min(start + BATCH_SIZE - 1, total_pages - 1))
+                for start in range(0, total_pages, BATCH_SIZE)
+            ]
+
+        total_batches = len(ranges)
+        mat = pymupdf.Matrix(150 / 72.0, 150 / 72.0)
+        section_names = {
+            "I": "PHẦN I (Trắc nghiệm nhiều phương án lựa chọn -> mảng `mcq`)",
+            "II": "PHẦN II (Trắc nghiệm Đúng – Sai -> mảng `true_false`)",
+            "III": "PHẦN III (Trắc nghiệm trả lời ngắn -> mảng `short_answer`)",
+        }
+
+        active_section: str | None = None
+        batch_results: list[dict[str, Any]] = []
+        failed_batches: list[str] = []
+
+        for b_idx, (start_idx, end_idx) in enumerate(ranges, start=1):
+            label = f"Đang giải trang {start_idx + 1}–{end_idx + 1} / {total_pages} (đợt {b_idx}/{total_batches})..."
+            if on_progress:
+                on_progress(b_idx, total_batches, label)
+
+            prompt_text = SOLVE_EXAM_ANSWERS_PROMPT
+            if total_batches > 1:
+                sec_hint = (
+                    f"Đầu trang {start_idx + 1} đang tiếp nối {section_names[active_section]} "
+                    f"cho đến khi gặp tiêu đề PHẦN mới."
+                    if active_section in section_names
+                    else "Phân loại câu hỏi theo đúng tiêu đề PHẦN I / II / III trên trang."
+                )
+                prompt_text += (
+                    f"\n\n[Ngữ cảnh đợt {b_idx}/{total_batches}: Trang {start_idx + 1} đến {end_idx + 1} / {total_pages}. "
+                    f"{sec_hint}]"
+                )
+
+            parts: list[Any] = [prompt_text]
+            for p_idx in range(start_idx, end_idx + 1):
+                page = doc[p_idx]
+                detected = _detect_last_section(page.get_text("text"))
+                if detected:
+                    active_section = detected
+                png = page.get_pixmap(matrix=mat, alpha=False).tobytes("png")
+                parts.append(types.Part.from_bytes(data=png, mime_type="image/png"))
+
+            try:
+                resp = call_gemini_with_retry(
+                    client,
+                    cfg,
+                    contents=parts,
+                    gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
+                    thinking_level="medium",
+                )
+                raw = (resp.text or "{}").strip()
+                batch_results.append(safe_parse_llm_json(raw))
+            except Exception as exc:
+                err_msg = f"Trang {start_idx + 1}–{end_idx + 1}: {exc}"
+                failed_batches.append(err_msg)
+                print(f"[SolveAnswers] Lỗi đợt {b_idx}/{total_batches} ({err_msg})", file=sys.stderr, flush=True)
+    finally:
+        doc.close()
+
+    if not batch_results and failed_batches:
+        raise RuntimeError(f"Không thể giải đề do lỗi kết nối Gemini: {failed_batches[0]}")
+
+    merged = merge_answer_batches(batch_results)
+    merged["failedBatches"] = failed_batches
+    return merged
 
 
 def extract_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> dict[str, Any]:

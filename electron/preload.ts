@@ -96,6 +96,11 @@ contextBridge.exposeInMainWorld('desktop', {
     ipcRenderer.on('ocr:progress', handler)
     return () => ipcRenderer.removeListener('ocr:progress', handler)
   },
+  onAnswersProgress: (cb: (data: { current: number; total: number; label?: string }) => void): (() => void) => {
+    const handler = (_ev: unknown, data: { current: number; total: number; label?: string }) => cb(data)
+    ipcRenderer.on('answers:progress', handler)
+    return () => ipcRenderer.removeListener('answers:progress', handler)
+  },
   extractAnswers: (opts?: {
     inputPath?: string
     useGemini?: boolean
@@ -108,6 +113,7 @@ contextBridge.exposeInMainWorld('desktop', {
     filePath?: string
     fileName?: string
     solvedByAi?: boolean
+    warning?: string
     answers?: ExtractedAnswers
   }> => ipcRenderer.invoke('backend:extract-answers', opts),
   exportAnswersDocx: (opts: { answers: ExtractedAnswers; defaultName?: string }): Promise<{

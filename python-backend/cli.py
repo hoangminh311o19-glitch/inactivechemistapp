@@ -179,8 +179,15 @@ def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[s
     )
 
     if getattr(args, "solve_with_ai", False):
-        answers = solve_exam_answers_with_gemini(args.input, cfg)
-        return {"ok": True, "answers": answers, "solvedByAi": True}
+        def _emit_prog(cur: int, tot: int, lbl: str) -> None:
+            _emit_line({"event": "progress", "current": cur, "total": tot, "label": lbl})
+
+        raw_res = solve_exam_answers_with_gemini(args.input, cfg, on_progress=_emit_prog)
+        failed = raw_res.pop("failedBatches", []) or []
+        out: dict[str, Any] = {"ok": True, "answers": raw_res, "solvedByAi": True}
+        if failed:
+            out["warning"] = f"Đã giải hầu hết đề thi, nhưng có {len(failed)} đợt trang lỗi mạng: {failed[0]}"
+        return out
     if args.use_gemini and cfg.api_key:
         answers = extract_answers_with_gemini(args.input, cfg)
     elif Path(args.input).suffix.lower() == ".pdf":

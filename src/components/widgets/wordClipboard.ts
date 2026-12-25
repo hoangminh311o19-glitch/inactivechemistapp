@@ -27,7 +27,7 @@ export interface ImportedBoardPage {
 
 export interface ExtractedAnswers {
   mcq: { question: string; answer: string }[]
-  true_false: { question: string; a: string; b: string; c: string; d: string }[]
+  true_false: ({ question: string } & Record<string, string>)[]
   short_answer: { question: string; answer: string }[]
 }
 
@@ -101,6 +101,7 @@ declare global {
         failedPages?: string[]
       }>
       onOcrProgress?: (cb: (data: { current: number; total: number; label?: string }) => void) => () => void
+      onAnswersProgress?: (cb: (data: { current: number; total: number; label?: string }) => void) => () => void
       extractAnswers?: (opts?: {
         inputPath?: string
         useGemini?: boolean
@@ -113,6 +114,7 @@ declare global {
         filePath?: string
         fileName?: string
         solvedByAi?: boolean
+        warning?: string
         answers?: ExtractedAnswers
       }>
       exportAnswersDocx?: (opts: { answers: ExtractedAnswers; defaultName?: string }) => Promise<{

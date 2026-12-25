@@ -554,7 +554,7 @@ app.whenReady().then(() => {
   ipcMain.handle(
     'backend:extract-answers',
     async (
-      _ev,
+      ev,
       opts?: { inputPath?: string; useGemini?: boolean; solveWithAi?: boolean; apiKey?: string; model?: string },
     ) => {
       let srcPath = opts?.inputPath?.trim()
@@ -570,7 +570,9 @@ app.whenReady().then(() => {
       const args = ['extract-answers', '--input', srcPath]
       if (opts?.solveWithAi) args.push('--solve-with-ai')
       else if (opts?.useGemini) args.push('--use-gemini')
-      const res = await runPythonCli(args, opts?.apiKey, opts?.model)
+      const res = await runPythonCli(args, opts?.apiKey, opts?.model, (prog) =>
+        ev.sender.send('answers:progress', prog),
+      )
       return {
         ...res,
         filePath: srcPath,

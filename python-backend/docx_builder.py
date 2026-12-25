@@ -1452,7 +1452,7 @@ def build_answers_docx(
             set_cell_text(tbl.cell(r_idx, c_idx), str(item.get("question", "")).strip())
             set_cell_text(tbl.cell(r_idx, c_idx + 1), str(item.get("answer", "")).strip(), bold=True)
 
-    # PHẦN II: Câu trắc nghiệm đúng sai
+    # PHẦN II: Câu trắc nghiệm đúng sai (hỗ trợ linh hoạt cả 4 ý a-d lẫn nhiều ý mở rộng a-l)
     if true_false:
         p2 = doc.add_paragraph()
         _configure_paragraph(p2, "left")
@@ -1460,18 +1460,38 @@ def build_answers_docx(
         p2.paragraph_format.space_after = Pt(4)
         _style_run(p2.add_run("PHẦN II. Câu trắc nghiệm đúng sai"), bold=True)
 
-        tbl = doc.add_table(rows=len(true_false) + 1, cols=5)
-        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        tbl.style = "Table Grid"
-        for c_idx, hdr in enumerate(("Câu", "Ý a)", "Ý b)", "Ý c)", "Ý d)")):
-            set_cell_text(tbl.cell(0, c_idx), hdr, bold=True)
-        for idx, item in enumerate(true_false):
-            r_idx = idx + 1
-            set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
-            set_cell_text(tbl.cell(r_idx, 1), str(item.get("a", "")).strip())
-            set_cell_text(tbl.cell(r_idx, 2), str(item.get("b", "")).strip())
-            set_cell_text(tbl.cell(r_idx, 3), str(item.get("c", "")).strip())
-            set_cell_text(tbl.cell(r_idx, 4), str(item.get("d", "")).strip())
+        tf_keys_set: set[str] = set()
+        for item in true_false:
+            if isinstance(item, dict):
+                for k in item.keys():
+                    kl = str(k).strip().lower()
+                    if len(kl) == 1 and "a" <= kl <= "z":
+                        tf_keys_set.add(kl)
+        tf_keys = sorted(tf_keys_set) or ["a", "b", "c", "d"]
+
+        if len(tf_keys) <= 6:
+            tbl = doc.add_table(rows=len(true_false) + 1, cols=1 + len(tf_keys))
+            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            tbl.style = "Table Grid"
+            set_cell_text(tbl.cell(0, 0), "Câu", bold=True)
+            for c_idx, k in enumerate(tf_keys, start=1):
+                set_cell_text(tbl.cell(0, c_idx), f"Ý {k})", bold=True)
+            for idx, item in enumerate(true_false):
+                r_idx = idx + 1
+                set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
+                for c_idx, k in enumerate(tf_keys, start=1):
+                    set_cell_text(tbl.cell(r_idx, c_idx), str(item.get(k, "")).strip())
+        else:
+            tbl = doc.add_table(rows=len(true_false) + 1, cols=2)
+            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            tbl.style = "Table Grid"
+            set_cell_text(tbl.cell(0, 0), "Câu", bold=True)
+            set_cell_text(tbl.cell(0, 1), "Đáp án các ý", bold=True)
+            for idx, item in enumerate(true_false):
+                r_idx = idx + 1
+                set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
+                parts = [f"{k}) {str(item.get(k, '')).strip()}" for k in tf_keys if str(item.get(k, "")).strip()]
+                set_cell_text(tbl.cell(r_idx, 1), "  |  ".join(parts), align="left")
 
     # PHẦN III: Câu trắc nghiệm trả lời ngắn
     if short_answer:

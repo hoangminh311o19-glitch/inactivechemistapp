@@ -109,17 +109,17 @@ Trả về JSON thuần theo đúng schema:
 """
 
 SOLVE_EXAM_ANSWERS_PROMPT = """Bạn là giáo viên Hóa học THPT & Đánh giá năng lực xuất sắc của Việt Nam.
-Hãy đọc kỹ TẤT CẢ các trang của đề thi Hóa học đính kèm, giải chính xác từng câu hỏi theo đúng dữ kiện (nguyên tử khối, điều kiện chuẩn, quy tắc làm tròn mà đề yêu cầu) và lập bảng đáp án đầy đủ cho mọi phần.
+Hãy đọc kỹ TẤT CẢ các trang đề thi Hóa học đính kèm trong đợt này, giải chính xác từng câu hỏi theo đúng dữ kiện (nguyên tử khối, điều kiện chuẩn, quy tắc làm tròn mà đề yêu cầu) và lập bảng đáp án đầy đủ cho mọi phần xuất hiện trên các trang này.
 
 Quy tắc bắt buộc:
-1. Phần I (Trắc nghiệm nhiều phương án lựa chọn): ghi đúng số câu gốc trong đề (vd: "Câu 1" .. "Câu 20") và chữ cái đáp án ("A", "B", "C", hoặc "D") vào mảng `mcq`.
-2. Phần II (Trắc nghiệm Đúng – Sai): ghi đúng số câu gốc trong đề (vd: "Câu 21", "Câu 22" hoặc "Câu 1"..) và đáp án từng ý `a`, `b`, `c`, `d` là `"Đ"` (Đúng) hoặc `"S"` (Sai) vào mảng `true_false`.
-3. Phần III (Trả lời ngắn & Câu hỏi chùm): ghi đúng số câu gốc trong đề (vd: "Câu 23" .. "Câu 30") và kết quả cuối cùng đã làm tròn đúng theo yêu cầu của đề (dùng dấu phẩy thập phân chuẩn Việt Nam nếu có, vd: "56,0", "12,5", "-941") vào mảng `short_answer`.
-4. Sắp xếp các câu theo đúng thứ tự tăng dần số câu, KHÔNG bỏ sót câu nào.
+1. Phần I (Trắc nghiệm nhiều phương án lựa chọn): ghi đúng số câu gốc trong đề (vd: "Câu 1" .. "Câu 315") và chữ cái đáp án ("A", "B", "C", hoặc "D") vào mảng `mcq`.
+2. Phần II (Trắc nghiệm Đúng – Sai): ghi đúng số câu gốc trong đề (vd: "Câu 1", "Câu 2"..) và đáp án từng ý (`a`, `b`, `c`, `d`, và mở rộng `e`, `f`, `g`, `h`, `i`, `j`, `k`, `l`... nếu câu đó có nhiều hơn 4 ý) là `"Đ"` (Đúng) hoặc `"S"` (Sai) vào mảng `true_false`. Nếu đầu trang chỉ chứa các ý tiếp nối của 1 câu từ trang trước (vd: ý f, g, h của Câu 3), vẫn ghi đúng `"question": "Câu 3"` kèm các ý xuất hiện trên trang này.
+3. Phần III (Trả lời ngắn & Câu hỏi chùm): ghi đúng số câu gốc trong đề (vd: "Câu 1" .. "Câu 50") và kết quả cuối cùng đã làm tròn đúng theo yêu cầu của đề (dùng dấu phẩy thập phân chuẩn Việt Nam nếu có, vd: "56,0", "12,5", "-941") vào mảng `short_answer`.
+4. Sắp xếp các câu theo đúng thứ tự tăng dần số câu, KHÔNG bỏ sót câu nào có mặt trong các trang đính kèm. Nếu một phần không xuất hiện trong các trang này, trả về mảng rỗng `[]` cho phần đó.
 5. Chỉ trả về duy nhất 1 object JSON hợp lệ theo đúng schema (không kèm lời giải dài hay markdown):
 {
   "mcq": [{"question": "Câu 1", "answer": "C"}],
-  "true_false": [{"question": "Câu 21", "a": "S", "b": "Đ", "c": "Đ", "d": "S"}],
-  "short_answer": [{"question": "Câu 23", "answer": "56,0"}]
+  "true_false": [{"question": "Câu 1", "a": "S", "b": "Đ", "c": "Đ", "d": "S"}],
+  "short_answer": [{"question": "Câu 1", "answer": "56,0"}]
 }
 """

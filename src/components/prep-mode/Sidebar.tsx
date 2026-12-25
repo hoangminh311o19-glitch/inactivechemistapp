@@ -84,7 +84,7 @@ export default function Sidebar() {
   const [answersCopied, setAnswersCopied] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
-  const [appVersion, setAppVersion] = useState('1.2.6')
+  const [appVersion, setAppVersion] = useState('1.2.7')
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const [updateState, setUpdateState] = useState<{
     state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
@@ -124,11 +124,22 @@ export default function Sidebar() {
     { filePath: string; fileName: string; isPdf: boolean; thumbnailDataURL?: string }[] | null
   >(null)
   const [ocrProgress, setOcrProgress] = useState<{ current: number; total: number; label?: string } | null>(null)
+  const [answersProgress, setAnswersProgress] = useState<{ current: number; total: number; label?: string } | null>(null)
 
   useEffect(() => {
     if (!window.desktop?.onOcrProgress) return
     return window.desktop.onOcrProgress((data) => {
       setOcrProgress(data)
+    })
+  }, [])
+
+  useEffect(() => {
+    if (!window.desktop?.onAnswersProgress) return
+    return window.desktop.onAnswersProgress((data) => {
+      setAnswersProgress(data)
+      if (data.label) {
+        setStatusMsg({ kind: 'ok', text: data.label })
+      }
     })
   }, [])
 
@@ -503,6 +514,7 @@ export default function Sidebar() {
       return
     }
     setBusy('ans')
+    setAnswersProgress(null)
     setStatusMsg({ kind: 'ok', text: `Gemini AI đang đọc và giải toàn bộ đề "${target.fileName}"...` })
     try {
       const res = await window.desktop.extractAnswers({
@@ -523,9 +535,10 @@ export default function Sidebar() {
             showDetails: true,
             solvedByAi: true,
           })
+          const warnNote = res.warning ? ` (${res.warning})` : ''
           setStatusMsg({
             kind: 'ok',
-            text: `Gemini AI đã giải xong ${total} câu (P.I: ${res.answers.mcq.length}, P.II: ${res.answers.true_false.length}, P.III: ${res.answers.short_answer.length}).`,
+            text: `Gemini AI đã giải xong ${total} câu (P.I: ${res.answers.mcq.length}, P.II: ${res.answers.true_false.length}, P.III: ${res.answers.short_answer.length}).${warnNote}`,
           })
         } else {
           setStatusMsg({ kind: 'err', text: 'Gemini AI không trích xuất được câu hỏi nào từ tài liệu này.' })
@@ -535,6 +548,7 @@ export default function Sidebar() {
       setStatusMsg({ kind: 'err', text: cleanIpcError(err) })
     } finally {
       setBusy(null)
+      setAnswersProgress(null)
     }
   }
 
@@ -602,6 +616,13 @@ export default function Sidebar() {
     }
   }
 
+  const getTfStatementKeys = (tf: Record<string, string>): string[] => {
+    const keys = Object.keys(tf)
+      .filter((k) => k.length === 1 && k >= 'a' && k <= 'z' && Boolean(tf[k]))
+      .sort()
+    return keys.length > 0 ? keys : ['a', 'b', 'c', 'd']
+  }
+
   const handleCopyAnswers = async () => {
     const answers = answerPrompt?.answers
     if (!answers) return
@@ -613,7 +634,10 @@ export default function Sidebar() {
     if (answers.true_false.length > 0) {
       lines.push('PHẦN II (Đúng/Sai):')
       for (const tf of answers.true_false) {
-        lines.push(`${tf.question}: a-${tf.a}, b-${tf.b}, c-${tf.c}, d-${tf.d}`)
+        const items = getTfStatementKeys(tf)
+          .map((k) => `${k}-${tf[k] ?? ''}`)
+          .join(', ')
+        lines.push(`${tf.question}: ${items}`)
       }
     }
     if (answers.short_answer.length > 0) {
@@ -1028,7 +1052,9 @@ export default function Sidebar() {
           className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#3E4A44] bg-transparent px-3 py-1.5 text-xs font-medium text-[#B9C0BC] transition hover:bg-[#3E4A44] hover:text-[#F5F3EE] disabled:opacity-50"
         >
           {busy === 'ans' ? <Loader2 size={14} className="animate-spin" /> : <ListChecks size={14} />}
-          Bóc tách đáp án
+          {busy === 'ans' && answersProgress
+            ? `Đang giải ${answersProgress.current}/${answersProgress.total}...`
+            : 'Bóc tách đáp án'}
         </button>
 
         {/* Hiển thị rõ phiên bản hiện tại ở chân Sidebar — bấm để mở Cài đặt & Kiểm tra cập nhật */}
@@ -1710,17 +1736,20 @@ export default function Sidebar() {
                       Phần II — Đúng / Sai ({answerPrompt.answers.true_false.length} câu)
                     </div>
                     <div className="space-y-1">
-                      {answerPrompt.answers.true_false.map((tf, i) => (
-                        <div
-                          key={i}
-                          className="flex items-center justify-between rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5"
-                        >
-                          <strong className="text-[#F5F3EE]">{tf.question}</strong>
-                          <span className="font-mono text-[#B9C0BC]">
-                            a:{tf.a} · b:{tf.b} · c:{tf.c} · d:{tf.d}
-                          </span>
-                        </div>
-                      ))}
+                      {answerPrompt.answers.true_false.map((tf, i) => {
+                        const keys = getTfStatementKeys(tf)
+                        return (
+                          <div
+                            key={i}
+                            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-1"
+                          >
+                            <strong className="shrink-0 text-[#F5F3EE]">{tf.question}</strong>
+                            <span className="font-mono text-[11px] text-[#B9C0BC]">
+                              {keys.map((k) => `${k}:${tf[k] ?? ''}`).join(' · ')}
+                            </span>
+                          </div>
+                        )
+                      })}
                     </div>
                   </div>
                 )}
