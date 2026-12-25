@@ -84,7 +84,7 @@ export default function Sidebar() {
   const [answersCopied, setAnswersCopied] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
-  const [appVersion, setAppVersion] = useState('1.2.8')
+  const [appVersion, setAppVersion] = useState('1.2.9')
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const [updateState, setUpdateState] = useState<{
     state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'

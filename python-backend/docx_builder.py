@@ -1430,90 +1430,174 @@ def build_answers_docx(
     true_false = answers.get("true_false") or []
     short_answer = answers.get("short_answer") or []
 
-    # PHẦN I: Trắc nghiệm nhiều phương án lựa chọn (xếp 4 cặp Câu/Đáp án trên mỗi hàng)
-    if mcq:
+    def _q_num(item: Any, fallback: int) -> str:
+        raw = str(item.get("question", "") if isinstance(item, dict) else "").strip()
+        m = re.search(r"\d+", raw)
+        return m.group(0) if m else str(fallback)
+
+    def _tf_keys_of(items: list[Any]) -> list[str]:
+        ks: set[str] = set()
+        for it in items:
+            if isinstance(it, dict):
+                for k in it.keys():
+                    kl = str(k).strip().lower()
+                    if len(kl) == 1 and "a" <= kl <= "z":
+                        ks.add(kl)
+        return sorted(ks)
+
+    tf_keys = _tf_keys_of(true_false) or ["a", "b", "c", "d"]
+    is_standard_18_4_6 = (
+        len(mcq) == 18
+        and len(true_false) == 4
+        and len(short_answer) == 6
+        and set(tf_keys) == {"a", "b", "c", "d"}
+    )
+
+    if is_standard_18_4_6:
+        # Form chuẩn đề thi THPT 3 phần (18 - 4 - 6, mỗi câu Đúng/Sai 4 ý a-d) dạng bảng ngang gọn đẹp
+        # PHẦN I: 4 hàng × 10 cột (2 đợt × 9 câu: 1..9 và 10..18)
         p1 = doc.add_paragraph()
         _configure_paragraph(p1, "left")
         p1.paragraph_format.space_before = Pt(8)
         p1.paragraph_format.space_after = Pt(4)
         _style_run(p1.add_run("PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn"), bold=True)
 
-        pairs_per_row = min(4, max(1, len(mcq)))
-        n_rows = (len(mcq) + pairs_per_row - 1) // pairs_per_row
-        tbl = doc.add_table(rows=n_rows + 1, cols=pairs_per_row * 2)
-        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        tbl.style = "Table Grid"
-        for c in range(pairs_per_row):
-            set_cell_text(tbl.cell(0, c * 2), "Câu", bold=True)
-            set_cell_text(tbl.cell(0, c * 2 + 1), "Đáp án", bold=True)
-        for idx, item in enumerate(mcq):
-            r_idx = (idx // pairs_per_row) + 1
-            c_idx = (idx % pairs_per_row) * 2
-            set_cell_text(tbl.cell(r_idx, c_idx), str(item.get("question", "")).strip())
-            set_cell_text(tbl.cell(r_idx, c_idx + 1), str(item.get("answer", "")).strip(), bold=True)
+        tbl1 = doc.add_table(rows=4, cols=10)
+        tbl1.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl1.style = "Table Grid"
+        for blk_idx, start in enumerate((0, 9)):
+            r_q = blk_idx * 2
+            r_a = r_q + 1
+            set_cell_text(tbl1.cell(r_q, 0), "Câu", bold=True)
+            set_cell_text(tbl1.cell(r_a, 0), "Đáp án", bold=True)
+            tbl1.cell(r_q, 0).width = Inches(1.15)
+            tbl1.cell(r_a, 0).width = Inches(1.15)
+            for offset in range(9):
+                item = mcq[start + offset]
+                col = offset + 1
+                set_cell_text(tbl1.cell(r_q, col), _q_num(item, start + offset + 1))
+                set_cell_text(tbl1.cell(r_a, col), str(item.get("answer", "")).strip())
+                tbl1.cell(r_q, col).width = Inches(0.62)
+                tbl1.cell(r_a, col).width = Inches(0.62)
 
-    # PHẦN II: Câu trắc nghiệm đúng sai (hỗ trợ linh hoạt cả 4 ý a-d lẫn nhiều ý mở rộng a-l)
-    if true_false:
+        # PHẦN II: 2 hàng × 5 cột (Câu 1..4 và chuỗi 4 ký tự Đ/S liền nhau, vd: ĐSĐĐ)
         p2 = doc.add_paragraph()
         _configure_paragraph(p2, "left")
         p2.paragraph_format.space_before = Pt(10)
         p2.paragraph_format.space_after = Pt(4)
         _style_run(p2.add_run("PHẦN II. Câu trắc nghiệm đúng sai"), bold=True)
 
-        tf_keys_set: set[str] = set()
-        for item in true_false:
-            if isinstance(item, dict):
-                for k in item.keys():
-                    kl = str(k).strip().lower()
-                    if len(kl) == 1 and "a" <= kl <= "z":
-                        tf_keys_set.add(kl)
-        tf_keys = sorted(tf_keys_set) or ["a", "b", "c", "d"]
+        tbl2 = doc.add_table(rows=2, cols=5)
+        tbl2.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl2.style = "Table Grid"
+        set_cell_text(tbl2.cell(0, 0), "Câu", bold=True)
+        set_cell_text(tbl2.cell(1, 0), "Đáp án", bold=True)
+        tbl2.cell(0, 0).width = Inches(1.4)
+        tbl2.cell(1, 0).width = Inches(1.4)
+        for idx, item in enumerate(true_false):
+            col = idx + 1
+            code = "".join(str(item.get(k, "")).strip() for k in ("a", "b", "c", "d"))
+            set_cell_text(tbl2.cell(0, col), _q_num(item, idx + 1))
+            set_cell_text(tbl2.cell(1, col), code)
+            tbl2.cell(0, col).width = Inches(1.33)
+            tbl2.cell(1, col).width = Inches(1.33)
 
-        if len(tf_keys) <= 6:
-            tbl = doc.add_table(rows=len(true_false) + 1, cols=1 + len(tf_keys))
-            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-            tbl.style = "Table Grid"
-            set_cell_text(tbl.cell(0, 0), "Câu", bold=True)
-            for c_idx, k in enumerate(tf_keys, start=1):
-                set_cell_text(tbl.cell(0, c_idx), f"Ý {k})", bold=True)
-            for idx, item in enumerate(true_false):
-                r_idx = idx + 1
-                set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
-                for c_idx, k in enumerate(tf_keys, start=1):
-                    set_cell_text(tbl.cell(r_idx, c_idx), str(item.get(k, "")).strip())
-        else:
-            tbl = doc.add_table(rows=len(true_false) + 1, cols=2)
-            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-            tbl.style = "Table Grid"
-            set_cell_text(tbl.cell(0, 0), "Câu", bold=True)
-            set_cell_text(tbl.cell(0, 1), "Đáp án các ý", bold=True)
-            for idx, item in enumerate(true_false):
-                r_idx = idx + 1
-                set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
-                parts = [f"{k}) {str(item.get(k, '')).strip()}" for k in tf_keys if str(item.get(k, "")).strip()]
-                set_cell_text(tbl.cell(r_idx, 1), "  |  ".join(parts), align="left")
-
-    # PHẦN III: Câu trắc nghiệm trả lời ngắn
-    if short_answer:
+        # PHẦN III: 2 hàng × 7 cột (Câu 1..6 và đáp án trả lời ngắn)
         p3 = doc.add_paragraph()
         _configure_paragraph(p3, "left")
         p3.paragraph_format.space_before = Pt(10)
         p3.paragraph_format.space_after = Pt(4)
         _style_run(p3.add_run("PHẦN III. Câu trắc nghiệm trả lời ngắn"), bold=True)
 
-        pairs_per_row = min(2, max(1, len(short_answer)))
-        n_rows = (len(short_answer) + pairs_per_row - 1) // pairs_per_row
-        tbl = doc.add_table(rows=n_rows + 1, cols=pairs_per_row * 2)
-        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-        tbl.style = "Table Grid"
-        for c in range(pairs_per_row):
-            set_cell_text(tbl.cell(0, c * 2), "Câu", bold=True)
-            set_cell_text(tbl.cell(0, c * 2 + 1), "Đáp án", bold=True)
+        tbl3 = doc.add_table(rows=2, cols=7)
+        tbl3.alignment = WD_TABLE_ALIGNMENT.CENTER
+        tbl3.style = "Table Grid"
+        set_cell_text(tbl3.cell(0, 0), "Câu", bold=True)
+        set_cell_text(tbl3.cell(1, 0), "Đáp án", bold=True)
+        tbl3.cell(0, 0).width = Inches(1.15)
+        tbl3.cell(1, 0).width = Inches(1.15)
         for idx, item in enumerate(short_answer):
-            r_idx = (idx // pairs_per_row) + 1
-            c_idx = (idx % pairs_per_row) * 2
-            set_cell_text(tbl.cell(r_idx, c_idx), str(item.get("question", "")).strip())
-            set_cell_text(tbl.cell(r_idx, c_idx + 1), str(item.get("answer", "")).strip(), bold=True)
+            col = idx + 1
+            set_cell_text(tbl3.cell(0, col), _q_num(item, idx + 1))
+            set_cell_text(tbl3.cell(1, col), str(item.get("answer", "")).strip())
+            tbl3.cell(0, col).width = Inches(0.93)
+            tbl3.cell(1, col).width = Inches(0.93)
+    else:
+        # PHẦN I: Trắc nghiệm nhiều phương án lựa chọn (xếp 4 cặp Câu/Đáp án trên mỗi hàng)
+        if mcq:
+            p1 = doc.add_paragraph()
+            _configure_paragraph(p1, "left")
+            p1.paragraph_format.space_before = Pt(8)
+            p1.paragraph_format.space_after = Pt(4)
+            _style_run(p1.add_run("PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn"), bold=True)
+
+            pairs_per_row = min(4, max(1, len(mcq)))
+            n_rows = (len(mcq) + pairs_per_row - 1) // pairs_per_row
+            tbl = doc.add_table(rows=n_rows + 1, cols=pairs_per_row * 2)
+            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            tbl.style = "Table Grid"
+            for c in range(pairs_per_row):
+                set_cell_text(tbl.cell(0, c * 2), "Câu", bold=True)
+                set_cell_text(tbl.cell(0, c * 2 + 1), "Đáp án", bold=True)
+            for idx, item in enumerate(mcq):
+                r_idx = (idx // pairs_per_row) + 1
+                c_idx = (idx % pairs_per_row) * 2
+                set_cell_text(tbl.cell(r_idx, c_idx), str(item.get("question", "")).strip())
+                set_cell_text(tbl.cell(r_idx, c_idx + 1), str(item.get("answer", "")).strip(), bold=True)
+
+        # PHẦN II: Câu trắc nghiệm đúng sai (hỗ trợ linh hoạt cả 4 ý a-d lẫn nhiều ý mở rộng a-l)
+        if true_false:
+            p2 = doc.add_paragraph()
+            _configure_paragraph(p2, "left")
+            p2.paragraph_format.space_before = Pt(10)
+            p2.paragraph_format.space_after = Pt(4)
+            _style_run(p2.add_run("PHẦN II. Câu trắc nghiệm đúng sai"), bold=True)
+
+            if len(tf_keys) <= 6:
+                tbl = doc.add_table(rows=len(true_false) + 1, cols=1 + len(tf_keys))
+                tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+                tbl.style = "Table Grid"
+                set_cell_text(tbl.cell(0, 0), "Câu", bold=True)
+                for c_idx, k in enumerate(tf_keys, start=1):
+                    set_cell_text(tbl.cell(0, c_idx), f"Ý {k})", bold=True)
+                for idx, item in enumerate(true_false):
+                    r_idx = idx + 1
+                    set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
+                    for c_idx, k in enumerate(tf_keys, start=1):
+                        set_cell_text(tbl.cell(r_idx, c_idx), str(item.get(k, "")).strip())
+            else:
+                tbl = doc.add_table(rows=len(true_false) + 1, cols=2)
+                tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+                tbl.style = "Table Grid"
+                set_cell_text(tbl.cell(0, 0), "Câu", bold=True)
+                set_cell_text(tbl.cell(0, 1), "Đáp án các ý", bold=True)
+                for idx, item in enumerate(true_false):
+                    r_idx = idx + 1
+                    set_cell_text(tbl.cell(r_idx, 0), str(item.get("question", "")).strip(), bold=True)
+                    parts = [f"{k}) {str(item.get(k, '')).strip()}" for k in tf_keys if str(item.get(k, "")).strip()]
+                    set_cell_text(tbl.cell(r_idx, 1), "  |  ".join(parts), align="left")
+
+        # PHẦN III: Câu trắc nghiệm trả lời ngắn
+        if short_answer:
+            p3 = doc.add_paragraph()
+            _configure_paragraph(p3, "left")
+            p3.paragraph_format.space_before = Pt(10)
+            p3.paragraph_format.space_after = Pt(4)
+            _style_run(p3.add_run("PHẦN III. Câu trắc nghiệm trả lời ngắn"), bold=True)
+
+            pairs_per_row = min(2, max(1, len(short_answer)))
+            n_rows = (len(short_answer) + pairs_per_row - 1) // pairs_per_row
+            tbl = doc.add_table(rows=n_rows + 1, cols=pairs_per_row * 2)
+            tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            tbl.style = "Table Grid"
+            for c in range(pairs_per_row):
+                set_cell_text(tbl.cell(0, c * 2), "Câu", bold=True)
+                set_cell_text(tbl.cell(0, c * 2 + 1), "Đáp án", bold=True)
+            for idx, item in enumerate(short_answer):
+                r_idx = (idx // pairs_per_row) + 1
+                c_idx = (idx % pairs_per_row) * 2
+                set_cell_text(tbl.cell(r_idx, c_idx), str(item.get("question", "")).strip())
+                set_cell_text(tbl.cell(r_idx, c_idx + 1), str(item.get("answer", "")).strip(), bold=True)
 
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
