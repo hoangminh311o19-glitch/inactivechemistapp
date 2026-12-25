@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, protocol, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -91,6 +91,10 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Gỡ menu mặc định ẩn trên Windows để Electron không chặn phím tắt Ctrl+Z / Ctrl+Y / Ctrl+R của bảng vẽ
+  if (process.platform !== 'darwin') {
+    Menu.setApplicationMenu(null)
+  }
   if (!DEV_URL) {
     protocol.handle('app', (req) => {
       const file = path.normalize(path.join(DIST, decodeURIComponent(new URL(req.url).pathname)))

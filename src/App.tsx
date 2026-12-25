@@ -1,6 +1,6 @@
 ﻿import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { ChevronRight, HelpCircle } from 'lucide-react'
-import { focusPageCenter, selectAllBoardElements } from './components/canvas/boardApi'
+import { focusPageCenter, isBoardTextEditing, redoBoard, selectAllBoardElements, undoBoard } from './components/canvas/boardApi'
 import DrawingCanvas from './components/canvas/DrawingCanvas'
 import PenGallery from './components/canvas/PenGallery'
 import Sidebar from './components/prep-mode/Sidebar'
@@ -129,7 +129,8 @@ export default function App() {
         toggleMode()
         return
       }
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const lower = e.key.toLowerCase()
         const target = e.target as HTMLElement | null
         const inInput = Boolean(
           target &&
@@ -138,15 +139,29 @@ export default function App() {
               target.tagName === 'SELECT' ||
               target.isContentEditable),
         )
-        if (inInput) return
-        if (useAppStore.getState().widget === null) {
-          e.preventDefault()
-          selectAllBoardElements()
+        if (!inInput && !showHelp && useAppStore.getState().widget === null && !isBoardTextEditing()) {
+          if (lower === 'a' && !e.shiftKey) {
+            e.preventDefault()
+            selectAllBoardElements()
+            return
+          }
+          if (lower === 'z' && !e.shiftKey) {
+            e.preventDefault()
+            e.stopPropagation()
+            undoBoard()
+            return
+          }
+          if ((lower === 'y' && !e.shiftKey) || (lower === 'z' && e.shiftKey)) {
+            e.preventDefault()
+            e.stopPropagation()
+            redoBoard()
+            return
+          }
         }
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, { capture: true })
+    return () => window.removeEventListener('keydown', onKey, { capture: true })
   }, [toggleMode, showHelp])
 
   const teach = mode === 'teach'

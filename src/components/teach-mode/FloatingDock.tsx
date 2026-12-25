@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Frame, GripVertical, Hexagon, Moon, PencilRuler, Sun, Wand2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Frame, GripVertical, Hexagon, Moon, PencilRuler, Redo2, Sun, Undo2, Wand2 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
-import { activateBoardTool } from '../canvas/boardApi'
+import { activateBoardTool, redoBoard, undoBoard } from '../canvas/boardApi'
 import ColorPaletteButton from '../widgets/ColorPaletteButton'
 import PagePatternButton from '../widgets/PagePatternButton'
 import WidgetButtons from '../widgets/WidgetButtons'
@@ -82,6 +82,13 @@ export default function FloatingDock() {
         title="Trang sau"
       >
         <ChevronRight size={18} />
+      </button>
+      <span className="mx-1 h-5 w-px bg-[#3E4A44]" />
+      <button className={btn} onClick={() => undoBoard()} title="Hoàn tác (Ctrl + Z)">
+        <Undo2 size={16} />
+      </button>
+      <button className={btn} onClick={() => redoBoard()} title="Làm lại (Ctrl + Y)">
+        <Redo2 size={16} />
       </button>
       <span className="mx-1 h-5 w-px bg-[#3E4A44]" />
       <button

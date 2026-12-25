@@ -308,6 +308,10 @@ export default function DirectInkLayer() {
 
       if (e.button !== 0) return
       e.preventDefault()
+      // Bỏ focus khỏi nút thanh công cụ (PenGallery / FloatingDock) để Ctrl+Z / Ctrl+Y luôn ăn ngay sau khi viết
+      if (document.activeElement instanceof HTMLButtonElement) {
+        document.activeElement.blur()
+      }
       resize()
       rect = canvas.getBoundingClientRect()
       vp = getViewport()

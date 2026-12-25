@@ -381,6 +381,12 @@ export function commitDirectFreedrawStroke(opts: {
   return true
 }
 
+/** Kiểm tra trên bảng Excalidraw hiện có đang nhập chữ hay không. */
+export function isBoardTextEditing(): boolean {
+  if (!api) return false
+  return Boolean(api.getAppState().editingTextElement)
+}
+
 /** Kiểm tra trên bảng Excalidraw hiện có đang chọn phần tử nào hoặc đang nhập chữ hay không. */
 export function isBoardEditingOrSelected(): boolean {
   if (!api) return false
@@ -388,6 +394,36 @@ export function isBoardEditingOrSelected(): boolean {
   if (s.editingTextElement) return true
   const sel = s.selectedElementIds ?? {}
   return Object.values(sel).some(Boolean)
+}
+
+/** Hoàn tác (Ctrl + Z) thao tác vừa làm trên bảng Excalidraw (nét bút DirectInk, tẩy, chèn ảnh/chữ, di chuyển...). */
+export function undoBoard(): boolean {
+  if (!api) return false
+  const btns = document.querySelectorAll<HTMLButtonElement>('.excalidraw .undo-redo-buttons button')
+  const undoBtn =
+    document.querySelector<HTMLButtonElement>(
+      '.excalidraw button[aria-label*="Hoàn tác"], .excalidraw button[aria-label*="Undo"], .excalidraw button[data-testid="undo-button"]',
+    ) ?? btns[0]
+  if (undoBtn && !undoBtn.disabled) {
+    undoBtn.click()
+    return true
+  }
+  return false
+}
+
+/** Làm lại (Ctrl + Y / Ctrl + Shift + Z) thao tác vừa hoàn tác trên bảng Excalidraw. */
+export function redoBoard(): boolean {
+  if (!api) return false
+  const btns = document.querySelectorAll<HTMLButtonElement>('.excalidraw .undo-redo-buttons button')
+  const redoBtn =
+    document.querySelector<HTMLButtonElement>(
+      '.excalidraw button[aria-label*="Làm lại"], .excalidraw button[aria-label*="Redo"], .excalidraw button[data-testid="redo-button"]',
+    ) ?? btns[1]
+  if (redoBtn && !redoBtn.disabled) {
+    redoBtn.click()
+    return true
+  }
+  return false
 }
 
 /**
