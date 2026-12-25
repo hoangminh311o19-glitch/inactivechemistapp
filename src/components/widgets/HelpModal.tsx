@@ -73,7 +73,7 @@ const FEATURE_GUIDES = [
 
 export default function HelpModal({ onClose }: HelpModalProps) {
   const [tab, setTab] = useState<HelpTab>('shortcuts')
-  const [version, setVersion] = useState('1.2.9')
+  const [version, setVersion] = useState('1.3.0')
 
   useEffect(() => {
     if (window.desktop?.getAppVersion) {

@@ -346,34 +346,109 @@ function ShapePaletteIcon({ kind, style, dark }: { kind: OrgShapeKind; style: Or
   )
 }
 
-/** Render 1 phần tử hình vẽ ChemDraw lên SVG canvas hữu cơ. */
+const SHAPE_LINE_PRESETS = [
+  '#111827',
+  '#ffffff',
+  '#dc2626',
+  '#ea580c',
+  '#ca8a04',
+  '#16a34a',
+  '#0891b2',
+  '#2563eb',
+  '#7c3aed',
+  '#db2777',
+  '#92400e',
+  '#64748b',
+]
+
+const SHAPE_FILL_PRESETS = [
+  '#ffffff',
+  '#111827',
+  '#fecaca',
+  '#fed7aa',
+  '#fef08a',
+  '#bbf7d0',
+  '#a5f3fc',
+  '#bfdbfe',
+  '#ddd6fe',
+  '#fbcfe8',
+  '#dc2626',
+  '#2563eb',
+]
+
+/** Render 1 phần tử hình vẽ ChemDraw lên SVG canvas hữu cơ (hỗ trợ màu nét & màu nền fill riêng). */
 function RenderOrgShape({
   s,
   stroke,
   isDark,
   isDraft,
+  isSelected,
 }: {
   s: OrgShape
   stroke: string
   isDark: boolean
   isDraft?: boolean
+  isSelected?: boolean
 }) {
   const gradId = `canvas-sh-${s.id}`
+  const lineCol = s.strokeColor || stroke
+  const customFill = s.fillColor && s.fillColor !== 'transparent' ? s.fillColor : null
   const shadowFill = isDark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)'
   const bgFill = isDark ? '#1e293b' : '#ffffff'
   const op = isDraft ? 0.78 : 1
 
+  const renderSelectionBox = () => {
+    if (!isSelected) return null
+    const lx = Math.min(s.x1, s.x2) - 5
+    const ty = Math.min(s.y1, s.y2) - 5
+    const w = Math.max(16, Math.abs(s.x2 - s.x1) + 10)
+    const h = Math.max(16, Math.abs(s.y2 - s.y1) + 10)
+    return (
+      <rect
+        x={lx}
+        y={ty}
+        width={w}
+        height={h}
+        fill="none"
+        stroke="#0284c7"
+        strokeWidth={1.2}
+        strokeDasharray="4 3"
+        pointerEvents="none"
+      />
+    )
+  }
+
   if (s.kind === 'line') {
-    return <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} opacity={op} />
+    return (
+      <g opacity={op}>
+        {renderSelectionBox()}
+        <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={lineCol} strokeWidth={ACS_LINE_WIDTH} />
+      </g>
+    )
   }
   if (s.kind === 'dashed-line') {
-    return <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray="6 4" opacity={op} />
+    return (
+      <g opacity={op}>
+        {renderSelectionBox()}
+        <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={lineCol} strokeWidth={ACS_LINE_WIDTH} strokeDasharray="6 4" />
+      </g>
+    )
   }
   if (s.kind === 'bold-line') {
-    return <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={stroke} strokeWidth={ACS_BOLD_WIDTH} strokeLinecap="butt" opacity={op} />
+    return (
+      <g opacity={op}>
+        {renderSelectionBox()}
+        <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={lineCol} strokeWidth={ACS_BOLD_WIDTH} strokeLinecap="butt" />
+      </g>
+    )
   }
   if (s.kind === 'wavy-line') {
-    return <path d={computeWavyLinePath(s.x1, s.y1, s.x2, s.y2)} fill="none" stroke={stroke} strokeWidth={ACS_LINE_WIDTH} opacity={op} />
+    return (
+      <g opacity={op}>
+        {renderSelectionBox()}
+        <path d={computeWavyLinePath(s.x1, s.y1, s.x2, s.y2)} fill="none" stroke={lineCol} strokeWidth={ACS_LINE_WIDTH} />
+      </g>
+    )
   }
   if (s.kind === 'arc-270' || s.kind === 'arc-180' || s.kind === 'arc-120' || s.kind === 'arc-90') {
     const deg = (s.kind === 'arc-270' ? 270 : s.kind === 'arc-180' ? 180 : s.kind === 'arc-120' ? 120 : 90) as
@@ -383,19 +458,28 @@ function RenderOrgShape({
       | 90
     const arc = computeArcPath(s.x1, s.y1, s.x2, s.y2, deg)
     return (
-      <path
-        d={arc.d}
-        fill="none"
-        stroke={stroke}
-        strokeWidth={ACS_LINE_WIDTH}
-        strokeDasharray={s.style === 'dashed' ? '3.5 3' : undefined}
-        opacity={op}
-      />
+      <g opacity={op}>
+        {renderSelectionBox()}
+        <path
+          d={arc.d}
+          fill="none"
+          stroke={lineCol}
+          strokeWidth={ACS_LINE_WIDTH}
+          strokeDasharray={s.style === 'dashed' ? '3.5 3' : undefined}
+        />
+      </g>
     )
   }
 
+  const shadeBase = customFill || lineCol
   const fill =
-    s.style === 'filled' ? stroke : s.style === 'shaded' ? `url(#${gradId})` : s.style === 'shadow' ? bgFill : 'none'
+    s.style === 'filled'
+      ? customFill || lineCol
+      : s.style === 'shaded'
+        ? `url(#${gradId})`
+        : s.style === 'shadow'
+          ? customFill || bgFill
+          : customFill || 'none'
   const dash = s.style === 'dashed' ? '4 3.5' : undefined
 
   if (s.kind === 'circle') {
@@ -408,13 +492,16 @@ function RenderOrgShape({
           <defs>
             <radialGradient id={gradId} cx="35%" cy="30%" r="70%">
               <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="45%" stopColor={isDark ? '#94a3b8' : '#555555'} />
-              <stop offset="100%" stopColor={stroke} />
+              <stop offset="52%" stopColor={shadeBase} stopOpacity={0.82} />
+              <stop offset="100%" stopColor={shadeBase} />
             </radialGradient>
           </defs>
         )}
         {s.style === 'shadow' && <circle cx={cx + 4} cy={cy + 4} r={r} fill={shadowFill} stroke="none" />}
-        <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+        <circle cx={cx} cy={cy} r={r} fill={fill} stroke={lineCol} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+        {isSelected && (
+          <circle cx={cx} cy={cy} r={r + 4} fill="none" stroke="#0284c7" strokeWidth={1.2} strokeDasharray="4 3" pointerEvents="none" />
+        )}
       </g>
     )
   }
@@ -433,13 +520,14 @@ function RenderOrgShape({
           <defs>
             <radialGradient id={gradId} cx="35%" cy="30%" r="70%">
               <stop offset="0%" stopColor="#ffffff" />
-              <stop offset="45%" stopColor={isDark ? '#94a3b8' : '#555555'} />
-              <stop offset="100%" stopColor={stroke} />
+              <stop offset="52%" stopColor={shadeBase} stopOpacity={0.82} />
+              <stop offset="100%" stopColor={shadeBase} />
             </radialGradient>
           </defs>
         )}
         {s.style === 'shadow' && <ellipse cx={cx + 4} cy={cy + 4} rx={w / 2} ry={h / 2} fill={shadowFill} stroke="none" />}
-        <ellipse cx={cx} cy={cy} rx={w / 2} ry={h / 2} fill={fill} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+        <ellipse cx={cx} cy={cy} rx={w / 2} ry={h / 2} fill={fill} stroke={lineCol} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+        {renderSelectionBox()}
       </g>
     )
   }
@@ -451,13 +539,14 @@ function RenderOrgShape({
         <defs>
           <radialGradient id={gradId} cx="35%" cy="30%" r="70%">
             <stop offset="0%" stopColor="#ffffff" />
-            <stop offset="45%" stopColor={isDark ? '#94a3b8' : '#555555'} />
-            <stop offset="100%" stopColor={stroke} />
+            <stop offset="52%" stopColor={shadeBase} stopOpacity={0.82} />
+            <stop offset="100%" stopColor={shadeBase} />
           </radialGradient>
         </defs>
       )}
       {s.style === 'shadow' && <rect x={lx + 4} y={ty + 4} width={w} height={h} rx={rx} fill={shadowFill} stroke="none" />}
-      <rect x={lx} y={ty} width={w} height={h} rx={rx} fill={fill} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+      <rect x={lx} y={ty} width={w} height={h} rx={rx} fill={fill} stroke={lineCol} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+      {renderSelectionBox()}
     </g>
   )
 }
@@ -599,6 +688,9 @@ export default function OrganicCanvasOverlay() {
     kind: 'circle',
     style: 'hollow',
   })
+  const [shapeStrokeColor, setShapeStrokeColor] = useState<string>('')
+  const [shapeFillColor, setShapeFillColor] = useState<string>('transparent')
+  const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null)
   const dragMove = useRef<{ ids: Set<string>; lastX: number; lastY: number } | null>(null)
   const dragMoveShape = useRef<{ id: string; lastX: number; lastY: number } | null>(null)
   const dragChargeRef = useRef<{ atomId: string } | null>(null)
@@ -1218,6 +1310,7 @@ export default function OrganicCanvasOverlay() {
       }
       const hitShape = [...(graph.shapes ?? [])].reverse().find((sh) => hitTestOrgShape(sh, x, y, 10))
       if (hitShape) {
+        if (selectedShapeId === hitShape.id) setSelectedShapeId(null)
         commit({ ...graph, shapes: (graph.shapes ?? []).filter((sh) => sh.id !== hitShape.id) })
       }
       return
@@ -1292,6 +1385,7 @@ export default function OrganicCanvasOverlay() {
 
     if (tool.kind === 'shape') {
       if (showShapePalette) setShowShapePalette(false)
+      setSelectedShapeId(null)
       setDragShape({
         id: Math.random().toString(36).slice(2, 9),
         kind: tool.shapeKind,
@@ -1300,6 +1394,8 @@ export default function OrganicCanvasOverlay() {
         y1: Math.round(y),
         x2: Math.round(x),
         y2: Math.round(y),
+        strokeColor: shapeStrokeColor || undefined,
+        fillColor: shapeFillColor !== 'transparent' ? shapeFillColor : undefined,
       })
       e.currentTarget.setPointerCapture(e.pointerId)
       return
@@ -1357,12 +1453,17 @@ export default function OrganicCanvasOverlay() {
       } else {
         const hitShape = [...(graph.shapes ?? [])].reverse().find((sh) => hitTestOrgShape(sh, x, y, 10))
         if (hitShape) {
+          setSelectedIds(new Set())
+          setSelectedShapeId(hitShape.id)
+          setShapeStrokeColor(hitShape.strokeColor ?? '')
+          setShapeFillColor(hitShape.fillColor ?? 'transparent')
           setHistory((h) => [...h.slice(-29), graph])
           setFuture([])
           dragMoveShape.current = { id: hitShape.id, lastX: x, lastY: y }
           e.currentTarget.setPointerCapture(e.pointerId)
           return
         }
+        setSelectedShapeId(null)
         if (!e.shiftKey) setSelectedIds(new Set())
         setMarquee({ x1: x, y1: y, x2: x, y2: y })
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -1880,7 +1981,14 @@ export default function OrganicCanvasOverlay() {
       >
         {/* Hình vẽ ChemDraw (Hình tròn, Elip, Chữ nhật 3D/bóng đổ, Đường sóng/đậm, Cung tròn 90°–270°) */}
         {[...(graph.shapes ?? []), ...(dragShape ? [dragShape] : [])].map((sh) => (
-          <RenderOrgShape key={sh.id} s={sh} stroke={stroke} isDark={isDark} isDraft={sh === dragShape} />
+          <RenderOrgShape
+            key={sh.id}
+            s={sh}
+            stroke={stroke}
+            isDark={isDark}
+            isDraft={sh === dragShape}
+            isSelected={sh.id === selectedShapeId}
+          />
         ))}
 
         {/* Các liên kết (chuẩn ACS Document 1996) */}
@@ -2602,6 +2710,89 @@ export default function OrganicCanvasOverlay() {
             <input value={arrowBelow} onChange={(e) => setArrowBelow(e.target.value)} placeholder="Dưới..." className="w-16 rounded border border-indigo-400 bg-white px-1.5 py-0.5 text-[11px] text-slate-900 outline-none" />
           </>
         )}
+        {(tool.kind === 'shape' || selectedShapeId) && (
+          <>
+            <span className={sepV} />
+            <div className="flex items-center gap-1.5 text-[11px]">
+              <label className="flex cursor-pointer items-center gap-1" title="Màu viền / nét vẽ (Line)">
+                <span className="opacity-75">Nét</span>
+                <input
+                  type="color"
+                  value={shapeStrokeColor || stroke}
+                  onChange={(e) => {
+                    const col = e.target.value
+                    setShapeStrokeColor(col)
+                    if (selectedShapeId) {
+                      commit({
+                        ...graph,
+                        shapes: (graph.shapes ?? []).map((sh) =>
+                          sh.id === selectedShapeId ? { ...sh, strokeColor: col } : sh,
+                        ),
+                      })
+                    }
+                  }}
+                  className="h-5 w-5 cursor-pointer rounded border border-slate-400/60 bg-transparent p-0"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center gap-1" title="Màu nền tô bên trong (Fill)">
+                <span className="opacity-75">Nền</span>
+                <button
+                  type="button"
+                  title="Không tô nền (trong suốt / mặc định)"
+                  onClick={() => {
+                    setShapeFillColor('transparent')
+                    if (selectedShapeId) {
+                      commit({
+                        ...graph,
+                        shapes: (graph.shapes ?? []).map((sh) =>
+                          sh.id === selectedShapeId ? { ...sh, fillColor: undefined } : sh,
+                        ),
+                      })
+                    }
+                  }}
+                  className={`flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold ${
+                    shapeFillColor === 'transparent'
+                      ? 'border-indigo-500 bg-indigo-600/20 text-indigo-400'
+                      : 'border-slate-400/60 opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  ∅
+                </button>
+                <input
+                  type="color"
+                  value={shapeFillColor === 'transparent' ? '#fef08a' : shapeFillColor}
+                  onChange={(e) => {
+                    const col = e.target.value
+                    setShapeFillColor(col)
+                    if (selectedShapeId) {
+                      commit({
+                        ...graph,
+                        shapes: (graph.shapes ?? []).map((sh) =>
+                          sh.id === selectedShapeId ? { ...sh, fillColor: col } : sh,
+                        ),
+                      })
+                    }
+                  }}
+                  className="h-5 w-5 cursor-pointer rounded border border-slate-400/60 bg-transparent p-0"
+                />
+              </label>
+              {selectedShapeId && (
+                <button
+                  type="button"
+                  title="Xóa hình đang chọn"
+                  onClick={() => {
+                    const sid = selectedShapeId
+                    setSelectedShapeId(null)
+                    commit({ ...graph, shapes: (graph.shapes ?? []).filter((sh) => sh.id !== sid) })
+                  }}
+                  className="rounded border border-red-400/60 px-1.5 py-0.5 text-[10px] text-red-500 hover:bg-red-500/15"
+                >
+                  Xóa hình
+                </button>
+              )}
+            </div>
+          </>
+        )}
 
         <span className={sepV} />
 
@@ -2863,8 +3054,132 @@ export default function OrganicCanvasOverlay() {
               )
             })}
           </div>
+          <div className="mt-2 space-y-1.5 border-t border-slate-500/25 pt-1.5">
+            {/* Chọn màu nét (Line) riêng */}
+            <div className="flex items-center gap-1.5">
+              <span className="w-14 shrink-0 text-[10px] font-semibold opacity-80">Màu nét:</span>
+              <div className="flex flex-wrap items-center gap-1">
+                {SHAPE_LINE_PRESETS.map((c) => {
+                  const isAct = (shapeStrokeColor || stroke).toLowerCase() === c.toLowerCase()
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      title={`Màu nét ${c}`}
+                      onClick={() => {
+                        setShapeStrokeColor(c)
+                        if (selectedShapeId) {
+                          commit({
+                            ...graph,
+                            shapes: (graph.shapes ?? []).map((sh) =>
+                              sh.id === selectedShapeId ? { ...sh, strokeColor: c } : sh,
+                            ),
+                          })
+                        }
+                      }}
+                      className={`h-4 w-4 rounded-full border transition ${
+                        isAct ? 'scale-110 ring-2 ring-indigo-500' : 'border-slate-400/70 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  )
+                })}
+                <input
+                  type="color"
+                  title="Chọn màu nét tự do"
+                  value={shapeStrokeColor || stroke}
+                  onChange={(e) => {
+                    const c = e.target.value
+                    setShapeStrokeColor(c)
+                    if (selectedShapeId) {
+                      commit({
+                        ...graph,
+                        shapes: (graph.shapes ?? []).map((sh) =>
+                          sh.id === selectedShapeId ? { ...sh, strokeColor: c } : sh,
+                        ),
+                      })
+                    }
+                  }}
+                  className="h-4 w-5 cursor-pointer rounded border border-slate-400/70 bg-transparent p-0"
+                />
+              </div>
+            </div>
+
+            {/* Chọn màu nền (Fill) riêng */}
+            <div className="flex items-center gap-1.5">
+              <span className="w-14 shrink-0 text-[10px] font-semibold opacity-80">Màu nền:</span>
+              <div className="flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  title="Không tô nền (trong suốt / mặc định theo kiểu hình)"
+                  onClick={() => {
+                    setShapeFillColor('transparent')
+                    if (selectedShapeId) {
+                      commit({
+                        ...graph,
+                        shapes: (graph.shapes ?? []).map((sh) =>
+                          sh.id === selectedShapeId ? { ...sh, fillColor: undefined } : sh,
+                        ),
+                      })
+                    }
+                  }}
+                  className={`flex h-4 w-4 items-center justify-center rounded-full border text-[9px] font-bold transition ${
+                    shapeFillColor === 'transparent'
+                      ? 'scale-110 border-indigo-500 bg-indigo-500/20 text-indigo-400 ring-2 ring-indigo-500'
+                      : 'border-slate-400/70 opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  ∅
+                </button>
+                {SHAPE_FILL_PRESETS.map((c) => {
+                  const isAct = shapeFillColor.toLowerCase() === c.toLowerCase()
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      title={`Màu nền ${c}`}
+                      onClick={() => {
+                        setShapeFillColor(c)
+                        if (selectedShapeId) {
+                          commit({
+                            ...graph,
+                            shapes: (graph.shapes ?? []).map((sh) =>
+                              sh.id === selectedShapeId ? { ...sh, fillColor: c } : sh,
+                            ),
+                          })
+                        }
+                      }}
+                      className={`h-4 w-4 rounded-full border transition ${
+                        isAct ? 'scale-110 ring-2 ring-indigo-500' : 'border-slate-400/70 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  )
+                })}
+                <input
+                  type="color"
+                  title="Chọn màu nền tự do"
+                  value={shapeFillColor === 'transparent' ? '#fef08a' : shapeFillColor}
+                  onChange={(e) => {
+                    const c = e.target.value
+                    setShapeFillColor(c)
+                    if (selectedShapeId) {
+                      commit({
+                        ...graph,
+                        shapes: (graph.shapes ?? []).map((sh) =>
+                          sh.id === selectedShapeId ? { ...sh, fillColor: c } : sh,
+                        ),
+                      })
+                    }
+                  }}
+                  className="h-4 w-5 cursor-pointer rounded border border-slate-400/70 bg-transparent p-0"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="mt-1.5 text-[10px] opacity-70">
-            Click để đặt nhanh · Kéo chuột để chỉnh kích thước · Giữ <strong>Shift</strong> với đường thẳng để bắt góc · Dùng <strong>Di chuyển</strong> hoặc <strong>Tẩy</strong> để chỉnh/xóa
+            Click để đặt nhanh · Kéo chuột để chỉnh kích thước · Dùng <strong>Di chuyển (V)</strong> click vào hình để đổi màu Nét / Nền lại bất cứ lúc nào
           </div>
         </div>
       )}

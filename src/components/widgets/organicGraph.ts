@@ -88,6 +88,10 @@ export interface OrgShape {
   y1: number
   x2: number
   y2: number
+  /** Màu viền / nét vẽ (mặc định dùng màu mực bảng) */
+  strokeColor?: string
+  /** Màu nền fill ('transparent' hoặc mã hex, áp dụng cho hình khối) */
+  fillColor?: string
 }
 
 export interface OrgGraph {
@@ -1928,31 +1932,33 @@ export function hitTestOrgShape(s: OrgShape, x: number, y: number, tol = 10): bo
   return x >= minX - tol && x <= maxX + tol && y >= minY - tol && y <= maxY + tol
 }
 
-/** Xuất mã SVG cho 1 hình vẽ ChemDraw (dùng trong exportOrganicSvg). */
+/** Xuất mã SVG cho 1 hình vẽ ChemDraw (hỗ trợ màu viền `strokeColor` và màu nền `fillColor` riêng biệt). */
 function renderOrgShapeSvg(s: OrgShape, color: string, isDark?: boolean): { defs?: string; body: string } {
   const gradId = `org-sh-${s.id}`
+  const lineCol = s.strokeColor || color
+  const customFill = s.fillColor && s.fillColor !== 'transparent' ? s.fillColor : null
   const shadowFill = isDark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)'
   const bgFill = isDark ? '#1e293b' : '#ffffff'
 
   if (s.kind === 'line') {
     return {
-      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"/>`,
+      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${lineCol}" stroke-width="${ACS_LINE_WIDTH}"/>`,
     }
   }
   if (s.kind === 'dashed-line') {
     return {
-      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}" stroke-dasharray="6 4"/>`,
+      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${lineCol}" stroke-width="${ACS_LINE_WIDTH}" stroke-dasharray="6 4"/>`,
     }
   }
   if (s.kind === 'bold-line') {
     return {
-      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${color}" stroke-width="${ACS_BOLD_WIDTH}" stroke-linecap="butt"/>`,
+      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${lineCol}" stroke-width="${ACS_BOLD_WIDTH}" stroke-linecap="butt"/>`,
     }
   }
   if (s.kind === 'wavy-line') {
     const d = computeWavyLinePath(s.x1, s.y1, s.x2, s.y2)
     return {
-      body: `<path d="${d}" fill="none" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"/>`,
+      body: `<path d="${d}" fill="none" stroke="${lineCol}" stroke-width="${ACS_LINE_WIDTH}"/>`,
     }
   }
   if (s.kind === 'arc-270' || s.kind === 'arc-180' || s.kind === 'arc-120' || s.kind === 'arc-90') {
@@ -1964,22 +1970,23 @@ function renderOrgShapeSvg(s: OrgShape, color: string, isDark?: boolean): { defs
     const arc = computeArcPath(s.x1, s.y1, s.x2, s.y2, deg)
     const da = s.style === 'dashed' ? ' stroke-dasharray="3.5 3"' : ''
     return {
-      body: `<path d="${arc.d}" fill="none" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${da}/>`,
+      body: `<path d="${arc.d}" fill="none" stroke="${lineCol}" stroke-width="${ACS_LINE_WIDTH}"${da}/>`,
     }
   }
 
+  const shadeBase = customFill || lineCol
   const defs =
     s.style === 'shaded'
-      ? `<radialGradient id="${gradId}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#ffffff"/><stop offset="45%" stop-color="${isDark ? '#94a3b8' : '#555555'}"/><stop offset="100%" stop-color="${color}"/></radialGradient>`
+      ? `<radialGradient id="${gradId}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#ffffff"/><stop offset="52%" stop-color="${shadeBase}" stop-opacity="0.82"/><stop offset="100%" stop-color="${shadeBase}"/></radialGradient>`
       : undefined
   const fillAttr =
     s.style === 'filled'
-      ? color
+      ? customFill || lineCol
       : s.style === 'shaded'
         ? `url(#${gradId})`
         : s.style === 'shadow'
-          ? bgFill
-          : 'none'
+          ? customFill || bgFill
+          : customFill || 'none'
   const dashAttr = s.style === 'dashed' ? ' stroke-dasharray="4 3.5"' : ''
 
   if (s.kind === 'circle') {
@@ -1992,7 +1999,7 @@ function renderOrgShapeSvg(s: OrgShape, color: string, isDark?: boolean): { defs
         : ''
     return {
       defs,
-      body: `${shadow}<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${fillAttr}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
+      body: `${shadow}<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${fillAttr}" stroke="${lineCol}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
     }
   }
 
@@ -2012,7 +2019,7 @@ function renderOrgShapeSvg(s: OrgShape, color: string, isDark?: boolean): { defs
         : ''
     return {
       defs,
-      body: `${shadow}<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="${fillAttr}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
+      body: `${shadow}<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="${fillAttr}" stroke="${lineCol}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
     }
   }
 
@@ -2023,7 +2030,7 @@ function renderOrgShapeSvg(s: OrgShape, color: string, isDark?: boolean): { defs
       : ''
   return {
     defs,
-    body: `${shadow}<rect x="${lx.toFixed(1)}" y="${ty.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"${rxAttr} fill="${fillAttr}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
+    body: `${shadow}<rect x="${lx.toFixed(1)}" y="${ty.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"${rxAttr} fill="${fillAttr}" stroke="${lineCol}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
   }
 }
 
