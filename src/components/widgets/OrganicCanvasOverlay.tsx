@@ -49,6 +49,7 @@ import {
 } from './organicReShiki'
 import { copyGraphForWord, pasteGraphFromSystemClipboard } from './wordClipboard'
 import {
+  ACS_BOLD_WIDTH,
   ACS_FONT_FAMILY,
   ACS_FONT_SIZE,
   ACS_LINE_WIDTH,
@@ -62,8 +63,10 @@ import {
   attachRingToAtom,
   BOND_LEN,
   buildFormulaTspans,
+  computeArcPath,
   computeBondGeometry,
   computeCurvedArrowGeometry,
+  computeWavyLinePath,
   computeZigzagChain,
   deleteAtom,
   deleteAtoms,
@@ -78,6 +81,7 @@ import {
   findValenceErrors,
   fuseRingOnBond,
   getConnectedComponent,
+  hitTestOrgShape,
   layoutAtomLabel,
   layoutAtomLocant,
   layoutAtomMarks,
@@ -95,6 +99,9 @@ import {
   type OrgGraph,
   type OrgReactionArrow,
   type OrgRenderOptions,
+  type OrgShape,
+  type OrgShapeKind,
+  type OrgShapeStyle,
 } from './organicGraph'
 
 type Tool =
@@ -109,6 +116,7 @@ type Tool =
   | { kind: 'plus' }
   | { kind: 'reaction'; arrowKind: 'forward' | 'equilibrium' | 'resonance' }
   | { kind: 'curved'; electrons: 2 | 1 }
+  | { kind: 'shape'; shapeKind: OrgShapeKind; shapeStyle: OrgShapeStyle }
   | { kind: 'scissors' }
   | { kind: 'move' }
   | { kind: 'erase' }
@@ -203,6 +211,256 @@ const ATOM_TOOL_HOTKEY: Record<string, string> = {
 }
 
 const EMPTY_SAVED: SavedOrganicItem[] = []
+
+/** 32 phần tử hình vẽ chuẩn ChemDraw (4 hàng × 8 cột): Hình tròn/Elip/Bo góc/Chữ nhật (5 kiểu), 4 đường thẳng/sóng/đậm, 8 cung tròn 270°/180°/120°/90°. */
+const CHEMDRAW_SHAPE_ITEMS: { kind: OrgShapeKind; style: OrgShapeStyle; label: string }[] = [
+  // Hàng 1: Hình tròn (5 kiểu) + Đường thẳng liền + Cung 270° (liền / đứt)
+  { kind: 'circle', style: 'hollow', label: 'Hình tròn (nét liền)' },
+  { kind: 'circle', style: 'dashed', label: 'Hình tròn (nét đứt)' },
+  { kind: 'circle', style: 'shaded', label: 'Hình cầu 3D (đổ bóng khối)' },
+  { kind: 'circle', style: 'filled', label: 'Hình tròn tô đặc' },
+  { kind: 'circle', style: 'shadow', label: 'Hình tròn có bóng đổ' },
+  { kind: 'line', style: 'hollow', label: 'Đoạn thẳng nét liền (giữ Shift bắt góc)' },
+  { kind: 'arc-270', style: 'hollow', label: 'Cung tròn 270° nét liền' },
+  { kind: 'arc-270', style: 'dashed', label: 'Cung tròn 270° nét đứt' },
+  // Hàng 2: Elip (5 kiểu) + Đường thẳng đứt + Cung 180° (liền / đứt)
+  { kind: 'oval', style: 'hollow', label: 'Hình elip (nét liền)' },
+  { kind: 'oval', style: 'dashed', label: 'Hình elip (nét đứt)' },
+  { kind: 'oval', style: 'shaded', label: 'Hình elip 3D (đổ bóng khối)' },
+  { kind: 'oval', style: 'filled', label: 'Hình elip tô đặc' },
+  { kind: 'oval', style: 'shadow', label: 'Hình elip có bóng đổ' },
+  { kind: 'dashed-line', style: 'dashed', label: 'Đoạn thẳng nét đứt (giữ Shift bắt góc)' },
+  { kind: 'arc-180', style: 'hollow', label: 'Cung tròn 180° nét liền' },
+  { kind: 'arc-180', style: 'dashed', label: 'Cung tròn 180° nét đứt' },
+  // Hàng 3: Chữ nhật bo góc (5 kiểu) + Đường lượn sóng + Cung 120° (liền / đứt)
+  { kind: 'rounded-rect', style: 'hollow', label: 'Chữ nhật bo góc (nét liền)' },
+  { kind: 'rounded-rect', style: 'dashed', label: 'Chữ nhật bo góc (nét đứt)' },
+  { kind: 'rounded-rect', style: 'shaded', label: 'Chữ nhật bo góc 3D' },
+  { kind: 'rounded-rect', style: 'filled', label: 'Chữ nhật bo góc tô đặc' },
+  { kind: 'rounded-rect', style: 'shadow', label: 'Chữ nhật bo góc có bóng đổ' },
+  { kind: 'wavy-line', style: 'hollow', label: 'Đường lượn sóng (Wavy line)' },
+  { kind: 'arc-120', style: 'hollow', label: 'Cung tròn 120° nét liền' },
+  { kind: 'arc-120', style: 'dashed', label: 'Cung tròn 120° nét đứt' },
+  // Hàng 4: Hình chữ nhật (5 kiểu) + Đường thẳng đậm + Cung 90° (liền / đứt)
+  { kind: 'rect', style: 'hollow', label: 'Hình chữ nhật (nét liền)' },
+  { kind: 'rect', style: 'dashed', label: 'Hình chữ nhật (nét đứt)' },
+  { kind: 'rect', style: 'shaded', label: 'Hình chữ nhật 3D' },
+  { kind: 'rect', style: 'filled', label: 'Hình chữ nhật tô đặc' },
+  { kind: 'rect', style: 'shadow', label: 'Hình chữ nhật có bóng đổ' },
+  { kind: 'bold-line', style: 'filled', label: 'Đoạn thẳng nét đậm' },
+  { kind: 'arc-90', style: 'hollow', label: 'Cung tròn 90° nét liền' },
+  { kind: 'arc-90', style: 'dashed', label: 'Cung tròn 90° nét đứt' },
+]
+
+/** Icon thu nhỏ 28×24px mô phỏng chính xác 32 nút Drawing Elements của ChemDraw. */
+function ShapePaletteIcon({ kind, style, dark }: { kind: OrgShapeKind; style: OrgShapeStyle; dark?: boolean }) {
+  const stroke = dark ? '#e2e8f0' : '#111827'
+  const bg = dark ? '#1e293b' : '#f8fafc'
+  const shadow = dark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)'
+  const gid = `ic-${kind}-${style}-${dark ? 'd' : 'l'}`
+  const dash = style === 'dashed' ? '2.2 1.8' : undefined
+  const fill =
+    style === 'filled' ? stroke : style === 'shaded' ? `url(#${gid})` : style === 'shadow' ? bg : 'none'
+
+  if (kind === 'line') {
+    return (
+      <svg width="26" height="22" viewBox="0 0 26 22" className="block">
+        <line x1="5" y1="4" x2="21" y2="18" stroke={stroke} strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  if (kind === 'dashed-line') {
+    return (
+      <svg width="26" height="22" viewBox="0 0 26 22" className="block">
+        <line x1="5" y1="4" x2="21" y2="18" stroke={stroke} strokeWidth="1.6" strokeDasharray="3.5 2.5" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  if (kind === 'bold-line') {
+    return (
+      <svg width="26" height="22" viewBox="0 0 26 22" className="block">
+        <line x1="5" y1="4" x2="21" y2="18" stroke={stroke} strokeWidth="3.8" strokeLinecap="butt" />
+      </svg>
+    )
+  }
+  if (kind === 'wavy-line') {
+    return (
+      <svg width="26" height="22" viewBox="0 0 26 22" className="block">
+        <path d={computeWavyLinePath(5, 4, 21, 18, 2.5, 4.2)} fill="none" stroke={stroke} strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    )
+  }
+  if (kind === 'arc-270' || kind === 'arc-180' || kind === 'arc-120' || kind === 'arc-90') {
+    const deg = (kind === 'arc-270' ? 270 : kind === 'arc-180' ? 180 : kind === 'arc-120' ? 120 : 90) as
+      | 270
+      | 180
+      | 120
+      | 90
+    const arc = computeArcPath(5, 11, 21, 11, deg)
+    return (
+      <svg width="26" height="22" viewBox="0 0 26 22" className="block">
+        <path d={arc.d} fill="none" stroke={stroke} strokeWidth="1.5" strokeDasharray={dash} strokeLinecap="round" />
+        <text x="13" y="20.5" textAnchor="middle" fontSize="7.5" fontWeight="700" fill={stroke} fontFamily="sans-serif">
+          {deg}
+        </text>
+      </svg>
+    )
+  }
+
+  return (
+    <svg width="26" height="22" viewBox="0 0 26 22" className="block">
+      {style === 'shaded' && (
+        <defs>
+          <radialGradient id={gid} cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="50%" stopColor={dark ? '#94a3b8' : '#555555'} />
+            <stop offset="100%" stopColor={stroke} />
+          </radialGradient>
+        </defs>
+      )}
+      {kind === 'circle' && (
+        <>
+          {style === 'shadow' && <circle cx="14.8" cy="12.5" r="7.5" fill={shadow} />}
+          <circle cx="12.8" cy="10.8" r="7.5" fill={fill} stroke={stroke} strokeWidth="1.4" strokeDasharray={dash} />
+        </>
+      )}
+      {kind === 'oval' && (
+        <>
+          {style === 'shadow' && <ellipse cx="14.5" cy="12.8" rx="8.5" ry="4.6" fill={shadow} />}
+          <ellipse cx="12.8" cy="11" rx="8.5" ry="4.6" fill={fill} stroke={stroke} strokeWidth="1.4" strokeDasharray={dash} />
+        </>
+      )}
+      {kind === 'rounded-rect' && (
+        <>
+          {style === 'shadow' && <rect x="6.5" y="6.8" width="15" height="10.5" rx="3.2" fill={shadow} />}
+          <rect x="4.8" y="5" width="15" height="10.5" rx="3.2" fill={fill} stroke={stroke} strokeWidth="1.4" strokeDasharray={dash} />
+        </>
+      )}
+      {kind === 'rect' && (
+        <>
+          {style === 'shadow' && <rect x="6.5" y="6.8" width="15" height="10.5" fill={shadow} />}
+          <rect x="4.8" y="5" width="15" height="10.5" fill={fill} stroke={stroke} strokeWidth="1.4" strokeDasharray={dash} />
+        </>
+      )}
+    </svg>
+  )
+}
+
+/** Render 1 phần tử hình vẽ ChemDraw lên SVG canvas hữu cơ. */
+function RenderOrgShape({
+  s,
+  stroke,
+  isDark,
+  isDraft,
+}: {
+  s: OrgShape
+  stroke: string
+  isDark: boolean
+  isDraft?: boolean
+}) {
+  const gradId = `canvas-sh-${s.id}`
+  const shadowFill = isDark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)'
+  const bgFill = isDark ? '#1e293b' : '#ffffff'
+  const op = isDraft ? 0.78 : 1
+
+  if (s.kind === 'line') {
+    return <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} opacity={op} />
+  }
+  if (s.kind === 'dashed-line') {
+    return <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray="6 4" opacity={op} />
+  }
+  if (s.kind === 'bold-line') {
+    return <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={stroke} strokeWidth={ACS_BOLD_WIDTH} strokeLinecap="butt" opacity={op} />
+  }
+  if (s.kind === 'wavy-line') {
+    return <path d={computeWavyLinePath(s.x1, s.y1, s.x2, s.y2)} fill="none" stroke={stroke} strokeWidth={ACS_LINE_WIDTH} opacity={op} />
+  }
+  if (s.kind === 'arc-270' || s.kind === 'arc-180' || s.kind === 'arc-120' || s.kind === 'arc-90') {
+    const deg = (s.kind === 'arc-270' ? 270 : s.kind === 'arc-180' ? 180 : s.kind === 'arc-120' ? 120 : 90) as
+      | 270
+      | 180
+      | 120
+      | 90
+    const arc = computeArcPath(s.x1, s.y1, s.x2, s.y2, deg)
+    return (
+      <path
+        d={arc.d}
+        fill="none"
+        stroke={stroke}
+        strokeWidth={ACS_LINE_WIDTH}
+        strokeDasharray={s.style === 'dashed' ? '3.5 3' : undefined}
+        opacity={op}
+      />
+    )
+  }
+
+  const fill =
+    s.style === 'filled' ? stroke : s.style === 'shaded' ? `url(#${gradId})` : s.style === 'shadow' ? bgFill : 'none'
+  const dash = s.style === 'dashed' ? '4 3.5' : undefined
+
+  if (s.kind === 'circle') {
+    const cx = (s.x1 + s.x2) / 2
+    const cy = (s.y1 + s.y2) / 2
+    const r = Math.max(8, Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) / 2)
+    return (
+      <g opacity={op}>
+        {s.style === 'shaded' && (
+          <defs>
+            <radialGradient id={gradId} cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="45%" stopColor={isDark ? '#94a3b8' : '#555555'} />
+              <stop offset="100%" stopColor={stroke} />
+            </radialGradient>
+          </defs>
+        )}
+        {s.style === 'shadow' && <circle cx={cx + 4} cy={cy + 4} r={r} fill={shadowFill} stroke="none" />}
+        <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+      </g>
+    )
+  }
+
+  const lx = Math.min(s.x1, s.x2)
+  const ty = Math.min(s.y1, s.y2)
+  const w = Math.max(12, Math.abs(s.x2 - s.x1))
+  const h = Math.max(12, Math.abs(s.y2 - s.y1))
+
+  if (s.kind === 'oval') {
+    const cx = lx + w / 2
+    const cy = ty + h / 2
+    return (
+      <g opacity={op}>
+        {s.style === 'shaded' && (
+          <defs>
+            <radialGradient id={gradId} cx="35%" cy="30%" r="70%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="45%" stopColor={isDark ? '#94a3b8' : '#555555'} />
+              <stop offset="100%" stopColor={stroke} />
+            </radialGradient>
+          </defs>
+        )}
+        {s.style === 'shadow' && <ellipse cx={cx + 4} cy={cy + 4} rx={w / 2} ry={h / 2} fill={shadowFill} stroke="none" />}
+        <ellipse cx={cx} cy={cy} rx={w / 2} ry={h / 2} fill={fill} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+      </g>
+    )
+  }
+
+  const rx = s.kind === 'rounded-rect' ? Math.min(12, Math.min(w, h) * 0.28) : 0
+  return (
+    <g opacity={op}>
+      {s.style === 'shaded' && (
+        <defs>
+          <radialGradient id={gradId} cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stopColor="#ffffff" />
+            <stop offset="45%" stopColor={isDark ? '#94a3b8' : '#555555'} />
+            <stop offset="100%" stopColor={stroke} />
+          </radialGradient>
+        </defs>
+      )}
+      {s.style === 'shadow' && <rect x={lx + 4} y={ty + 4} width={w} height={h} rx={rx} fill={shadowFill} stroke="none" />}
+      <rect x={lx} y={ty} width={w} height={h} rx={rx} fill={fill} stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeDasharray={dash} />
+    </g>
+  )
+}
 
 /** Render công thức hóa học chuẩn Word bằng thẻ `<sub>`/`<sup>` (font Times New Roman, 0.72em). */
 function FormulaText({ text, className = '' }: { text: string; className?: string }) {
@@ -335,7 +593,14 @@ export default function OrganicCanvasOverlay() {
   const [dragBracket, setDragBracket] = useState<OrgBracket | null>(null)
   const [dragReaction, setDragReaction] = useState<OrgReactionArrow | null>(null)
   const [dragCurved, setDragCurved] = useState<OrgCurvedArrow | null>(null)
+  const [dragShape, setDragShape] = useState<OrgShape | null>(null)
+  const [showShapePalette, setShowShapePalette] = useState(false)
+  const [lastShape, setLastShape] = useState<{ kind: OrgShapeKind; style: OrgShapeStyle }>({
+    kind: 'circle',
+    style: 'hollow',
+  })
   const dragMove = useRef<{ ids: Set<string>; lastX: number; lastY: number } | null>(null)
+  const dragMoveShape = useRef<{ id: string; lastX: number; lastY: number } | null>(null)
   const dragChargeRef = useRef<{ atomId: string } | null>(null)
   const [draggingChargeId, setDraggingChargeId] = useState<string | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
@@ -345,7 +610,8 @@ export default function OrganicCanvasOverlay() {
     (graph.brackets?.length ?? 0) > 0 ||
     (graph.reactionArrows?.length ?? 0) > 0 ||
     (graph.plusSigns?.length ?? 0) > 0 ||
-    (graph.curvedArrows?.length ?? 0) > 0
+    (graph.curvedArrows?.length ?? 0) > 0 ||
+    (graph.shapes?.length ?? 0) > 0
 
   const commit = useCallback((next: OrgGraph, compound: CompoundEntry | null = null) => {
     setGraph((prev) => {
@@ -948,6 +1214,11 @@ export default function OrganicCanvasOverlay() {
       )
       if (hitBr) {
         commit({ ...graph, brackets: (graph.brackets ?? []).filter((br) => br.id !== hitBr.id) })
+        return
+      }
+      const hitShape = [...(graph.shapes ?? [])].reverse().find((sh) => hitTestOrgShape(sh, x, y, 10))
+      if (hitShape) {
+        commit({ ...graph, shapes: (graph.shapes ?? []).filter((sh) => sh.id !== hitShape.id) })
       }
       return
     }
@@ -1019,6 +1290,21 @@ export default function OrganicCanvasOverlay() {
       return
     }
 
+    if (tool.kind === 'shape') {
+      if (showShapePalette) setShowShapePalette(false)
+      setDragShape({
+        id: Math.random().toString(36).slice(2, 9),
+        kind: tool.shapeKind,
+        style: tool.shapeStyle,
+        x1: Math.round(x),
+        y1: Math.round(y),
+        x2: Math.round(x),
+        y2: Math.round(y),
+      })
+      e.currentTarget.setPointerCapture(e.pointerId)
+      return
+    }
+
     if (tool.kind === 'move') {
       // Double-click vào 1 đỉnh hoặc 1 cạnh -> chọn toàn bộ phân tử liên thông (connected component)
       if (e.detail >= 2 && (hitAtom || hitBond)) {
@@ -1069,6 +1355,14 @@ export default function OrganicCanvasOverlay() {
         dragMove.current = { ids: moveSet, lastX: x, lastY: y }
         e.currentTarget.setPointerCapture(e.pointerId)
       } else {
+        const hitShape = [...(graph.shapes ?? [])].reverse().find((sh) => hitTestOrgShape(sh, x, y, 10))
+        if (hitShape) {
+          setHistory((h) => [...h.slice(-29), graph])
+          setFuture([])
+          dragMoveShape.current = { id: hitShape.id, lastX: x, lastY: y }
+          e.currentTarget.setPointerCapture(e.pointerId)
+          return
+        }
         if (!e.shiftKey) setSelectedIds(new Set())
         setMarquee({ x1: x, y1: y, x2: x, y2: y })
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -1195,6 +1489,27 @@ export default function OrganicCanvasOverlay() {
       return
     }
 
+    if (dragMoveShape.current) {
+      const dx = x - dragMoveShape.current.lastX
+      const dy = y - dragMoveShape.current.lastY
+      dragMoveShape.current.lastX = x
+      dragMoveShape.current.lastY = y
+      const sid = dragMoveShape.current.id
+      setGraph((g) => ({
+        ...g,
+        shapes: (g.shapes ?? []).map((sh) =>
+          sh.id === sid
+            ? { ...sh, x1: Math.round(sh.x1 + dx), y1: Math.round(sh.y1 + dy), x2: Math.round(sh.x2 + dx), y2: Math.round(sh.y2 + dy) }
+            : sh,
+        ),
+      }))
+      return
+    }
+
+    if (dragMoveShape.current) {
+      dragMoveShape.current = null
+      return
+    }
     if (dragMove.current) {
       let dx = x - dragMove.current.lastX
       let dy = y - dragMove.current.lastY
@@ -1262,6 +1577,25 @@ export default function OrganicCanvasOverlay() {
       setDragCurved({ ...dragCurved, x2: Math.round(x), y2: Math.round(y), flip: e.shiftKey })
       return
     }
+    if (dragShape) {
+      let nx = Math.round(x)
+      let ny = Math.round(y)
+      const isLineLike =
+        dragShape.kind === 'line' ||
+        dragShape.kind === 'dashed-line' ||
+        dragShape.kind === 'wavy-line' ||
+        dragShape.kind === 'bold-line'
+      if (isLineLike && e.shiftKey) {
+        const dx = nx - dragShape.x1
+        const dy = ny - dragShape.y1
+        const len = Math.hypot(dx, dy)
+        const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 12)) * (Math.PI / 12)
+        nx = Math.round(dragShape.x1 + Math.cos(ang) * len)
+        ny = Math.round(dragShape.y1 + Math.sin(ang) * len)
+      }
+      setDragShape({ ...dragShape, x2: nx, y2: ny })
+      return
+    }
     if (dragChain) {
       const pts = computeZigzagChain(dragChain.startX, dragChain.startY, x, y, e.shiftKey)
       setDragChain({ ...dragChain, points: pts })
@@ -1309,6 +1643,10 @@ export default function OrganicCanvasOverlay() {
       } else {
         setMsResult(null)
       }
+      return
+    }
+    if (dragMoveShape.current) {
+      dragMoveShape.current = null
       return
     }
     if (dragMove.current) {
@@ -1362,6 +1700,26 @@ export default function OrganicCanvasOverlay() {
       if (dist(ca.x1, ca.y1, ca.x2, ca.y2) > 14) {
         commit({ ...graph, curvedArrows: [...(graph.curvedArrows ?? []), ca] })
       }
+      return
+    }
+    if (dragShape) {
+      let sh = dragShape
+      setDragShape(null)
+      // Nếu chỉ click nhanh (< 8px) -> đặt sẵn kích thước chuẩn gọn đẹp ngay tại tâm điểm click
+      if (dist(sh.x1, sh.y1, sh.x2, sh.y2) < 8) {
+        const cx = sh.x1
+        const cy = sh.y1
+        if (sh.kind === 'circle') {
+          sh = { ...sh, x1: cx - 24, y1: cy - 24, x2: cx + 24, y2: cy + 24 }
+        } else if (sh.kind === 'oval' || sh.kind === 'rounded-rect' || sh.kind === 'rect') {
+          sh = { ...sh, x1: cx - 34, y1: cy - 20, x2: cx + 34, y2: cy + 20 }
+        } else if (sh.kind === 'line' || sh.kind === 'dashed-line' || sh.kind === 'wavy-line' || sh.kind === 'bold-line') {
+          sh = { ...sh, x1: cx - 28, y1: cy - 22, x2: cx + 28, y2: cy + 22 }
+        } else {
+          sh = { ...sh, x1: cx - 26, y1: cy, x2: cx + 26, y2: cy }
+        }
+      }
+      commit({ ...graph, shapes: [...(graph.shapes ?? []), sh] })
       return
     }
     if (dragChain) {
@@ -1520,6 +1878,11 @@ export default function OrganicCanvasOverlay() {
           setMergeTargetId(null)
         }}
       >
+        {/* Hình vẽ ChemDraw (Hình tròn, Elip, Chữ nhật 3D/bóng đổ, Đường sóng/đậm, Cung tròn 90°–270°) */}
+        {[...(graph.shapes ?? []), ...(dragShape ? [dragShape] : [])].map((sh) => (
+          <RenderOrgShape key={sh.id} s={sh} stroke={stroke} isDark={isDark} isDraft={sh === dragShape} />
+        ))}
+
         {/* Các liên kết (chuẩn ACS Document 1996) */}
         <g fill="none" stroke={stroke} strokeWidth={ACS_LINE_WIDTH} strokeLinecap="round" strokeLinejoin="round">
           {graph.bonds.map((b) => {
@@ -2398,16 +2761,36 @@ export default function OrganicCanvasOverlay() {
 
         <div className={sepH} />
 
-        {/* Nhóm 6: Hình học & Khung (2-6 chuyển từ Excalidraw sang) + Thư viện Dụng cụ */}
-        <div className="text-center text-[9px] font-semibold uppercase tracking-wide opacity-60">Khung (2–6)</div>
+        {/* Nhóm 6: Hình vẽ ChemDraw (32 hình tròn/elip/khung/đường/cung) & Khung Excalidraw */}
+        <div className="text-center text-[9px] font-semibold uppercase tracking-wide opacity-60">Hình vẽ</div>
+        <button
+          type="button"
+          title="Bảng Hình vẽ ChemDraw (32 mẫu: Hình tròn, Elip, Chữ nhật 3D/bóng đổ, Đường thẳng/sóng/đậm, Cung 90°–270°)"
+          onClick={() => setShowShapePalette((v) => !v)}
+          className={`flex w-full items-center justify-between gap-1 rounded border px-1.5 py-1 text-[10px] font-medium transition ${
+            tool.kind === 'shape' || showShapePalette
+              ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
+              : isDark
+                ? 'border-slate-700/80 bg-slate-800/80 text-slate-200 hover:bg-slate-700'
+                : 'border-slate-200/80 bg-white/85 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <ShapePaletteIcon
+            kind={tool.kind === 'shape' ? tool.shapeKind : lastShape.kind}
+            style={tool.kind === 'shape' ? tool.shapeStyle : lastShape.style}
+            dark={isDark || tool.kind === 'shape' || showShapePalette}
+          />
+          <span className="text-[10px] leading-none">▸</span>
+        </button>
+
         <div className="grid grid-cols-2 gap-1">
           {(
             [
-              { type: 'rectangle', label: 'Hình chữ nhật / Khung (2)', icon: <Square size={12} />, key: '2' },
-              { type: 'diamond', label: 'Hình thoi (3)', icon: <Diamond size={12} />, key: '3' },
-              { type: 'ellipse', label: 'Hình tròn / Elip (4)', icon: <Circle size={12} />, key: '4' },
-              { type: 'arrow', label: 'Mũi tên sơ đồ (5)', icon: <ArrowRight size={12} />, key: '5' },
-              { type: 'line', label: 'Đường thẳng (6)', icon: <Minus size={12} />, key: '6' },
+              { type: 'rectangle', label: 'Hình chữ nhật / Khung Excalidraw (2)', icon: <Square size={12} />, key: '2' },
+              { type: 'diamond', label: 'Hình thoi Excalidraw (3)', icon: <Diamond size={12} />, key: '3' },
+              { type: 'ellipse', label: 'Hình tròn / Elip Excalidraw (4)', icon: <Circle size={12} />, key: '4' },
+              { type: 'arrow', label: 'Mũi tên sơ đồ Excalidraw (5)', icon: <ArrowRight size={12} />, key: '5' },
+              { type: 'line', label: 'Đường thẳng Excalidraw (6)', icon: <Minus size={12} />, key: '6' },
             ] as { type: BoardToolType; label: string; icon: React.ReactNode; key: string }[]
           ).map((sh) => (
             <button
@@ -2436,6 +2819,55 @@ export default function OrganicCanvasOverlay() {
           </button>
         </div>
       </div>
+
+      {/* Bảng nổi 4×8 phần tử hình vẽ kiểu ChemDraw (Drawing Elements) */}
+      {showShapePalette && (
+        <div
+          className={`pointer-events-auto absolute left-[102px] bottom-16 z-50 rounded-xl border p-2 shadow-2xl backdrop-blur-md ${dockSurface}`}
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-slate-500/25 pb-1">
+            <span className="text-[11px] font-semibold">Hình vẽ &amp; Cung tròn (ChemDraw)</span>
+            <button
+              type="button"
+              onClick={() => setShowShapePalette(false)}
+              className="rounded p-0.5 opacity-70 hover:bg-slate-500/20 hover:opacity-100"
+              title="Đóng bảng"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <div className="grid grid-cols-8 gap-1">
+            {CHEMDRAW_SHAPE_ITEMS.map((item) => {
+              const active =
+                tool.kind === 'shape' && tool.shapeKind === item.kind && tool.shapeStyle === item.style
+              return (
+                <button
+                  key={`${item.kind}-${item.style}`}
+                  type="button"
+                  title={`${item.label} — Click để đặt nhanh hoặc kéo chuột để chỉnh kích thước`}
+                  onClick={() => {
+                    setLastShape({ kind: item.kind, style: item.style })
+                    setTool({ kind: 'shape', shapeKind: item.kind, shapeStyle: item.style })
+                    setShowShapePalette(false)
+                  }}
+                  className={`flex h-8 w-9 items-center justify-center rounded border transition ${
+                    active
+                      ? 'border-indigo-500 bg-indigo-600/25 ring-1 ring-indigo-500'
+                      : isDark
+                        ? 'border-slate-700/70 bg-slate-800/80 hover:border-indigo-400 hover:bg-slate-700'
+                        : 'border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50'
+                  }`}
+                >
+                  <ShapePaletteIcon kind={item.kind} style={item.style} dark={isDark} />
+                </button>
+              )
+            })}
+          </div>
+          <div className="mt-1.5 text-[10px] opacity-70">
+            Click để đặt nhanh · Kéo chuột để chỉnh kích thước · Giữ <strong>Shift</strong> với đường thẳng để bắt góc · Dùng <strong>Di chuyển</strong> hoặc <strong>Tẩy</strong> để chỉnh/xóa
+          </div>
+        </div>
+      )}
 
       {/* 3. Thanh trạng thái mỏng phía dưới (Status Bar — tự nâng lên khi ở Teach Mode) */}
       <div

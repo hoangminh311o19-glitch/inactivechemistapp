@@ -64,6 +64,32 @@ export interface OrgCurvedArrow {
   flip?: boolean
 }
 
+export type OrgShapeKind =
+  | 'circle'
+  | 'oval'
+  | 'rounded-rect'
+  | 'rect'
+  | 'line'
+  | 'dashed-line'
+  | 'wavy-line'
+  | 'bold-line'
+  | 'arc-270'
+  | 'arc-180'
+  | 'arc-120'
+  | 'arc-90'
+
+export type OrgShapeStyle = 'hollow' | 'dashed' | 'shaded' | 'filled' | 'shadow'
+
+export interface OrgShape {
+  id: string
+  kind: OrgShapeKind
+  style: OrgShapeStyle
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
 export interface OrgGraph {
   atoms: OrgAtom[]
   bonds: OrgBond[]
@@ -71,6 +97,7 @@ export interface OrgGraph {
   reactionArrows?: OrgReactionArrow[]
   plusSigns?: OrgPlus[]
   curvedArrows?: OrgCurvedArrow[]
+  shapes?: OrgShape[]
 }
 
 export interface OrgRenderOptions {
@@ -1802,6 +1829,204 @@ export function layoutAtomMarks(
   return { chargeText, chargeX, chargeY, chargeCircle, dots }
 }
 
+/** Tạo đường SVG lượn sóng hình sin mượt giữa (x1,y1) và (x2,y2) (chuẩn ChemDraw wavy line). */
+export function computeWavyLinePath(x1: number, y1: number, x2: number, y2: number, amp = 4.5, halfWave = 6): string {
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const len = Math.hypot(dx, dy)
+  if (len < 2) return `M ${x1.toFixed(1)} ${y1.toFixed(1)}`
+  const ux = dx / len
+  const uy = dy / len
+  const nx = -uy
+  const ny = ux
+  const count = Math.max(2, Math.round(len / halfWave))
+  const step = len / count
+  let d = `M ${x1.toFixed(1)} ${y1.toFixed(1)}`
+  for (let i = 0; i < count; i++) {
+    const sign = i % 2 === 0 ? 1 : -1
+    const mx = x1 + ux * (step * (i + 0.5)) + nx * amp * sign
+    const my = y1 + uy * (step * (i + 0.5)) + ny * amp * sign
+    const ex = x1 + ux * (step * (i + 1))
+    const ey = y1 + uy * (step * (i + 1))
+    d += ` Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`
+  }
+  return d
+}
+
+/** Tính đường cung tròn (270°, 180°, 120°, 90°) từ điểm kéo (x1,y1) → (x2,y2). */
+export function computeArcPath(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  sweepDeg: 270 | 180 | 120 | 90,
+): { d: string; cx: number; cy: number; r: number } {
+  const cx = (x1 + x2) / 2
+  const cy = (y1 + y2) / 2
+  const r = Math.max(10, Math.hypot(x2 - x1, y2 - y1) / 2)
+  const dragAng = Math.hypot(x2 - x1, y2 - y1) < 2 ? 0 : Math.atan2(y2 - y1, x2 - x1)
+  const midAng = dragAng - Math.PI / 2
+  const halfRad = (sweepDeg * Math.PI) / 360
+  const startAng = midAng - halfRad
+  const endAng = midAng + halfRad
+  const sx = cx + Math.cos(startAng) * r
+  const sy = cy + Math.sin(startAng) * r
+  const ex = cx + Math.cos(endAng) * r
+  const ey = cy + Math.sin(endAng) * r
+  const largeArc = sweepDeg > 180 ? 1 : 0
+  return {
+    d: `M ${sx.toFixed(1)} ${sy.toFixed(1)} A ${r.toFixed(1)} ${r.toFixed(1)} 0 ${largeArc} 1 ${ex.toFixed(1)} ${ey.toFixed(1)}`,
+    cx,
+    cy,
+    r,
+  }
+}
+
+export function getOrgShapeBounds(s: OrgShape): { minX: number; minY: number; maxX: number; maxY: number } {
+  if (s.kind === 'circle') {
+    const cx = (s.x1 + s.x2) / 2
+    const cy = (s.y1 + s.y2) / 2
+    const r = Math.max(8, Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) / 2)
+    return { minX: cx - r - 6, minY: cy - r - 6, maxX: cx + r + 8, maxY: cy + r + 8 }
+  }
+  if (s.kind === 'arc-270' || s.kind === 'arc-180' || s.kind === 'arc-120' || s.kind === 'arc-90') {
+    const cx = (s.x1 + s.x2) / 2
+    const cy = (s.y1 + s.y2) / 2
+    const r = Math.max(10, Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / 2)
+    return { minX: cx - r - 6, minY: cy - r - 6, maxX: cx + r + 6, maxY: cy + r + 6 }
+  }
+  const minX = Math.min(s.x1, s.x2)
+  const maxX = Math.max(s.x1, s.x2)
+  const minY = Math.min(s.y1, s.y2)
+  const maxY = Math.max(s.y1, s.y2)
+  return { minX: minX - 8, minY: minY - 8, maxX: maxX + 10, maxY: maxY + 10 }
+}
+
+/** Kiểm tra điểm (x, y) có chạm vào hình vẽ ChemDraw hay không (dùng cho Tẩy và Di chuyển). */
+export function hitTestOrgShape(s: OrgShape, x: number, y: number, tol = 10): boolean {
+  if (s.kind === 'line' || s.kind === 'dashed-line' || s.kind === 'wavy-line' || s.kind === 'bold-line') {
+    return pointToSegment(x, y, s.x1, s.y1, s.x2, s.y2) <= Math.max(tol, s.kind === 'bold-line' ? 12 : 10)
+  }
+  if (s.kind === 'arc-270' || s.kind === 'arc-180' || s.kind === 'arc-120' || s.kind === 'arc-90') {
+    const cx = (s.x1 + s.x2) / 2
+    const cy = (s.y1 + s.y2) / 2
+    const r = Math.max(10, Math.hypot(s.x2 - s.x1, s.y2 - s.y1) / 2)
+    return Math.abs(dist(x, y, cx, cy) - r) <= tol + 2
+  }
+  if (s.kind === 'circle') {
+    const cx = (s.x1 + s.x2) / 2
+    const cy = (s.y1 + s.y2) / 2
+    const r = Math.max(8, Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) / 2)
+    const d = dist(x, y, cx, cy)
+    if (s.style === 'filled' || s.style === 'shaded' || s.style === 'shadow') return d <= r + tol
+    return Math.abs(d - r) <= tol || d <= r
+  }
+  const minX = Math.min(s.x1, s.x2)
+  const maxX = Math.max(s.x1, s.x2)
+  const minY = Math.min(s.y1, s.y2)
+  const maxY = Math.max(s.y1, s.y2)
+  return x >= minX - tol && x <= maxX + tol && y >= minY - tol && y <= maxY + tol
+}
+
+/** Xuất mã SVG cho 1 hình vẽ ChemDraw (dùng trong exportOrganicSvg). */
+function renderOrgShapeSvg(s: OrgShape, color: string, isDark?: boolean): { defs?: string; body: string } {
+  const gradId = `org-sh-${s.id}`
+  const shadowFill = isDark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.28)'
+  const bgFill = isDark ? '#1e293b' : '#ffffff'
+
+  if (s.kind === 'line') {
+    return {
+      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"/>`,
+    }
+  }
+  if (s.kind === 'dashed-line') {
+    return {
+      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}" stroke-dasharray="6 4"/>`,
+    }
+  }
+  if (s.kind === 'bold-line') {
+    return {
+      body: `<line x1="${s.x1.toFixed(1)}" y1="${s.y1.toFixed(1)}" x2="${s.x2.toFixed(1)}" y2="${s.y2.toFixed(1)}" stroke="${color}" stroke-width="${ACS_BOLD_WIDTH}" stroke-linecap="butt"/>`,
+    }
+  }
+  if (s.kind === 'wavy-line') {
+    const d = computeWavyLinePath(s.x1, s.y1, s.x2, s.y2)
+    return {
+      body: `<path d="${d}" fill="none" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"/>`,
+    }
+  }
+  if (s.kind === 'arc-270' || s.kind === 'arc-180' || s.kind === 'arc-120' || s.kind === 'arc-90') {
+    const deg = (s.kind === 'arc-270' ? 270 : s.kind === 'arc-180' ? 180 : s.kind === 'arc-120' ? 120 : 90) as
+      | 270
+      | 180
+      | 120
+      | 90
+    const arc = computeArcPath(s.x1, s.y1, s.x2, s.y2, deg)
+    const da = s.style === 'dashed' ? ' stroke-dasharray="3.5 3"' : ''
+    return {
+      body: `<path d="${arc.d}" fill="none" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${da}/>`,
+    }
+  }
+
+  const defs =
+    s.style === 'shaded'
+      ? `<radialGradient id="${gradId}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#ffffff"/><stop offset="45%" stop-color="${isDark ? '#94a3b8' : '#555555'}"/><stop offset="100%" stop-color="${color}"/></radialGradient>`
+      : undefined
+  const fillAttr =
+    s.style === 'filled'
+      ? color
+      : s.style === 'shaded'
+        ? `url(#${gradId})`
+        : s.style === 'shadow'
+          ? bgFill
+          : 'none'
+  const dashAttr = s.style === 'dashed' ? ' stroke-dasharray="4 3.5"' : ''
+
+  if (s.kind === 'circle') {
+    const cx = (s.x1 + s.x2) / 2
+    const cy = (s.y1 + s.y2) / 2
+    const r = Math.max(8, Math.max(Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1)) / 2)
+    const shadow =
+      s.style === 'shadow'
+        ? `<circle cx="${(cx + 4).toFixed(1)}" cy="${(cy + 4).toFixed(1)}" r="${r.toFixed(1)}" fill="${shadowFill}" stroke="none"/>`
+        : ''
+    return {
+      defs,
+      body: `${shadow}<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r.toFixed(1)}" fill="${fillAttr}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
+    }
+  }
+
+  const lx = Math.min(s.x1, s.x2)
+  const ty = Math.min(s.y1, s.y2)
+  const w = Math.max(12, Math.abs(s.x2 - s.x1))
+  const h = Math.max(12, Math.abs(s.y2 - s.y1))
+
+  if (s.kind === 'oval') {
+    const cx = lx + w / 2
+    const cy = ty + h / 2
+    const rx = w / 2
+    const ry = h / 2
+    const shadow =
+      s.style === 'shadow'
+        ? `<ellipse cx="${(cx + 4).toFixed(1)}" cy="${(cy + 4).toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="${shadowFill}" stroke="none"/>`
+        : ''
+    return {
+      defs,
+      body: `${shadow}<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${rx.toFixed(1)}" ry="${ry.toFixed(1)}" fill="${fillAttr}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
+    }
+  }
+
+  const rxAttr = s.kind === 'rounded-rect' ? ` rx="${Math.min(12, Math.min(w, h) * 0.28).toFixed(1)}"` : ''
+  const shadow =
+    s.style === 'shadow'
+      ? `<rect x="${(lx + 4).toFixed(1)}" y="${(ty + 4).toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"${rxAttr} fill="${shadowFill}" stroke="none"/>`
+      : ''
+  return {
+    defs,
+    body: `${shadow}<rect x="${lx.toFixed(1)}" y="${ty.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"${rxAttr} fill="${fillAttr}" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}"${dashAttr}/>`,
+  }
+}
+
 /** Xuất đồ thị thành SVG vector chuẩn ACS Document 1996 + ChemDraw label anchor, font Times New Roman. */
 export function exportOrganicSvg(
   graph: OrgGraph,
@@ -1812,7 +2037,8 @@ export function exportOrganicSvg(
     graph.atoms.length === 0 &&
     !(graph.reactionArrows?.length) &&
     !(graph.plusSigns?.length) &&
-    !(graph.brackets?.length)
+    !(graph.brackets?.length) &&
+    !(graph.shapes?.length)
   ) {
     return null
   }
@@ -1889,6 +2115,13 @@ export function exportOrganicSvg(
     minY = Math.min(minY, ca.y1 - 24, ca.y2 - 24)
     maxY = Math.max(maxY, ca.y1 + 24, ca.y2 + 24)
   }
+  for (const sh of graph.shapes ?? []) {
+    const b = getOrgShapeBounds(sh)
+    minX = Math.min(minX, b.minX)
+    maxX = Math.max(maxX, b.maxX)
+    minY = Math.min(minY, b.minY)
+    maxY = Math.max(maxY, b.maxY)
+  }
   for (const ex of opts?.extraLabels ?? []) {
     minX = Math.min(minX, ex.x - 18)
     maxX = Math.max(maxX, ex.x + 18)
@@ -1902,7 +2135,13 @@ export function exportOrganicSvg(
   const vw = Math.max(50, Math.ceil(maxX - minX + pad * 2))
   const vh = Math.max(50, Math.ceil(maxY - minY + pad * 2))
 
+  const defsParts: string[] = []
   const parts: string[] = []
+  for (const sh of graph.shapes ?? []) {
+    const rendered = renderOrgShapeSvg(sh, color, opts?.isDark)
+    if (rendered.defs) defsParts.push(rendered.defs)
+    parts.push(rendered.body)
+  }
   for (const b of graph.bonds) {
     const geom = computeBondGeometry(graph, b, labels, atomMap)
     if (!geom) continue
@@ -2054,8 +2293,10 @@ export function exportOrganicSvg(
     )
   }
 
+  const defsXml = defsParts.length > 0 ? `<defs>${defsParts.join('')}</defs>` : ''
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}" fill="none" stroke="${color}" stroke-width="${ACS_LINE_WIDTH}" stroke-linecap="round" stroke-linejoin="round">` +
+    defsXml +
     parts.join('') +
     `</svg>`
 
