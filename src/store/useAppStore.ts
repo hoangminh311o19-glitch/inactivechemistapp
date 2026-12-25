@@ -621,7 +621,11 @@ export const useAppStore = create<AppState>()(
       partialize: (s) => ({
         notebooks: s.notebooks,
         activeNotebookId: s.activeNotebookId,
+        mode: s.mode,
         background: s.background,
+        customBoardBg: s.customBoardBg,
+        showFrame169: s.showFrame169,
+        sidebarCollapsed: s.sidebarCollapsed,
         penPresets: s.penPresets,
         activePenId: s.activePenId,
         profileName: s.profileName,
@@ -666,7 +670,11 @@ export const useAppStore = create<AppState>()(
         const synced = syncFromNotebooks(notebooks, activeNotebookId)
         return {
           ...current,
+          mode: p.mode === 'teach' ? 'teach' : 'prep',
           background: p.background ?? current.background,
+          customBoardBg: typeof p.customBoardBg === 'string' ? p.customBoardBg : null,
+          showFrame169: Boolean(p.showFrame169),
+          sidebarCollapsed: Boolean(p.sidebarCollapsed),
           penPresets,
           activePenId,
           profileName: typeof p.profileName === 'string' && p.profileName.trim() ? p.profileName : 'Inactive Chemist',

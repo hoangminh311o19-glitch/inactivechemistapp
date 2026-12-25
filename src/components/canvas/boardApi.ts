@@ -583,6 +583,24 @@ export function setBoardScroll(scrollX: number, scrollY: number): boolean {
   return true
 }
 
+/** Khôi phục chính xác vị trí cuộn và mức thu phóng `(scrollX, scrollY, zoom)` đã lưu ở lần đóng app trước. */
+export function setBoardViewport(vp: { scrollX: number; scrollY: number; zoom: number }): boolean {
+  if (!api) return false
+  if (!Number.isFinite(vp.scrollX) || !Number.isFinite(vp.scrollY) || !Number.isFinite(vp.zoom) || vp.zoom <= 0) {
+    return false
+  }
+  const zoom = Math.max(0.1, Math.min(10, vp.zoom))
+  api.updateScene({
+    appState: {
+      scrollX: vp.scrollX,
+      scrollY: vp.scrollY,
+      zoom: { value: zoom as never },
+    },
+    captureUpdate: CaptureUpdateAction.NEVER,
+  })
+  return true
+}
+
 /**
  * Chọn toàn bộ các phần tử trên mặt bảng Excalidraw (nét vẽ, chữ, hình, dụng cụ chưa bị khóa)
  * thay vì bôi đen chữ giao diện của ứng dụng khi người dùng bấm Ctrl + A.

@@ -31,6 +31,7 @@ export default function App() {
   const autoCollapsedRef = useRef(false)
   const prevMainSizeRef = useRef<{ width: number; height: number } | null>(null)
   const firstSidebarEffectRef = useRef(true)
+  const mountTimeRef = useRef(performance.now())
   const [showHelp, setShowHelp] = useState(false)
 
   // Tự động scale các thanh công cụ, tự ẩn Sidebar khi thu nhỏ cửa sổ và căn giữa trang
@@ -71,7 +72,10 @@ export default function App() {
       window.clearTimeout(resizeTimer)
       resizeTimer = window.setTimeout(() => {
         requestAnimationFrame(() => {
-          focusPageCenter(prevSize)
+          // Không ghi đè vị trí cuộn/zoom vừa khôi phục khi cửa sổ maximize lúc mới mở app (< 800ms)
+          if (performance.now() - mountTimeRef.current >= 800) {
+            focusPageCenter(prevSize)
+          }
           if (mainRef.current) {
             prevMainSizeRef.current = {
               width: mainRef.current.clientWidth,

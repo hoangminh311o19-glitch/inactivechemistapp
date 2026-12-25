@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, protocol, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, protocol, screen, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -47,10 +47,39 @@ function createWindow() {
     void splash.loadFile(splashPath)
   }
 
+  // Khôi phục vị trí & kích thước cửa sổ từ lần đóng ứng dụng trước (kiểm tra còn nằm trong màn hình hợp lệ)
+  const winStatePath = path.join(app.getPath('userData'), 'window-state.json')
+  let savedWin: { x?: number; y?: number; width?: number; height?: number; isMaximized?: boolean } = {}
+  try {
+    if (fs.existsSync(winStatePath)) {
+      const parsed = JSON.parse(fs.readFileSync(winStatePath, 'utf8')) as typeof savedWin
+      if (parsed && typeof parsed === 'object') {
+        const w = typeof parsed.width === 'number' && parsed.width >= 520 ? Math.round(parsed.width) : 1400
+        const h = typeof parsed.height === 'number' && parsed.height >= 420 ? Math.round(parsed.height) : 900
+        savedWin = { width: w, height: h, isMaximized: Boolean(parsed.isMaximized) }
+        if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+          const displays = screen.getAllDisplays()
+          const visible = displays.some((d) => {
+            const b = d.workArea
+            return parsed.x! + 80 > b.x && parsed.x! < b.x + b.width - 80 && parsed.y! + 60 > b.y && parsed.y! < b.y + b.height - 60
+          })
+          if (visible) {
+            savedWin.x = Math.round(parsed.x)
+            savedWin.y = Math.round(parsed.y)
+          }
+        }
+      }
+    }
+  } catch {
+    // Bỏ qua nếu file trạng thái cửa sổ hỏng
+  }
+
   const win = new BrowserWindow({
     title: `Inactive Chemist v${app.getVersion()}`,
-    width: 1400,
-    height: 900,
+    x: savedWin.x,
+    y: savedWin.y,
+    width: savedWin.width ?? 1400,
+    height: savedWin.height ?? 900,
     minWidth: 520,
     minHeight: 420,
     show: false,
@@ -64,8 +93,25 @@ function createWindow() {
     },
   })
 
+  const saveWindowState = () => {
+    if (win.isDestroyed()) return
+    try {
+      const isMaximized = win.isMaximized()
+      const bounds = isMaximized ? win.getNormalBounds() : win.getBounds()
+      fs.writeFileSync(
+        winStatePath,
+        JSON.stringify({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, isMaximized }),
+        'utf8',
+      )
+    } catch {
+      // Bỏ qua
+    }
+  }
+  win.on('close', saveWindowState)
+
   const revealMain = () => {
     if (!win.isDestroyed() && !win.isVisible()) {
+      if (savedWin.isMaximized) win.maximize()
       win.show()
       win.focus()
     }

@@ -26,11 +26,62 @@ import {
   scrollBoardBy,
   setBoardApi,
   setBoardScroll,
+  setBoardViewport,
 } from './boardApi'
 import DirectInkLayer from './DirectInkLayer'
 
 const SAVE_DEBOUNCE_MS = 1500
 const PALM_COOLDOWN_MS = 1200
+const VIEWPORT_STORAGE_KEY = 'chem-page-viewports-v1'
+
+interface SavedViewport {
+  scrollX: number
+  scrollY: number
+  zoom: number
+}
+
+function loadSavedViewport(pageId: string): SavedViewport | null {
+  try {
+    const raw = localStorage.getItem(VIEWPORT_STORAGE_KEY)
+    if (!raw) return null
+    const map = JSON.parse(raw) as Record<string, SavedViewport>
+    const v = map?.[pageId]
+    if (
+      v &&
+      Number.isFinite(v.scrollX) &&
+      Number.isFinite(v.scrollY) &&
+      Number.isFinite(v.zoom) &&
+      v.zoom > 0
+    ) {
+      return v
+    }
+  } catch {
+    // Bỏ qua lỗi đọc localStorage
+  }
+  return null
+}
+
+function persistSavedViewport(pageId: string, vp: SavedViewport): void {
+  if (!Number.isFinite(vp.scrollX) || !Number.isFinite(vp.scrollY) || !Number.isFinite(vp.zoom) || vp.zoom <= 0) {
+    return
+  }
+  try {
+    const raw = localStorage.getItem(VIEWPORT_STORAGE_KEY)
+    const map: Record<string, SavedViewport> = raw ? (JSON.parse(raw) as Record<string, SavedViewport>) : {}
+    map[pageId] = {
+      scrollX: Math.round(vp.scrollX * 100) / 100,
+      scrollY: Math.round(vp.scrollY * 100) / 100,
+      zoom: Math.round(vp.zoom * 1000) / 1000,
+    }
+    const keys = Object.keys(map)
+    if (keys.length > 120) {
+      for (const k of keys.slice(0, keys.length - 120)) delete map[k]
+    }
+    localStorage.setItem(VIEWPORT_STORAGE_KEY, JSON.stringify(map))
+  } catch {
+    // Bỏ qua lỗi ghi localStorage
+  }
+}
 
 /**
  * Vùng viết tay Excalidraw cho một trang.
@@ -54,6 +105,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
   const pending = useRef<PageScene | null>(null)
   const lastElementsRef = useRef<readonly unknown[] | null>(null)
   const centeredRef = useRef(false)
+  const lastVpSaveRef = useRef(0)
 
   // Trạng thái theo dõi bút vẽ điện tử (Stylus / Palm Rejection / Chống dính nét)
   const isDrawingRef = useRef(false)
@@ -75,9 +127,11 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
       (currentPage.sourcePdfPages?.length ?? 0) > 0,
   )
 
-  // Chỉ đọc scene lúc mount: đưa vào Excalidraw dưới dạng initialData, không điều khiển liên tục.
+  // Chỉ đọc scene lúc mount: đưa vào Excalidraw dưới dạng initialData, đồng thời khôi phục đúng vị trí cuộn/zoom đã dừng trước đó.
   const initialData = useMemo(() => {
-    const scene = useAppStore.getState().pages.find((p) => p.id === pageId)?.scene
+    const page = useAppStore.getState().pages.find((p) => p.id === pageId)
+    const scene = page?.scene
+    const savedVp = page?.needsAutoCenter ? null : loadSavedViewport(pageId)
     return {
       elements: (scene?.elements ?? []) as never,
       files: (scene?.files ?? {}) as never,
@@ -86,6 +140,13 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
         currentItemStrokeWidth: 0.5,
         currentItemRoughness: 0,
         currentItemStrokeStyle: 'solid' as const,
+        ...(savedVp
+          ? {
+              scrollX: savedVp.scrollX,
+              scrollY: savedVp.scrollY,
+              zoom: { value: savedVp.zoom as never },
+            }
+          : {}),
       },
     }
   }, [pageId])
@@ -96,7 +157,16 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
       initBoardHistory(pageId, api.getSceneElements())
       if (centeredRef.current) return
       const page = useAppStore.getState().pages.find((p) => p.id === pageId)
-      if (!page?.needsAutoCenter) return
+      if (!page?.needsAutoCenter) {
+        const savedVp = loadSavedViewport(pageId)
+        if (savedVp) {
+          centeredRef.current = true
+          requestAnimationFrame(() => {
+            setBoardViewport(savedVp)
+          })
+        }
+        return
+      }
       centeredRef.current = true
       const firstEl = (page.scene?.elements ?? []).find(
         (el): el is { x: number; y: number; width: number; height: number; isDeleted?: boolean } =>
@@ -132,6 +202,8 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
       saveScene(pageId, pending.current)
       pending.current = null
     }
+    const vp = getViewport()
+    persistSavedViewport(pageId, { scrollX: vp.scrollX, scrollY: vp.scrollY, zoom: vp.zoom })
   }
 
   // Lưu nốt dữ liệu còn chờ khi đổi trang / đóng component.
@@ -385,12 +457,18 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     rafSync.current = requestAnimationFrame(() => {
       rafSync.current = undefined
       // Đồng bộ vị trí/thu phóng lớp dòng kẻ nền (Ngang / Ô li / Lục giác đều) theo góc nhìn Excalidraw (0 re-render)
+      const stVp = appState as { scrollX?: number; scrollY?: number; zoom?: { value?: number } } | null
+      const zCur = Number.isFinite(stVp?.zoom?.value) && (stVp?.zoom?.value ?? 0) > 0 ? stVp!.zoom!.value! : 1
+      const sxCur = Number.isFinite(stVp?.scrollX) ? stVp!.scrollX! : 0
+      const syCur = Number.isFinite(stVp?.scrollY) ? stVp!.scrollY! : 0
       if (patternRef.current) {
-        const st = appState as { scrollX?: number; scrollY?: number; zoom?: { value?: number } } | null
-        const z = Number.isFinite(st?.zoom?.value) && (st?.zoom?.value ?? 0) > 0 ? st!.zoom!.value! : 1
-        const sx = Number.isFinite(st?.scrollX) ? st!.scrollX! : 0
-        const sy = Number.isFinite(st?.scrollY) ? st!.scrollY! : 0
-        patternRef.current.setAttribute('patternTransform', `translate(${sx * z} ${sy * z}) scale(${z})`)
+        patternRef.current.setAttribute('patternTransform', `translate(${sxCur * zCur} ${syCur * zCur}) scale(${zCur})`)
+      }
+      // Lưu định kỳ vị trí cuộn & zoom hiện tại (throttle 400ms) để khi mở lại app trở về đúng vị trí đã dừng
+      const nowMs = performance.now()
+      if (nowMs - lastVpSaveRef.current >= 400) {
+        lastVpSaveRef.current = nowMs
+        persistSavedViewport(pageId, { scrollX: sxCur, scrollY: syCur, zoom: zCur })
       }
 
       // Chế độ PDF Full Resolution: khóa khung cuộn gọn quanh các trang A4 (không trôi ra khoảng bảng trống xung quanh)
