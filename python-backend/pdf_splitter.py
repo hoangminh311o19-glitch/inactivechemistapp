@@ -201,11 +201,32 @@ def split_pdf_to_board_pages(
                         else:
                             real_lines.append((y0, y1, x0, ln_text))
 
+                # Thu thập thêm hộp tọa độ của mọi ảnh nhúng (ChemDraw/MathType/công thức polymer...) & nét vẽ vector
+                # để không bao giờ cắt ngang phần đáy hình nhô xuống thấp hơn dòng chữ "A. B. C. D."
+                visual_boxes: list[tuple[float, float]] = []
+                for img in page.get_images(full=True):
+                    try:
+                        for r in page.get_image_rects(img[0]):
+                            if r.height < rect.height * 0.85:
+                                visual_boxes.append((float(r.y0), float(r.y1)))
+                    except Exception:
+                        pass
+                # Cũng quét các block ảnh (type == 1) trong text_dict (bao gồm Form XObject / ảnh inline)
+                for blk in text_dict.get("blocks", []):
+                    if blk.get("type", 0) == 1 and blk.get("bbox"):
+                        by0, by1 = float(blk["bbox"][1]), float(blk["bbox"][3])
+                        if (by1 - by0) < rect.height * 0.85:
+                            visual_boxes.append((by0, by1))
+
                 # Thu thập thêm các vector/drawing nhỏ (dấu chấm tròn gốc tự do `•`, mũi tên nhỏ, dấu `+`/`-`...)
                 for drw in page.get_drawings():
                     r = drw.get("rect")
-                    if r is not None and r.height < 12.0 and r.width < 12.0:
+                    if r is None:
+                        continue
+                    if r.height < 12.0 and r.width < 12.0:
                         small_marks.append((float(r.y0), float(r.y1)))
+                    if r.height < rect.height * 0.85 and r.height >= 2.0:
+                        visual_boxes.append((float(r.y0), float(r.y1)))
 
                 real_lines.sort(key=lambda item: (round(item[0], 1), round(item[2], 1)))
 
@@ -224,12 +245,15 @@ def split_pdf_to_board_pages(
                     if not kind:
                         continue
 
-                    # 1) Tìm TRƯỚC đáy `prev_y1` của dòng nội dung thực liền trên (vd: dòng `A. B. C. D.` của câu trước)
-                    # để đảm bảo đường cắt KHÔNG BAO GIỜ nhảy lên trên dòng `A. B. C. D.`
-                    prev_y1 = max(
-                        (py1 for py0, py1, _px0, _pt in real_lines if py0 < y0 - 2.0 and py1 <= y0 + 2.5),
-                        default=None,
+                    # 1) Tìm đáy `prev_y1` lớn nhất của TẤT CẢ nội dung phía trên `Câu X.` (cả dòng chữ, ảnh nhúng lẫn vector/nét vẽ)
+                    # để đảm bảo đường cắt KHÔNG BAO GIỜ cắt ngang đáy hình công thức cấu tạo (vd: nhánh CN, Cl trong Câu 8)
+                    prev_candidates = [
+                        py1 for py0, py1, _px0, _pt in real_lines if py0 < y0 - 2.0 and py1 <= y0 + 2.5
+                    ]
+                    prev_candidates.extend(
+                        vy1 for vy0, vy1 in visual_boxes if vy0 < y0 - 2.0 and vy1 <= y0 + 2.5
                     )
+                    prev_y1 = max(prev_candidates, default=None)
 
                     # 2) Mở rộng đỉnh dòng `eff_y0` lên trên để gom trọn các dấu chấm gốc tự do `•` / drawing nhỏ
                     # nằm trong khoảng trống GIỮA `prev_y1` và `y0` (tối đa 10 pt phía trên `y0`, không bao giờ vượt qua `prev_y1`)
@@ -239,11 +263,11 @@ def split_pdf_to_board_pages(
                         if my0 >= (min_allowed_y0 - 1.0) and (y0 - 10.0) <= my0 <= (y1 + 1.0) and my1 >= (y0 - 10.0):
                             eff_y0 = min(eff_y0, max(min_allowed_y0, my0 - 1.5))
 
-                    # 3) Ưu tiên cắt tại hàng pixel trắng hoàn toàn nằm ngay dưới `prev_y1` (đáy A/B/C/D của câu trước)
+                    # 3) Cắt tại hàng pixel trắng hoàn toàn nằm ở chính giữa khoảng trống giữa đáy ảnh/chữ câu trước và đỉnh câu mới
                     if prev_y1 is not None:
                         lo_pt = prev_y1 + 0.5
                         hi_pt = max(lo_pt, eff_y0 - 0.5)
-                        prefer_pt = min(hi_pt, prev_y1 + 2.0)
+                        prefer_pt = (lo_pt + hi_pt) / 2.0
                         cut_row = _find_clean_cut_row(
                             gray_bytes,
                             pw_full,

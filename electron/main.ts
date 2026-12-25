@@ -48,7 +48,7 @@ function createWindow() {
   }
 
   const win = new BrowserWindow({
-    title: 'Inactive Chemist',
+    title: `Inactive Chemist v${app.getVersion()}`,
     width: 1400,
     height: 900,
     minWidth: 520,

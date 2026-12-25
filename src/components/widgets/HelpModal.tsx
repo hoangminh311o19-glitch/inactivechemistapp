@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { BookOpen, FlaskConical, Keyboard, Sparkles, X } from 'lucide-react'
 
 interface HelpModalProps {
@@ -73,6 +73,15 @@ const FEATURE_GUIDES = [
 
 export default function HelpModal({ onClose }: HelpModalProps) {
   const [tab, setTab] = useState<HelpTab>('shortcuts')
+  const [version, setVersion] = useState('1.2.6')
+
+  useEffect(() => {
+    if (window.desktop?.getAppVersion) {
+      void window.desktop.getAppVersion().then((v) => {
+        if (v) setVersion(v)
+      })
+    }
+  }, [])
 
   return (
     <div
@@ -166,7 +175,7 @@ export default function HelpModal({ onClose }: HelpModalProps) {
         </div>
 
         <div className="mt-3 flex items-center justify-between border-t border-[#3E4A44] pt-2.5 text-[11px] text-[#B9C0BC]">
-          <span>Inactive Chemist — Ứng dụng dạy Hóa học cục bộ (Offline-first)</span>
+          <span>Inactive Chemist v{version} — Ứng dụng dạy Hóa học cục bộ (Offline-first)</span>
           <button
             type="button"
             onClick={onClose}

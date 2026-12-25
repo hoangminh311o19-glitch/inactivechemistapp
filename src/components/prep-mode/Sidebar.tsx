@@ -84,7 +84,7 @@ export default function Sidebar() {
   const [answersCopied, setAnswersCopied] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
-  const [appVersion, setAppVersion] = useState('1.2.4')
+  const [appVersion, setAppVersion] = useState('1.2.6')
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const [updateState, setUpdateState] = useState<{
     state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
@@ -1029,6 +1029,28 @@ export default function Sidebar() {
         >
           {busy === 'ans' ? <Loader2 size={14} className="animate-spin" /> : <ListChecks size={14} />}
           Bóc tách đáp án
+        </button>
+
+        {/* Hiển thị rõ phiên bản hiện tại ở chân Sidebar — bấm để mở Cài đặt & Kiểm tra cập nhật */}
+        <button
+          type="button"
+          onClick={() => {
+            setShowSettings(true)
+            void handleCheckBackend()
+          }}
+          title="Xem phiên bản hiện tại & kiểm tra bản cập nhật mới"
+          className="flex w-full items-center justify-between rounded-md border border-[#3E4A44]/60 bg-[#232B27]/70 px-2.5 py-1 text-[11px] text-[#B9C0BC] transition hover:border-[#C8925A]/70 hover:text-[#F5F3EE]"
+        >
+          <span>
+            Phiên bản <strong className="font-mono text-[#C8925A]">v{appVersion}</strong>
+          </span>
+          <span className="text-[10px] text-[#4E9A6F]">
+            {updateState.state === 'available'
+              ? `Có v${updateState.version}`
+              : updateState.state === 'downloaded'
+                ? 'Sẵn sàng cài'
+                : 'Cập nhật ⚙'}
+          </span>
         </button>
       </div>
 
