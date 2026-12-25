@@ -143,6 +143,9 @@ def split_pdf_to_board_pages(
     question_gap_px: int = 140,
     split_by_question: bool = True,
     canvas_width: int = 860,
+    gap_part1_px: int | None = None,
+    gap_part2_px: int | None = None,
+    gap_part3_px: int | None = None,
 ) -> list[dict[str, Any]]:
     """
     Quét toàn bộ các trang PDF bằng PyMuPDF, cắt trọn vẹn từng khối câu hỏi (`Câu 1.` → hết `A/B/C/D`,
@@ -176,8 +179,14 @@ def split_pdf_to_board_pages(
 
             anchors_row: list[tuple[int, str, str]] = []
 
-            # Khi người dùng tắt chèn khoảng trắng (question_gap_px <= 0), ghép khít các trang gốc không cắt câu
-            if split_by_question and question_gap_px > 0:
+            # Khi người dùng bật khoảng trắng (chung hoặc riêng từng phần P.I / P.II / P.III), cắt theo từng câu
+            has_any_gap = (
+                question_gap_px > 0
+                or (gap_part1_px is not None and gap_part1_px > 0)
+                or (gap_part2_px is not None and gap_part2_px > 0)
+                or (gap_part3_px is not None and gap_part3_px > 0)
+            )
+            if split_by_question and has_any_gap:
                 text_dict = page.get_text("dict")
                 # Thu thập dòng chữ thực, dòng ký hiệu nhỏ (dấu chấm `•`, chỉ số trên rời) và mọi span
                 real_lines: list[tuple[float, float, float, str]] = []
@@ -354,12 +363,22 @@ def split_pdf_to_board_pages(
 
     # Xếp nối tiếp theo chiều dọc bằng tọa độ `y` trên Excalidraw (KHÔNG chèn khoảng trắng vào bên trong ảnh PNG)
     q_gap = max(0, int(question_gap_px))
-    header_gap = 20 if q_gap > 0 else 0
+    gp1 = max(0, int(gap_part1_px)) if gap_part1_px is not None else None
+    gp2 = max(0, int(gap_part2_px)) if gap_part2_px is not None else None
+    gp3 = max(0, int(gap_part3_px)) if gap_part3_px is not None else None
+    any_gap = q_gap > 0 or (gp1 or 0) > 0 or (gp2 or 0) > 0 or (gp3 or 0) > 0
+    header_gap = 20 if any_gap else 0
     items: list[dict[str, Any]] = []
     cursor_y = 0
+    current_section: str | None = None
 
     for i, entry in enumerate(raw_items):
-        if q_gap > 0:
+        if entry["kind"] == "section":
+            m_sec = _SECTION_HEADER_RE.search(str(entry.get("title", "")))
+            if m_sec:
+                current_section = m_sec.group(1).upper()
+
+        if any_gap:
             norm_png, pw, ph = _normalize_png_width(entry["png"], max_raw_w)
         else:
             norm_png, pw, ph = entry["png"], entry["width"], entry["height"]
@@ -382,8 +401,17 @@ def split_pdf_to_board_pages(
         next_entry = raw_items[i + 1] if i + 1 < len(raw_items) else None
         if next_entry is not None and next_entry.get("kind") == "continuation":
             gap_after = 0
+        elif entry["kind"] in ("header", "section"):
+            gap_after = header_gap
         else:
-            gap_after = header_gap if entry["kind"] in ("header", "section") else q_gap
+            if current_section == "I" and gp1 is not None:
+                gap_after = gp1
+            elif current_section == "II" and gp2 is not None:
+                gap_after = gp2
+            elif current_section == "III" and gp3 is not None:
+                gap_after = gp3
+            else:
+                gap_after = q_gap
         cursor_y += disp_h + gap_after
 
     return items

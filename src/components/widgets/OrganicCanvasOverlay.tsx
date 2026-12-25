@@ -2713,11 +2713,38 @@ export default function OrganicCanvasOverlay() {
         {(tool.kind === 'shape' || selectedShapeId) && (
           <>
             <span className={sepV} />
-            <div className="flex items-center gap-1.5 text-[11px]">
-              <label className="flex cursor-pointer items-center gap-1" title="Màu viền / nét vẽ (Line)">
-                <span className="opacity-75">Nét</span>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              {/* Màu nét (Line) chọn sẵn 1 chạm + chọn tự do */}
+              <div className="flex items-center gap-1" title="Màu viền / nét vẽ (Line)">
+                <span className="text-[10px] font-medium opacity-75">Nét:</span>
+                {SHAPE_LINE_PRESETS.slice(0, 9).map((c) => {
+                  const isAct = (shapeStrokeColor || stroke).toLowerCase() === c.toLowerCase()
+                  return (
+                    <button
+                      key={`tb-l-${c}`}
+                      type="button"
+                      title={`Màu nét ${c}`}
+                      onClick={() => {
+                        setShapeStrokeColor(c)
+                        if (selectedShapeId) {
+                          commit({
+                            ...graph,
+                            shapes: (graph.shapes ?? []).map((sh) =>
+                              sh.id === selectedShapeId ? { ...sh, strokeColor: c } : sh,
+                            ),
+                          })
+                        }
+                      }}
+                      className={`h-4 w-4 rounded-full border transition ${
+                        isAct ? 'scale-110 ring-2 ring-indigo-500' : 'border-slate-400/70 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  )
+                })}
                 <input
                   type="color"
+                  title="Chọn màu nét tự do (RGB)"
                   value={shapeStrokeColor || stroke}
                   onChange={(e) => {
                     const col = e.target.value
@@ -2731,11 +2758,15 @@ export default function OrganicCanvasOverlay() {
                       })
                     }
                   }}
-                  className="h-5 w-5 cursor-pointer rounded border border-slate-400/60 bg-transparent p-0"
+                  className="h-4 w-5 cursor-pointer rounded border border-slate-400/70 bg-transparent p-0"
                 />
-              </label>
-              <label className="flex cursor-pointer items-center gap-1" title="Màu nền tô bên trong (Fill)">
-                <span className="opacity-75">Nền</span>
+              </div>
+
+              <span className={sepV} />
+
+              {/* Màu nền (Fill) chọn sẵn 1 chạm + trong suốt + chọn tự do */}
+              <div className="flex items-center gap-1" title="Màu nền tô bên trong (Fill)">
+                <span className="text-[10px] font-medium opacity-75">Nền:</span>
                 <button
                   type="button"
                   title="Không tô nền (trong suốt / mặc định)"
@@ -2750,16 +2781,42 @@ export default function OrganicCanvasOverlay() {
                       })
                     }
                   }}
-                  className={`flex h-5 w-5 items-center justify-center rounded border text-[10px] font-bold ${
+                  className={`flex h-4 w-4 items-center justify-center rounded-full border text-[9px] font-bold transition ${
                     shapeFillColor === 'transparent'
-                      ? 'border-indigo-500 bg-indigo-600/20 text-indigo-400'
-                      : 'border-slate-400/60 opacity-75 hover:opacity-100'
+                      ? 'scale-110 border-indigo-500 bg-indigo-600/20 text-indigo-400 ring-2 ring-indigo-500'
+                      : 'border-slate-400/70 opacity-75 hover:opacity-100'
                   }`}
                 >
                   ∅
                 </button>
+                {SHAPE_FILL_PRESETS.slice(0, 9).map((c) => {
+                  const isAct = shapeFillColor.toLowerCase() === c.toLowerCase()
+                  return (
+                    <button
+                      key={`tb-f-${c}`}
+                      type="button"
+                      title={`Màu nền ${c}`}
+                      onClick={() => {
+                        setShapeFillColor(c)
+                        if (selectedShapeId) {
+                          commit({
+                            ...graph,
+                            shapes: (graph.shapes ?? []).map((sh) =>
+                              sh.id === selectedShapeId ? { ...sh, fillColor: c } : sh,
+                            ),
+                          })
+                        }
+                      }}
+                      className={`h-4 w-4 rounded-full border transition ${
+                        isAct ? 'scale-110 ring-2 ring-indigo-500' : 'border-slate-400/70 hover:scale-110'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  )
+                })}
                 <input
                   type="color"
+                  title="Chọn màu nền tự do (RGB)"
                   value={shapeFillColor === 'transparent' ? '#fef08a' : shapeFillColor}
                   onChange={(e) => {
                     const col = e.target.value
@@ -2773,9 +2830,10 @@ export default function OrganicCanvasOverlay() {
                       })
                     }
                   }}
-                  className="h-5 w-5 cursor-pointer rounded border border-slate-400/60 bg-transparent p-0"
+                  className="h-4 w-5 cursor-pointer rounded border border-slate-400/70 bg-transparent p-0"
                 />
-              </label>
+              </div>
+
               {selectedShapeId && (
                 <button
                   type="button"

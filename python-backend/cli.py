@@ -79,11 +79,18 @@ def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, An
 
     # Bước 1 (100% local, không phụ thuộc mạng): cắt đề thi + giãn khoảng trắng (hoặc giữ nguyên bản / Full Resolution)
     full_res = bool(getattr(args, "full_res", False))
+    gp1 = None if (full_res or not detected_exam) else getattr(args, "gap_p1", None)
+    gp2 = None if (full_res or not detected_exam) else getattr(args, "gap_p2", None)
+    gp3 = None if (full_res or not detected_exam) else getattr(args, "gap_p3", None)
+    any_gap = (0 if full_res else effective_gap) > 0 or (gp1 or 0) > 0 or (gp2 or 0) > 0 or (gp3 or 0) > 0
     pages = split_pdf_to_board_pages(
         args.input,
         dpi=240 if full_res else cfg.pdf_dpi,
         question_gap_px=0 if full_res else effective_gap,
-        split_by_question=False if full_res else (effective_gap > 0),
+        split_by_question=False if full_res else any_gap,
+        gap_part1_px=gp1,
+        gap_part2_px=gp2,
+        gap_part3_px=gp3,
     )
 
     # Bước 2 (tùy chọn): bóc tách đáp án — tuyệt đối không làm hỏng luồng Import PDF nếu mạng/Gemini bị gián đoạn
@@ -326,6 +333,9 @@ def main() -> None:
     p_split = sub.add_parser("split-pdf")
     p_split.add_argument("--input", required=True)
     p_split.add_argument("--gap-px", type=int, default=140)
+    p_split.add_argument("--gap-p1", type=int, default=None)
+    p_split.add_argument("--gap-p2", type=int, default=None)
+    p_split.add_argument("--gap-p3", type=int, default=None)
     p_split.add_argument("--auto-detect", action="store_true")
     p_split.add_argument("--full-res", action="store_true")
     p_split.add_argument("--extract-answers", action="store_true")

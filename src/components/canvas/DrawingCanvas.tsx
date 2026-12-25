@@ -19,7 +19,9 @@ import { useAppStore, type PageScene } from '../../store/useAppStore'
 import {
   centerViewportOnRect,
   getViewport,
+  initBoardHistory,
   isBoardEditingOrSelected,
+  recordBoardHistory,
   resetBoardCanvas,
   scrollBoardBy,
   setBoardApi,
@@ -91,6 +93,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
   const handleApiReady = useCallback(
     (api: ExcalidrawImperativeAPI) => {
       setBoardApi(api)
+      initBoardHistory(pageId, api.getSceneElements())
       if (centeredRef.current) return
       const page = useAppStore.getState().pages.find((p) => p.id === pageId)
       if (!page?.needsAutoCenter) return
@@ -462,6 +465,7 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
 
       if (lastElementsRef.current === elements) return
       lastElementsRef.current = elements
+      recordBoardHistory(elements)
       pending.current = { elements, files: files as PageScene['files'] }
       clearTimeout(timer.current)
       timer.current = setTimeout(flush, SAVE_DEBOUNCE_MS)

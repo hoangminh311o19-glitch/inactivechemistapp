@@ -450,6 +450,9 @@ app.whenReady().then(() => {
         apiKey?: string
         model?: string
         gapPx?: number
+        gapPart1Px?: number
+        gapPart2Px?: number
+        gapPart3Px?: number
         autoDetect?: boolean
         fullResolution?: boolean
       },
@@ -472,6 +475,12 @@ app.whenReady().then(() => {
         args.push('--full-res', '--gap-px', '0')
       } else {
         if (typeof opts?.gapPx === 'number' && opts.gapPx >= 0) args.push('--gap-px', String(Math.round(opts.gapPx)))
+        if (typeof opts?.gapPart1Px === 'number' && opts.gapPart1Px >= 0)
+          args.push('--gap-p1', String(Math.round(opts.gapPart1Px)))
+        if (typeof opts?.gapPart2Px === 'number' && opts.gapPart2Px >= 0)
+          args.push('--gap-p2', String(Math.round(opts.gapPart2Px)))
+        if (typeof opts?.gapPart3Px === 'number' && opts.gapPart3Px >= 0)
+          args.push('--gap-p3', String(Math.round(opts.gapPart3Px)))
         if (opts?.autoDetect) args.push('--auto-detect')
       }
       if (opts?.extractAnswers) {

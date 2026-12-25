@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld('desktop', {
     apiKey?: string
     model?: string
     gapPx?: number
+    gapPart1Px?: number
+    gapPart2Px?: number
+    gapPart3Px?: number
     autoDetect?: boolean
     fullResolution?: boolean
   }): Promise<{

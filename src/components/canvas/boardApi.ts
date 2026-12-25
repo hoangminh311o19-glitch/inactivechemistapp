@@ -9,6 +9,84 @@ import { renderLabwareSvg, type LabwareState } from '../widgets/labwareEngine'
  */
 let api: ExcalidrawImperativeAPI | null = null
 
+/* ==================== UNIFIED CROSS-MODE UNDO / REDO STACK ==================== */
+interface BoardHistoryEntry {
+  sig: string
+  elements: unknown[]
+}
+
+const MAX_BOARD_HISTORY = 80
+let historyPageId: string | null = null
+let undoStack: BoardHistoryEntry[] = []
+let redoStack: BoardHistoryEntry[] = []
+let lastHistoryEntry: BoardHistoryEntry | null = null
+let isApplyingHistory = false
+
+function cloneElements(elements: readonly unknown[]): unknown[] {
+  return elements.map((el) => {
+    if (!el || typeof el !== 'object') return el
+    const copy: Record<string, unknown> = { ...(el as Record<string, unknown>) }
+    if (Array.isArray(copy.points)) {
+      copy.points = (copy.points as [number, number][]).map((pt) => [pt[0], pt[1]])
+    }
+    if (Array.isArray(copy.pressures)) {
+      copy.pressures = [...(copy.pressures as number[])]
+    }
+    return copy
+  })
+}
+
+function computeSceneSig(elements: readonly unknown[]): string {
+  let out = `${elements.length}|`
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i] as {
+      id?: string
+      version?: number
+      versionNonce?: number
+      isDeleted?: boolean
+    } | null
+    if (!el) continue
+    out += `${el.id ?? ''}:${el.version ?? 0}:${el.versionNonce ?? 0}:${el.isDeleted ? 1 : 0};`
+  }
+  return out
+}
+
+/** Khởi tạo (hoặc giữ nguyên) ngăn xếp Undo/Redo khi nạp 1 trang bảng mới. */
+export function initBoardHistory(pageId: string, elements: readonly unknown[]): void {
+  if (historyPageId === pageId && lastHistoryEntry !== null) return
+  historyPageId = pageId
+  undoStack = []
+  redoStack = []
+  lastHistoryEntry = { sig: computeSceneSig(elements), elements: cloneElements(elements) }
+}
+
+/** Ghi nhận 1 trạng thái mới sau thao tác người dùng (Excalidraw native hoặc programmatic). */
+export function recordBoardHistory(elements: readonly unknown[]): void {
+  if (isApplyingHistory) return
+  const sig = computeSceneSig(elements)
+  if (lastHistoryEntry && lastHistoryEntry.sig === sig) return
+  if (lastHistoryEntry) {
+    undoStack.push(lastHistoryEntry)
+    if (undoStack.length > MAX_BOARD_HISTORY) undoStack.shift()
+    redoStack = []
+  }
+  lastHistoryEntry = { sig, elements: cloneElements(elements) }
+}
+
+function snapshotBeforeProgrammaticChange(): void {
+  if (!api || isApplyingHistory) return
+  const cur = api.getSceneElements()
+  const sig = computeSceneSig(cur)
+  if (!lastHistoryEntry || lastHistoryEntry.sig !== sig) {
+    lastHistoryEntry = { sig, elements: cloneElements(cur) }
+  }
+}
+
+function commitAfterProgrammaticChange(nextElements: readonly unknown[]): void {
+  if (isApplyingHistory) return
+  recordBoardHistory(nextElements)
+}
+
 export const setBoardApi = (next: ExcalidrawImperativeAPI | null) => {
   if (next) api = next
 }
@@ -46,12 +124,15 @@ function viewCenter() {
 }
 
 function append(skeleton: unknown[]) {
+  snapshotBeforeProgrammaticChange()
   const created = convertToExcalidrawElements(skeleton as never)
+  const nextElements = [...api!.getSceneElements(), ...created]
   api!.updateScene({
-    elements: [...api!.getSceneElements(), ...created],
+    elements: nextElements,
     appState: { selectedElementIds: Object.fromEntries(created.map((e) => [e.id, true])) },
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   })
+  commitAfterProgrammaticChange(nextElements)
 }
 
 export function insertText(text: string): boolean {
@@ -125,11 +206,14 @@ export function insertLabwareImage(state: LabwareState): string | null {
       customData: { labware: state },
     },
   ] as never)
+  snapshotBeforeProgrammaticChange()
+  const nextElements = [...api.getSceneElements(), ...created]
   api.updateScene({
-    elements: [...api.getSceneElements(), ...created],
+    elements: nextElements,
     appState: { selectedElementIds: Object.fromEntries(created.map((e) => [e.id, true])) },
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   })
+  commitAfterProgrammaticChange(nextElements)
   return created[0]?.id ?? null
 }
 
@@ -151,10 +235,12 @@ export function updateLabwareElement(elementId: string, nextState: LabwareState)
       customData: { ...(el.customData ?? {}), labware: nextState },
     }
   })
+  snapshotBeforeProgrammaticChange()
   api.updateScene({
     elements: nextElements as never,
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   })
+  commitAfterProgrammaticChange(nextElements)
   return true
 }
 
@@ -279,11 +365,13 @@ export function applyPenPreset(pen: PenPreset): boolean {
 /** Xóa sạch toàn bộ nét vẽ/phần tử trên trang hiện tại của bảng Excalidraw. */
 export function resetBoardCanvas(): boolean {
   if (!api) return false
+  snapshotBeforeProgrammaticChange()
   api.updateScene({
     elements: [],
     appState: { selectedElementIds: {} },
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   })
+  commitAfterProgrammaticChange([])
   useAppStore.getState().setSelectedLabware(null)
   return true
 }
@@ -374,10 +462,13 @@ export function commitDirectFreedrawStroke(opts: {
     lastCommittedPoint: null,
   }
 
+  snapshotBeforeProgrammaticChange()
+  const nextElements = [...api.getSceneElements(), freedrawEl]
   api.updateScene({
-    elements: [...api.getSceneElements(), freedrawEl] as never,
+    elements: nextElements as never,
     captureUpdate: CaptureUpdateAction.IMMEDIATELY,
   })
+  commitAfterProgrammaticChange(nextElements)
   return true
 }
 
@@ -396,9 +487,29 @@ export function isBoardEditingOrSelected(): boolean {
   return Object.values(sel).some(Boolean)
 }
 
-/** Hoàn tác (Ctrl + Z) thao tác vừa làm trên bảng Excalidraw (nét bút DirectInk, tẩy, chèn ảnh/chữ, di chuyển...). */
+/** Hoàn tác (Ctrl + Z) xuyên suốt mọi chế độ (nét bút DirectInk, công thức hữu cơ đã chốt, hình vẽ, dụng cụ, tẩy, di chuyển...). */
 export function undoBoard(): boolean {
   if (!api) return false
+  if (undoStack.length > 0) {
+    const prev = undoStack.pop()!
+    const cur = api.getSceneElements()
+    const curEntry: BoardHistoryEntry = { sig: computeSceneSig(cur), elements: cloneElements(cur) }
+    redoStack.push(curEntry)
+    if (redoStack.length > MAX_BOARD_HISTORY) redoStack.shift()
+
+    isApplyingHistory = true
+    const restored = cloneElements(prev.elements)
+    lastHistoryEntry = { sig: prev.sig, elements: cloneElements(prev.elements) }
+    api.updateScene({
+      elements: restored as never,
+      appState: { selectedElementIds: {} },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    })
+    requestAnimationFrame(() => {
+      isApplyingHistory = false
+    })
+    return true
+  }
   const btns = document.querySelectorAll<HTMLButtonElement>('.excalidraw .undo-redo-buttons button')
   const undoBtn =
     document.querySelector<HTMLButtonElement>(
@@ -411,9 +522,29 @@ export function undoBoard(): boolean {
   return false
 }
 
-/** Làm lại (Ctrl + Y / Ctrl + Shift + Z) thao tác vừa hoàn tác trên bảng Excalidraw. */
+/** Làm lại (Ctrl + Y / Ctrl + Shift + Z) xuyên suốt mọi chế độ trên bảng vẽ. */
 export function redoBoard(): boolean {
   if (!api) return false
+  if (redoStack.length > 0) {
+    const next = redoStack.pop()!
+    const cur = api.getSceneElements()
+    const curEntry: BoardHistoryEntry = { sig: computeSceneSig(cur), elements: cloneElements(cur) }
+    undoStack.push(curEntry)
+    if (undoStack.length > MAX_BOARD_HISTORY) undoStack.shift()
+
+    isApplyingHistory = true
+    const restored = cloneElements(next.elements)
+    lastHistoryEntry = { sig: next.sig, elements: cloneElements(next.elements) }
+    api.updateScene({
+      elements: restored as never,
+      appState: { selectedElementIds: {} },
+      captureUpdate: CaptureUpdateAction.NEVER,
+    })
+    requestAnimationFrame(() => {
+      isApplyingHistory = false
+    })
+    return true
+  }
   const btns = document.querySelectorAll<HTMLButtonElement>('.excalidraw .undo-redo-buttons button')
   const redoBtn =
     document.querySelector<HTMLButtonElement>(

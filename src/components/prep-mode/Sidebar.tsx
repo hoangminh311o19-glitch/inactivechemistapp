@@ -84,7 +84,7 @@ export default function Sidebar() {
   const [answersCopied, setAnswersCopied] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [backendInfo, setBackendInfo] = useState<{ ok: boolean; python: string; missing: string[] } | null>(null)
-  const [appVersion, setAppVersion] = useState('1.3.1')
+  const [appVersion, setAppVersion] = useState('1.3.2')
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false)
   const [updateState, setUpdateState] = useState<{
     state: 'idle' | 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error'
@@ -108,7 +108,7 @@ export default function Sidebar() {
     })
   }, [])
 
-  // Modal tùy chọn Import PDF (Full Resolution, tự nhận diện PDF thường vs đề thi, thêm khoảng trắng + bóc đáp án)
+  // Modal tùy chọn Import PDF (Full Resolution, tự nhận diện PDF thường vs đề thi, thêm khoảng trắng chung/từng phần + bóc đáp án)
   const [importPdfDialog, setImportPdfDialog] = useState<{
     filePath: string
     fileName: string
@@ -116,6 +116,10 @@ export default function Sidebar() {
     autoDetect: boolean
     addQuestionGaps: boolean
     questionGapPx: number
+    customPerPartGaps: boolean
+    gapPart1Px: number
+    gapPart2Px: number
+    gapPart3Px: number
     extractAnswers: boolean
   } | null>(null)
 
@@ -193,6 +197,10 @@ export default function Sidebar() {
         autoDetect: true,
         addQuestionGaps: true,
         questionGapPx: 140,
+        customPerPartGaps: false,
+        gapPart1Px: 120,
+        gapPart2Px: 220,
+        gapPart3Px: 280,
         extractAnswers: true,
       })
       return
@@ -202,6 +210,10 @@ export default function Sidebar() {
       autoDetect: true,
       addQuestionGaps: true,
       questionGapPx: 140,
+      customPerPartGaps: false,
+      gapPart1Px: 120,
+      gapPart2Px: 220,
+      gapPart3Px: 280,
       extractAnswers: true,
     })
   }
@@ -221,6 +233,10 @@ export default function Sidebar() {
     autoDetect: boolean
     addQuestionGaps: boolean
     questionGapPx: number
+    customPerPartGaps?: boolean
+    gapPart1Px?: number
+    gapPart2Px?: number
+    gapPart3Px?: number
     extractAnswers: boolean
   }) => {
     if (!window.desktop?.importPdf) return
@@ -229,6 +245,7 @@ export default function Sidebar() {
     setStatusMsg(null)
     const isFullRes = Boolean(opts.fullResolution)
     const gapPx = isFullRes ? 0 : opts.addQuestionGaps ? Math.max(0, Math.round(opts.questionGapPx)) : 0
+    const usePerPart = !isFullRes && opts.addQuestionGaps && Boolean(opts.customPerPartGaps)
     const fallbackTitle = opts.fileName || 'Tài liệu PDF'
     try {
       const res = await window.desktop.importPdf({
@@ -238,6 +255,9 @@ export default function Sidebar() {
         apiKey: !isFullRes && opts.extractAnswers ? geminiApiKey.trim() || undefined : undefined,
         model: geminiModel,
         gapPx,
+        gapPart1Px: usePerPart ? Math.max(0, Math.round(opts.gapPart1Px ?? gapPx)) : undefined,
+        gapPart2Px: usePerPart ? Math.max(0, Math.round(opts.gapPart2Px ?? gapPx)) : undefined,
+        gapPart3Px: usePerPart ? Math.max(0, Math.round(opts.gapPart3Px ?? gapPx)) : undefined,
         autoDetect: isFullRes ? false : opts.autoDetect,
         fullResolution: isFullRes,
       })
@@ -1259,39 +1279,107 @@ export default function Sidebar() {
                   </label>
 
                   {importPdfDialog.addQuestionGaps && (
-                    <div className="ml-5 flex items-center gap-2 rounded-lg border border-[#3E4A44] bg-[#232B27] px-2.5 py-2">
-                      <span className="text-[11px] text-[#B9C0BC]">Khoảng trắng (px):</span>
-                      <div className="flex items-center gap-1">
-                        {[100, 140, 200].map((v) => (
-                          <button
-                            key={v}
-                            type="button"
-                            onClick={() =>
-                              setImportPdfDialog((prev) => (prev ? { ...prev, questionGapPx: v } : null))
-                            }
-                            className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                              importPdfDialog.questionGapPx === v
-                                ? 'bg-[#B83227] text-[#F5F3EE]'
-                                : 'border border-[#3E4A44] bg-[#2D3732] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
-                            }`}
-                          >
-                            {v}
-                          </button>
-                        ))}
+                    <div className="ml-5 space-y-2 rounded-lg border border-[#3E4A44] bg-[#232B27] px-2.5 py-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] text-[#B9C0BC]">Mặc định (px):</span>
+                        <div className="flex items-center gap-1">
+                          {[100, 140, 200, 320].map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() =>
+                                setImportPdfDialog((prev) => (prev ? { ...prev, questionGapPx: v } : null))
+                              }
+                              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                                importPdfDialog.questionGapPx === v
+                                  ? 'bg-[#B83227] text-[#F5F3EE]'
+                                  : 'border border-[#3E4A44] bg-[#2D3732] text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]'
+                              }`}
+                            >
+                              {v}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          step={20}
+                          value={importPdfDialog.questionGapPx}
+                          onChange={(e) =>
+                            setImportPdfDialog((prev) =>
+                              prev ? { ...prev, questionGapPx: Math.max(0, Number(e.target.value) || 0) } : null,
+                            )
+                          }
+                          title="Nhập số pixel tùy ý (không giới hạn)"
+                          className="ml-auto w-16 rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
+                        />
                       </div>
-                      <input
-                        type="number"
-                        min={0}
-                        max={600}
-                        step={10}
-                        value={importPdfDialog.questionGapPx}
-                        onChange={(e) =>
-                          setImportPdfDialog((prev) =>
-                            prev ? { ...prev, questionGapPx: Math.max(0, Number(e.target.value) || 0) } : null,
-                          )
-                        }
-                        className="ml-auto w-16 rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-0.5 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
-                      />
+
+                      <label className="flex cursor-pointer items-center gap-2 border-t border-[#3E4A44]/70 pt-1.5 text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={importPdfDialog.customPerPartGaps}
+                          onChange={(e) =>
+                            setImportPdfDialog((prev) =>
+                              prev ? { ...prev, customPerPartGaps: e.target.checked } : null,
+                            )
+                          }
+                          className="h-3.5 w-3.5 accent-[#B83227]"
+                        />
+                        <span className="font-medium text-[#C8925A]">
+                          Tùy chỉnh riêng cho đề 3 phần (Phần I / II / III)
+                        </span>
+                      </label>
+
+                      {importPdfDialog.customPerPartGaps && (
+                        <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+                          <label className="block">
+                            <span className="mb-0.5 block text-[10px] text-[#B9C0BC]">Phần I (TN)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={20}
+                              value={importPdfDialog.gapPart1Px}
+                              onChange={(e) =>
+                                setImportPdfDialog((prev) =>
+                                  prev ? { ...prev, gapPart1Px: Math.max(0, Number(e.target.value) || 0) } : null,
+                                )
+                              }
+                              className="w-full rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-1 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-0.5 block text-[10px] text-[#B9C0BC]">Phần II (Đ/S)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={20}
+                              value={importPdfDialog.gapPart2Px}
+                              onChange={(e) =>
+                                setImportPdfDialog((prev) =>
+                                  prev ? { ...prev, gapPart2Px: Math.max(0, Number(e.target.value) || 0) } : null,
+                                )
+                              }
+                              className="w-full rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-1 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
+                            />
+                          </label>
+                          <label className="block">
+                            <span className="mb-0.5 block text-[10px] text-[#B9C0BC]">Phần III (TLN)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step={20}
+                              value={importPdfDialog.gapPart3Px}
+                              onChange={(e) =>
+                                setImportPdfDialog((prev) =>
+                                  prev ? { ...prev, gapPart3Px: Math.max(0, Number(e.target.value) || 0) } : null,
+                                )
+                              }
+                              className="w-full rounded border border-[#3E4A44] bg-[#2D3732] px-2 py-1 text-right text-xs text-[#F5F3EE] outline-none focus:border-[#C8925A]"
+                            />
+                          </label>
+                        </div>
+                      )}
                     </div>
                   )}
 
