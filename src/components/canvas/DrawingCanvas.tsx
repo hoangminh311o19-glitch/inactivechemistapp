@@ -90,7 +90,15 @@ function persistSavedViewport(pageId: string, vp: SavedViewport): void {
 export default function DrawingCanvas({ pageId }: { pageId: string }) {
   const background = useAppStore((s) => s.background)
   const customBoardBg = useAppStore((s) => s.customBoardBg)
-  const pages = useAppStore((s) => s.pages)
+  const pagePattern = useAppStore((s) => s.pages.find((p) => p.id === pageId)?.pattern ?? 'none')
+  const isFullResPdf = useAppStore((s) => {
+    const pg = s.pages.find((p) => p.id === pageId)
+    return Boolean(pg?.fullResolution && (pg.sourcePdfPages?.length ?? 0) > 0)
+  })
+  const canOverwritePdf = useAppStore((s) => {
+    const pg = s.pages.find((p) => p.id === pageId)
+    return Boolean(pg?.sourcePdfPath && pg.hasWhiteMargin === false && (pg.sourcePdfPages?.length ?? 0) > 0)
+  })
   const saveScene = useAppStore((s) => s.saveScene)
   const toggleBackground = useAppStore((s) => s.toggleBackground)
   const setBackground = useAppStore((s) => s.setBackground)
@@ -117,15 +125,6 @@ export default function DrawingCanvas({ pageId }: { pageId: string }) {
     clientX: number
     clientY: number
   } | null>(null)
-
-  const currentPage = pages.find((p) => p.id === pageId)
-  const pagePattern = currentPage?.pattern ?? 'none'
-  const isFullResPdf = Boolean(currentPage?.fullResolution && (currentPage.sourcePdfPages?.length ?? 0) > 0)
-  const canOverwritePdf = Boolean(
-    currentPage?.sourcePdfPath &&
-      currentPage.hasWhiteMargin === false &&
-      (currentPage.sourcePdfPages?.length ?? 0) > 0,
-  )
 
   // Chỉ đọc scene lúc mount: đưa vào Excalidraw dưới dạng initialData, đồng thời khôi phục đúng vị trí cuộn/zoom đã dừng trước đó.
   const initialData = useMemo(() => {

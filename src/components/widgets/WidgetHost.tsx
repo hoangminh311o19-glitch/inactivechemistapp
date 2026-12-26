@@ -4,7 +4,6 @@ import LabwareInspector from './LabwareInspector'
 
 const PeriodicTableModal = lazy(() => import('./PeriodicTableModal'))
 const ChemFormulaModal = lazy(() => import('./ChemFormulaModal'))
-const StickerDrawer = lazy(() => import('./StickerDrawer'))
 const LabwareLibrary = lazy(() => import('./LabwareLibrary'))
 
 /** Render các widget đang mở + phím tắt toàn cục (Ctrl+P, Alt+O, Esc). Gắn một lần ở App. */
@@ -36,7 +35,6 @@ export default function WidgetHost() {
         {(widget === 'formula' || widget === 'subscript') && (
           <ChemFormulaModal initialTab={widget === 'subscript' ? 'unicode' : 'katex'} />
         )}
-        {widget === 'stickers' && <StickerDrawer />}
         {widget === 'labware' && <LabwareLibrary />}
       </Suspense>
       <LabwareInspector />

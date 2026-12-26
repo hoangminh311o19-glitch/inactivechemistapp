@@ -8,7 +8,7 @@ export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
 export type PagePattern = 'none' | 'ruled' | 'grid' | 'hex'
 /** Widget đang mở (chỉ UI, không lưu). 'subscript' = tab gõ nhanh của ChemFormulaModal. */
-export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'stickers' | 'labware'
+export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'labware'
 export type AppAction = 'import-pdf' | 'ocr-word' | 'overwrite-pdf' | 'export-pdf' | 'settings'
 
 export interface PenPreset {

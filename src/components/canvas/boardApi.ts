@@ -11,11 +11,12 @@ let api: ExcalidrawImperativeAPI | null = null
 
 /* ==================== UNIFIED CROSS-MODE UNDO / REDO STACK ==================== */
 interface BoardHistoryEntry {
-  sig: string
+  sig: number
+  len: number
   elements: unknown[]
 }
 
-const MAX_BOARD_HISTORY = 80
+const MAX_BOARD_HISTORY = 50
 let historyPageId: string | null = null
 let undoStack: BoardHistoryEntry[] = []
 let redoStack: BoardHistoryEntry[] = []
@@ -36,19 +37,20 @@ function cloneElements(elements: readonly unknown[]): unknown[] {
   })
 }
 
-function computeSceneSig(elements: readonly unknown[]): string {
-  let out = `${elements.length}|`
+/** Băm số 32-bit không cấp phát chuỗi (0 allocation) để phát hiện thay đổi scene cực nhanh. */
+function computeSceneSig(elements: readonly unknown[]): number {
+  let h = (2166136261 ^ elements.length) >>> 0
   for (let i = 0; i < elements.length; i++) {
     const el = elements[i] as {
-      id?: string
       version?: number
       versionNonce?: number
       isDeleted?: boolean
     } | null
     if (!el) continue
-    out += `${el.id ?? ''}:${el.version ?? 0}:${el.versionNonce ?? 0}:${el.isDeleted ? 1 : 0};`
+    h = Math.imul(h ^ ((el.version ?? 0) + (el.isDeleted ? 131071 : 0)), 16777619) >>> 0
+    h = Math.imul(h ^ (el.versionNonce ?? 0), 16777619) >>> 0
   }
-  return out
+  return h
 }
 
 /** Khởi tạo (hoặc giữ nguyên) ngăn xếp Undo/Redo khi nạp 1 trang bảng mới. */
@@ -57,28 +59,28 @@ export function initBoardHistory(pageId: string, elements: readonly unknown[]): 
   historyPageId = pageId
   undoStack = []
   redoStack = []
-  lastHistoryEntry = { sig: computeSceneSig(elements), elements: cloneElements(elements) }
+  lastHistoryEntry = { sig: computeSceneSig(elements), len: elements.length, elements: cloneElements(elements) }
 }
 
 /** Ghi nhận 1 trạng thái mới sau thao tác người dùng (Excalidraw native hoặc programmatic). */
 export function recordBoardHistory(elements: readonly unknown[]): void {
   if (isApplyingHistory) return
   const sig = computeSceneSig(elements)
-  if (lastHistoryEntry && lastHistoryEntry.sig === sig) return
+  if (lastHistoryEntry && lastHistoryEntry.len === elements.length && lastHistoryEntry.sig === sig) return
   if (lastHistoryEntry) {
     undoStack.push(lastHistoryEntry)
     if (undoStack.length > MAX_BOARD_HISTORY) undoStack.shift()
     redoStack = []
   }
-  lastHistoryEntry = { sig, elements: cloneElements(elements) }
+  lastHistoryEntry = { sig, len: elements.length, elements: cloneElements(elements) }
 }
 
 function snapshotBeforeProgrammaticChange(): void {
   if (!api || isApplyingHistory) return
   const cur = api.getSceneElements()
   const sig = computeSceneSig(cur)
-  if (!lastHistoryEntry || lastHistoryEntry.sig !== sig) {
-    lastHistoryEntry = { sig, elements: cloneElements(cur) }
+  if (!lastHistoryEntry || lastHistoryEntry.len !== cur.length || lastHistoryEntry.sig !== sig) {
+    lastHistoryEntry = { sig, len: cur.length, elements: cloneElements(cur) }
   }
 }
 
@@ -493,13 +495,13 @@ export function undoBoard(): boolean {
   if (undoStack.length > 0) {
     const prev = undoStack.pop()!
     const cur = api.getSceneElements()
-    const curEntry: BoardHistoryEntry = { sig: computeSceneSig(cur), elements: cloneElements(cur) }
+    const curEntry: BoardHistoryEntry = { sig: computeSceneSig(cur), len: cur.length, elements: cloneElements(cur) }
     redoStack.push(curEntry)
     if (redoStack.length > MAX_BOARD_HISTORY) redoStack.shift()
 
     isApplyingHistory = true
     const restored = cloneElements(prev.elements)
-    lastHistoryEntry = { sig: prev.sig, elements: cloneElements(prev.elements) }
+    lastHistoryEntry = { sig: prev.sig, len: prev.len, elements: cloneElements(prev.elements) }
     api.updateScene({
       elements: restored as never,
       appState: { selectedElementIds: {} },
@@ -528,13 +530,13 @@ export function redoBoard(): boolean {
   if (redoStack.length > 0) {
     const next = redoStack.pop()!
     const cur = api.getSceneElements()
-    const curEntry: BoardHistoryEntry = { sig: computeSceneSig(cur), elements: cloneElements(cur) }
+    const curEntry: BoardHistoryEntry = { sig: computeSceneSig(cur), len: cur.length, elements: cloneElements(cur) }
     undoStack.push(curEntry)
     if (undoStack.length > MAX_BOARD_HISTORY) undoStack.shift()
 
     isApplyingHistory = true
     const restored = cloneElements(next.elements)
-    lastHistoryEntry = { sig: next.sig, elements: cloneElements(next.elements) }
+    lastHistoryEntry = { sig: next.sig, len: next.len, elements: cloneElements(next.elements) }
     api.updateScene({
       elements: restored as never,
       appState: { selectedElementIds: {} },

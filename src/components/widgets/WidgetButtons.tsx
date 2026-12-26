@@ -1,4 +1,4 @@
-import { Atom, FlaskConical, Shapes, Sigma, Subscript } from 'lucide-react'
+import { Atom, FlaskConical, Sigma, Subscript } from 'lucide-react'
 import { useAppStore, type WidgetId } from '../../store/useAppStore'
 
 const ITEMS: { id: WidgetId; icon: typeof Atom; label: string; hint: string }[] = [
@@ -6,7 +6,6 @@ const ITEMS: { id: WidgetId; icon: typeof Atom; label: string; hint: string }[] 
   { id: 'formula', icon: Sigma, label: 'Công thức', hint: 'Chèn công thức hóa học KaTeX \\ce{}' },
   { id: 'subscript', icon: Subscript, label: 'Gõ nhanh', hint: 'Gõ nhanh chỉ số H2SO4 → H₂SO₄' },
   { id: 'labware', icon: FlaskConical, label: 'Dụng cụ', hint: 'Thư viện dụng cụ ReShiki (chỉnh mực nước) & Mẫu ChemDraw (.ctp)' },
-  { id: 'stickers', icon: Shapes, label: 'Nhãn dán', hint: 'Nhãn dán dụng cụ hóa học' },
 ]
 
 /** Cụm nút mở widget theo theme Inactive Chemist Chalkboard Lab. */

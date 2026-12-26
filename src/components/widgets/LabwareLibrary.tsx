@@ -31,6 +31,22 @@ interface ImportedLabwareItem {
   dataURL: string
 }
 
+// Cache cấp module để mở lại bảng Dụng cụ tức thì (0 ms) thay vì render lại ~90 SVG & đọc lại ổ đĩa mỗi lần mở
+const BUILTIN_PREVIEW_CACHE = new Map<string, string>()
+let importedLabwareCache: { reshiki: ImportedLabwareItem[]; chemdraw: ImportedLabwareItem[] } | null = null
+
+function getBuiltinPreview(def: (typeof BUILTIN_LABWARE)[number]): string {
+  let cached = BUILTIN_PREVIEW_CACHE.get(def.id)
+  if (!cached) {
+    cached = renderLabwareSvg(def.defaultState, false).dataURL
+    BUILTIN_PREVIEW_CACHE.set(def.id, cached)
+  }
+  return cached
+}
+
+const INITIAL_VISIBLE_COUNT = 24
+const CARD_CONTAIN_STYLE = { contentVisibility: 'auto' as const, containIntrinsicSize: '120px 124px' }
+
 /**
  * Thư viện Dụng cụ thí nghiệm kiểu ReShiki (Parametric SVG + Import thư mục) & Template ChemDraw (.ctp/.cdx/.svg/.png)
  * hỗ trợ phân nhóm theo mục rõ ràng, thu gọn/mở rộng, đổi tên mục/hình và chuyển hình sang mục khác.
@@ -42,10 +58,20 @@ export default function LabwareLibrary() {
   const [tab, setTab] = useState<'reshiki' | 'chemdraw'>('reshiki')
   const [search, setSearch] = useState('')
   const [cat, setCat] = useState<'all' | LabwareCategory | string>('all')
-  const [reshikiImported, setReshikiImported] = useState<ImportedLabwareItem[]>([])
-  const [chemdrawItems, setChemdrawItems] = useState<ImportedLabwareItem[]>([])
+  const [reshikiImported, setReshikiImported] = useState<ImportedLabwareItem[]>(
+    () => importedLabwareCache?.reshiki ?? [],
+  )
+  const [chemdrawItems, setChemdrawItems] = useState<ImportedLabwareItem[]>(
+    () => importedLabwareCache?.chemdraw ?? [],
+  )
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_COUNT)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+
+  // Reset số lượng hiển thị ban đầu khi đổi tab / mục / từ khóa để mở cực mượt không bị khựng DOM
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_COUNT)
+  }, [tab, cat, search])
 
   // Quản lý thu gọn/mở rộng, đổi tên mục, xóa mục, và chuyển/đổi tên hình
   const [collapsedCats, setCollapsedCats] = useState<Record<string, boolean>>({})
@@ -61,23 +87,18 @@ export default function LabwareLibrary() {
 
   useEffect(() => {
     if (!open || !window.desktop?.listLabware) return
+    // Nếu đã có cache từ lần mở trước thì hiển thị ngay tức thì (không chặn đọc đĩa lặp lại)
+    if (importedLabwareCache) return
     void window.desktop
       .listLabware()
       .then((res) => {
-        setReshikiImported(res.reshiki ?? [])
-        setChemdrawItems(res.chemdraw ?? [])
+        const next = { reshiki: res.reshiki ?? [], chemdraw: res.chemdraw ?? [] }
+        importedLabwareCache = next
+        setReshikiImported(next.reshiki)
+        setChemdrawItems(next.chemdraw)
       })
       .catch(() => {})
   }, [open])
-
-  const builtinPreviews = useMemo(
-    () =>
-      BUILTIN_LABWARE.map((def) => ({
-        def,
-        preview: renderLabwareSvg(def.defaultState, false).dataURL,
-      })),
-    [],
-  )
 
   const reshikiExtraCategories = useMemo(() => {
     const s = new Set<string>()
@@ -97,7 +118,7 @@ export default function LabwareLibrary() {
 
   const q = search.trim().toLowerCase()
 
-  const filteredBuiltin = builtinPreviews.filter(({ def }) => {
+  const filteredBuiltin = BUILTIN_LABWARE.filter((def) => {
     if (cat !== 'all' && def.category !== cat) return false
     if (!q) return true
     return def.name.toLowerCase().includes(q) || def.enName.toLowerCase().includes(q)
@@ -135,7 +156,9 @@ export default function LabwareLibrary() {
     try {
       const res = await window.desktop.importReshikiFolder()
       if (res.canceled) return
-      setReshikiImported(res.items ?? [])
+      const items = res.items ?? []
+      setReshikiImported(items)
+      importedLabwareCache = { reshiki: items, chemdraw: chemdrawItems }
       setNotice(`Đã nhập ${res.added ?? 0} dụng cụ vào thư viện offline.`)
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err))
@@ -154,7 +177,9 @@ export default function LabwareLibrary() {
     try {
       const res = await window.desktop.importChemDrawCtp()
       if (res.canceled) return
-      setChemdrawItems(res.items ?? [])
+      const items = res.items ?? []
+      setChemdrawItems(items)
+      importedLabwareCache = { reshiki: reshikiImported, chemdraw: items }
       setNotice(`Đã nhập ${res.added ?? 0} template ChemDraw (tự tách mục theo file).`)
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err))
@@ -166,8 +191,13 @@ export default function LabwareLibrary() {
   const handleDelete = async (pack: 'reshiki' | 'chemdraw', id: string) => {
     if (!window.desktop?.deleteLabwareItem) return
     const res = await window.desktop.deleteLabwareItem({ pack, id })
-    if (pack === 'reshiki') setReshikiImported(res.items)
-    else setChemdrawItems(res.items)
+    if (pack === 'reshiki') {
+      setReshikiImported(res.items)
+      importedLabwareCache = { reshiki: res.items, chemdraw: chemdrawItems }
+    } else {
+      setChemdrawItems(res.items)
+      importedLabwareCache = { reshiki: reshikiImported, chemdraw: res.items }
+    }
   }
 
   const handleRenameCategory = async (oldCategory: string) => {
@@ -180,6 +210,7 @@ export default function LabwareLibrary() {
       newCategory: nextName,
     })
     setChemdrawItems(res.items)
+    importedLabwareCache = { reshiki: reshikiImported, chemdraw: res.items }
     if (cat === oldCategory) setCat(nextName)
   }
 
@@ -188,6 +219,7 @@ export default function LabwareLibrary() {
     if (!window.desktop?.deleteTemplateCategory) return
     const res = await window.desktop.deleteTemplateCategory({ pack: 'chemdraw', category })
     setChemdrawItems(res.items)
+    importedLabwareCache = { reshiki: reshikiImported, chemdraw: res.items }
     if (cat === category) setCat('all')
     setNotice(`Đã xóa mục "${category}".`)
   }
@@ -205,12 +237,14 @@ export default function LabwareLibrary() {
       category: targetCat,
     })
     setChemdrawItems(res.items)
+    importedLabwareCache = { reshiki: reshikiImported, chemdraw: res.items }
     setEditingItem(null)
   }
 
   const renderChemDrawCard = (it: ImportedLabwareItem) => (
     <div
       key={it.id}
+      style={CARD_CONTAIN_STYLE}
       className="group relative flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A]"
     >
       <button
@@ -219,7 +253,13 @@ export default function LabwareLibrary() {
         className="flex w-full flex-col items-center"
       >
         <div className="flex h-20 w-full items-center justify-center rounded-lg bg-[#F5F3EE] p-1">
-          <img src={it.dataURL} alt={it.name} className="max-h-full max-w-full object-contain" />
+          <img
+            src={it.dataURL}
+            alt={it.name}
+            loading="lazy"
+            decoding="async"
+            className="max-h-full max-w-full object-contain"
+          />
         </div>
         <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{it.name}</span>
       </button>
@@ -398,51 +438,90 @@ export default function LabwareLibrary() {
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-2.5">
+      <div
+        className="flex-1 overflow-y-auto p-2.5"
+        onScroll={(e) => {
+          const el = e.currentTarget
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 220) {
+            const totalReshiki = filteredBuiltin.length + filteredReshikiImported.length
+            if (tab === 'reshiki' && visibleCount < totalReshiki) {
+              setVisibleCount((v) => Math.min(totalReshiki, v + 24))
+            }
+          }
+        }}
+      >
         {tab === 'reshiki' ? (
-          <div className="grid grid-cols-2 gap-2">
-            {filteredBuiltin.map(({ def, preview }) => (
-              <button
-                key={def.id}
-                onClick={() => insertLabwareImage({ ...def.defaultState })}
-                title={`${def.name} (${def.enName}) — Click để chèn, chọn trên bảng để chỉnh mực nước`}
-                className="group flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A] hover:bg-[#232B27]/80"
-              >
-                <div className="flex h-20 w-full items-center justify-center rounded-lg bg-[#F5F3EE] p-1">
-                  <img src={preview} alt={def.name} className="max-h-full max-w-full object-contain" />
-                </div>
-                <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{def.name}</span>
-                {def.supportsLiquid && (
-                  <span className="text-[10px] text-[#C8925A]">Chỉnh mực nước động</span>
-                )}
-              </button>
-            ))}
-
-            {filteredReshikiImported.map((it) => (
-              <div
-                key={it.id}
-                className="group relative flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A]"
-              >
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              {filteredBuiltin.slice(0, visibleCount).map((def) => (
                 <button
-                  onClick={() => insertImage(it.dataURL, it.mimeType, it.width || 150, it.height || 150)}
-                  className="flex w-full flex-col items-center"
+                  key={def.id}
+                  style={CARD_CONTAIN_STYLE}
+                  onClick={() => insertLabwareImage({ ...def.defaultState })}
+                  title={`${def.name} (${def.enName}) — Click để chèn, chọn trên bảng để chỉnh mực nước`}
+                  className="group flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A] hover:bg-[#232B27]/80"
                 >
                   <div className="flex h-20 w-full items-center justify-center rounded-lg bg-[#F5F3EE] p-1">
-                    <img src={it.dataURL} alt={it.name} className="max-h-full max-w-full object-contain" />
+                    <img
+                      src={getBuiltinPreview(def)}
+                      alt={def.name}
+                      loading="lazy"
+                      decoding="async"
+                      className="max-h-full max-w-full object-contain"
+                    />
                   </div>
-                  <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{it.name}</span>
-                  <span className="text-[10px] text-[#B9C0BC]">{it.category}</span>
+                  <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{def.name}</span>
+                  {def.supportsLiquid && (
+                    <span className="text-[10px] text-[#C8925A]">Chỉnh mực nước động</span>
+                  )}
                 </button>
-                <button
-                  onClick={() => void handleDelete('reshiki', it.id)}
-                  title="Xóa khỏi thư viện"
-                  className="absolute top-1.5 right-1.5 rounded bg-[#2D3732]/90 p-1 text-[#B9C0BC] opacity-0 shadow-sm hover:text-[#B83227] group-hover:opacity-100"
-                >
-                  <Trash2 size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
+              ))}
+
+              {visibleCount > filteredBuiltin.length &&
+                filteredReshikiImported.slice(0, visibleCount - filteredBuiltin.length).map((it) => (
+                  <div
+                    key={it.id}
+                    style={CARD_CONTAIN_STYLE}
+                    className="group relative flex flex-col items-center rounded-xl border border-[#3E4A44] bg-[#232B27] p-2 text-center transition hover:border-[#C8925A]"
+                  >
+                    <button
+                      onClick={() => insertImage(it.dataURL, it.mimeType, it.width || 150, it.height || 150)}
+                      className="flex w-full flex-col items-center"
+                    >
+                      <div className="flex h-20 w-full items-center justify-center rounded-lg bg-[#F5F3EE] p-1">
+                        <img
+                          src={it.dataURL}
+                          alt={it.name}
+                          loading="lazy"
+                          decoding="async"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <span className="mt-1.5 line-clamp-1 text-[11px] font-medium text-[#F5F3EE]">{it.name}</span>
+                      <span className="text-[10px] text-[#B9C0BC]">{it.category}</span>
+                    </button>
+                    <button
+                      onClick={() => void handleDelete('reshiki', it.id)}
+                      title="Xóa khỏi thư viện"
+                      className="absolute top-1.5 right-1.5 rounded bg-[#2D3732]/90 p-1 text-[#B9C0BC] opacity-0 shadow-sm hover:text-[#B83227] group-hover:opacity-100"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                ))}
+            </div>
+            {visibleCount < filteredBuiltin.length + filteredReshikiImported.length && (
+              <button
+                type="button"
+                onClick={() =>
+                  setVisibleCount((v) => Math.min(filteredBuiltin.length + filteredReshikiImported.length, v + 32))
+                }
+                className="mt-2.5 w-full rounded-lg border border-[#3E4A44] bg-[#232B27] py-1.5 text-xs font-medium text-[#C8925A] transition hover:bg-[#3E4A44]"
+              >
+                Hiển thị thêm ({filteredBuiltin.length + filteredReshikiImported.length - visibleCount} dụng cụ còn lại)
+              </button>
+            )}
+          </>
         ) : filteredChemdraw.length === 0 ? (
           <div className="flex h-48 flex-col items-center justify-center px-4 text-center text-xs text-[#B9C0BC]">
             <FileUp size={26} className="mb-2 opacity-50" />
