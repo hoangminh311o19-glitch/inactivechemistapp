@@ -2,15 +2,29 @@ import { lazy, Suspense, useEffect } from 'react'
 import { useAppStore } from '../../store/useAppStore'
 import LabwareInspector from './LabwareInspector'
 
-const PeriodicTableModal = lazy(() => import('./PeriodicTableModal'))
-const ChemFormulaModal = lazy(() => import('./ChemFormulaModal'))
-const LabwareLibrary = lazy(() => import('./LabwareLibrary'))
+const loadPeriodic = () => import('./PeriodicTableModal')
+const loadFormula = () => import('./ChemFormulaModal')
+const loadLabware = () => import('./LabwareLibrary')
+
+const PeriodicTableModal = lazy(loadPeriodic)
+const ChemFormulaModal = lazy(loadFormula)
+const LabwareLibrary = lazy(loadLabware)
 
 /** Render các widget đang mở + phím tắt toàn cục (Ctrl+P, Alt+O, Esc). Gắn một lần ở App. */
 export default function WidgetHost() {
   const widget = useAppStore((s) => s.widget)
   const toggleWidget = useAppStore((s) => s.toggleWidget)
   const closeWidget = useAppStore((s) => s.closeWidget)
+
+  // Nạp trước các chunk modal nhẹ trong lúc rảnh (idle) để khi bấm Công thức / Dụng cụ mở ra tức thì (0ms)
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      void loadFormula()
+      void loadLabware()
+      void loadPeriodic()
+    }, 1500)
+    return () => window.clearTimeout(id)
+  }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

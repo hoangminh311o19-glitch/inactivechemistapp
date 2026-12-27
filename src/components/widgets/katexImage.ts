@@ -1,5 +1,6 @@
 import katex from 'katex'
 import 'katex/contrib/mhchem' // bật \ce{...} và \pu{...}
+import 'katex/dist/katex.min.css'
 import katexCssRaw from 'katex/dist/katex.min.css?inline'
 
 // Ưu tiên font Times New Roman (hệ thống offline) cho chữ & số trong công thức Hóa học KaTeX,
@@ -16,15 +17,14 @@ const TIMES_OVERRIDE = `
 }
 `
 
-// Chỉ giữ font woff2 cho nhẹ (Chromium/Electron luôn hỗ trợ). Font được Vite nhúng sẵn dạng data URI
-// (build.assetsInlineLimit) => chạy offline và nhúng được thẳng vào SVG.
+// Chỉ giữ font woff2 khi nhúng vào SVG xuất ảnh (Chromium/Electron luôn hỗ trợ)
 const katexCss = katexCssRaw.replace(/,url\([^)]*\)\s*format\("(?:woff|truetype)"\)/g, '') + TIMES_OVERRIDE
 
 let styleInjected = false
 export function ensureKatexStyle() {
   if (styleInjected) return
   const el = document.createElement('style')
-  el.textContent = katexCss
+  el.textContent = TIMES_OVERRIDE
   document.head.appendChild(el)
   styleInjected = true
 }
@@ -44,13 +44,19 @@ function getEmbeddableCss(): Promise<string> {
     let css = katexCss
     for (const url of urls) {
       if (url.startsWith('data:')) continue
-      const blob = await (await fetch(url)).blob()
-      const dataUrl = await new Promise<string>((res) => {
-        const r = new FileReader()
-        r.onload = () => res(r.result as string)
-        r.readAsDataURL(blob)
-      })
-      css = css.split(url).join(dataUrl)
+      try {
+        const res = await fetch(url)
+        if (!res.ok) continue
+        const blob = await res.blob()
+        const dataUrl = await new Promise<string>((resolve) => {
+          const r = new FileReader()
+          r.onload = () => resolve(r.result as string)
+          r.readAsDataURL(blob)
+        })
+        css = css.split(url).join(dataUrl)
+      } catch {
+        // Bỏ qua nếu font không tải được, dùng Times New Roman hệ thống
+      }
     }
     return css
   })()

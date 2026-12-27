@@ -20,9 +20,8 @@ interface DelegatedInkPresenter {
 }
 
 /**
- * Bộ lọc thích nghi One-Euro (chuẩn bút kỹ thuật số thương mại):
- * - Viết chậm (chỉ số dưới H₂SO₄, chữ nhỏ): lọc rung tay mượt mà, nét tròn đều.
- * - Viết nhanh (khoanh đáp án, kẻ mũi tên): tự tăng tần số cắt -> độ trễ gần như 0, góc nét sắc.
+ * Bộ lọc thích nghi One-Euro tinh chỉnh cho phản hồi tức thì khi vừa đặt bút:
+ * - minCutoff = 3.2, beta = 0.045: mượt rung tay khi viết chậm nhưng bám sát ngòi bút ngay từ nét đầu tiên.
  */
 class OneEuro1D {
   private xPrev: number | null = null
@@ -30,8 +29,8 @@ class OneEuro1D {
   private tPrev = 0
 
   constructor(
-    private readonly minCutoff = 1.6,
-    private readonly beta = 0.018,
+    private readonly minCutoff = 3.2,
+    private readonly beta = 0.045,
     private readonly dCutoff = 1.0,
   ) {}
 
@@ -67,7 +66,7 @@ class OneEuro1D {
   }
 }
 
-/** Rút gọn điểm trùng/vi mô rồi làm mượt 1 lượt Chaikin giữ nguyên đầu-cuối để nét chốt lên Excalidraw mượt như OneNote. */
+/** Rút gọn điểm vi mô + làm mượt 1 lượt Chaikin giữ nguyên đầu-cuối để nét chốt lên Excalidraw mượt như OneNote. */
 function smoothStrokeForCommit(pts: RawSample[], minStepScene: number): { x: number; y: number; p: number }[] {
   if (pts.length <= 2) {
     return pts.map((pt) => ({ x: pt.sx, y: pt.sy, p: pt.p }))
@@ -84,7 +83,6 @@ function smoothStrokeForCommit(pts: RawSample[], minStepScene: number): { x: num
     return dedup.map((pt) => ({ x: pt.sx, y: pt.sy, p: pt.p }))
   }
 
-  // 1 lượt Chaikin nhẹ (tỉ lệ 0.22 / 0.78) giúp bo tròn các gãy khúc vi mô nhưng vẫn giữ nét góc chữ nhỏ sắc nét
   const out: { x: number; y: number; p: number }[] = [{ x: dedup[0].sx, y: dedup[0].sy, p: dedup[0].p }]
   for (let i = 0; i < dedup.length - 1; i++) {
     const a = dedup[i]
@@ -110,26 +108,29 @@ function smoothStrokeForCommit(pts: RawSample[], minStepScene: number): { x: num
 }
 
 /**
- * Lớp nhận mực trực tiếp độ trễ thấp tích hợp Windows DirectInk (Delegated Ink Trails):
- * - Kết nối trực tiếp Windows DWM hardware ink (`navigator.ink.requestPresenter`) + Canvas `desynchronized: true`
- * - Bộ lọc thích nghi One-Euro + làm mượt Chaikin cho nét chữ nhỏ sắc nét, không răng cưa
- * - Chặn triệt để lỗi giữ/dính nét (kiểm tra `(e.buttons & 1) === 0` ở cả `pointerrawupdate` & `pointermove` + `window.pointerup`)
- * - Palm Rejection có hồi tố: hủy bỏ nét chạm lòng bàn tay nếu OS phát `pointercancel` hoặc bút vừa chạm xuống
+ * Động cơ mực 2 lớp độ trễ cực thấp (Wet Ink + Predicted Tip) + Windows DirectInk (`DelegatedInkTrail`):
+ * - ZERO layout reflow khi đặt ngòi bút (`pointerdown` không bao giờ gọi `getBoundingClientRect` hay `resize`).
+ * - Lớp 1 (`canvasRef`, `desynchronized: true`): vẽ lũy tiến từng đoạn thật (không bao giờ vẽ lại cả nét).
+ * - Lớp 2 (`predictRef`, `desynchronized: true`): vẽ phần mũi bút dự đoán 1–2 khung hình từ `e.getPredictedEvents()`.
+ * - Chống giữ/dính nét tuyệt đối (`(e.buttons & 1) === 0` + `window.pointerup`) & Palm Rejection hồi tố.
  */
 export default function DirectInkLayer() {
   const activeBoardTool = useAppStore((s) => s.activeBoardTool)
   const widget = useAppStore((s) => s.widget)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const predictRef = useRef<HTMLCanvasElement>(null)
   const presenterRef = useRef<DelegatedInkPresenter | null>(null)
 
   const enabled = activeBoardTool === 'freedraw' && widget !== 'organic'
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas || !enabled) return
+    const predCanvas = predictRef.current
+    if (!canvas || !predCanvas || !enabled) return
 
     const ctx = canvas.getContext('2d', { desynchronized: true, alpha: true })
-    if (!ctx) return
+    const pctx = predCanvas.getContext('2d', { desynchronized: true, alpha: true })
+    if (!ctx || !pctx) return
 
     // Khởi tạo Windows DirectInk / Delegated Ink Presenter (vẽ đuôi mực trực tiếp ở tầng OS DWM)
     const navInk = (navigator as Navigator & {
@@ -147,8 +148,10 @@ export default function DirectInkLayer() {
     }
 
     let dpr = window.devicePixelRatio || 1
+    let rect = canvas.getBoundingClientRect()
+
     const resize = () => {
-      const rect = canvas.getBoundingClientRect()
+      rect = canvas.getBoundingClientRect()
       dpr = window.devicePixelRatio || 1
       const w = Math.max(1, Math.round(rect.width * dpr))
       const h = Math.max(1, Math.round(rect.height * dpr))
@@ -156,10 +159,15 @@ export default function DirectInkLayer() {
         canvas.width = w
         canvas.height = h
       }
+      if (predCanvas.width !== w || predCanvas.height !== h) {
+        predCanvas.width = w
+        predCanvas.height = h
+      }
     }
     resize()
     const ro = new ResizeObserver(resize)
     ro.observe(canvas)
+    window.addEventListener('resize', resize)
 
     let drawing = false
     let activePointerId: number | null = null
@@ -174,15 +182,23 @@ export default function DirectInkLayer() {
     let samples: RawSample[] = []
     let style = getActiveStrokeStyle()
     let vp = getViewport()
-    let rect = canvas.getBoundingClientRect()
     let activePageBounds: { x: number; y: number; width: number; height: number } | null = null
+    let hasPrediction = false
 
-    const filterX = new OneEuro1D(1.6, 0.018, 1.0)
-    const filterY = new OneEuro1D(1.6, 0.018, 1.0)
+    const filterX = new OneEuro1D(3.2, 0.045, 1.0)
+    const filterY = new OneEuro1D(3.2, 0.045, 1.0)
+
+    const clearPrediction = () => {
+      if (!hasPrediction) return
+      hasPrediction = false
+      pctx.setTransform(1, 0, 0, 1, 0, 0)
+      pctx.clearRect(0, 0, predCanvas.width, predCanvas.height)
+    }
 
     const clearCanvas = () => {
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       ctx.clearRect(0, 0, canvas.width, canvas.height)
+      clearPrediction()
     }
 
     const releaseCapture = (pid: number | null) => {
@@ -194,7 +210,6 @@ export default function DirectInkLayer() {
       }
     }
 
-    /** Hủy bỏ hoàn toàn nét đang vẽ (dùng cho Palm Rejection hồi tố khi OS gửi pointercancel cho chạm lòng bàn tay). */
     const discardStroke = () => {
       if (!drawing) return
       drawing = false
@@ -208,6 +223,11 @@ export default function DirectInkLayer() {
       clearCanvas()
     }
 
+    const strokeLineWidth = (p: number) => {
+      const pressureMul = hasRealPressure ? 0.65 + 0.75 * p : 1
+      return Math.max(1.0, style.strokeWidth * 3.0 * vp.zoom * pressureMul)
+    }
+
     const drawSegment = (prev2: RawSample | null, prev1: RawSample, curr: RawSample) => {
       ctx.save()
       ctx.scale(dpr, dpr)
@@ -218,9 +238,7 @@ export default function DirectInkLayer() {
       if (style.strokeStyle === 'dashed') ctx.setLineDash([8 * vp.zoom, 6 * vp.zoom])
       else if (style.strokeStyle === 'dotted') ctx.setLineDash([2 * vp.zoom, 4 * vp.zoom])
       else ctx.setLineDash([])
-
-      const pressureMul = hasRealPressure ? 0.65 + 0.75 * curr.p : 1
-      ctx.lineWidth = Math.max(0.8, style.strokeWidth * 3.0 * vp.zoom * pressureMul)
+      ctx.lineWidth = strokeLineWidth(curr.p)
 
       ctx.beginPath()
       if (prev2) {
@@ -238,13 +256,49 @@ export default function DirectInkLayer() {
       ctx.restore()
     }
 
+    /** Vẽ đoạn đầu bút dự đoán (1–2 khung hình từ hardware motion predictor) lên lớp phụ để xóa độ trễ thị giác. */
+    const drawPredictedTip = (e: PointerEvent) => {
+      clearPrediction()
+      if (samples.length === 0 || typeof e.getPredictedEvents !== 'function') return
+      const preds = e.getPredictedEvents()
+      if (!preds || preds.length === 0) return
+
+      const anchor = samples[samples.length - 1]
+      pctx.save()
+      pctx.scale(dpr, dpr)
+      pctx.lineCap = 'round'
+      pctx.lineJoin = 'round'
+      pctx.strokeStyle = style.strokeColor
+      pctx.globalAlpha = Math.max(0.05, Math.min(1, style.opacity / 100))
+      pctx.lineWidth = strokeLineWidth(anchor.p)
+      pctx.beginPath()
+      pctx.moveTo(anchor.lx, anchor.ly)
+
+      let drew = false
+      const maxPreds = Math.min(2, preds.length)
+      for (let i = 0; i < maxPreds; i++) {
+        const pt = preds[i]
+        const px = pt.clientX - rect.left
+        const py = pt.clientY - rect.top
+        // Chỉ nhận điểm dự đoán hợp lý (không nhảy quá xa > 28px so với đầu bút thật)
+        if (Math.hypot(px - anchor.lx, py - anchor.ly) <= 28) {
+          pctx.lineTo(px, py)
+          drew = true
+        }
+      }
+      if (drew) {
+        pctx.stroke()
+        hasPrediction = true
+      }
+      pctx.restore()
+    }
+
     const pushSample = (clientX: number, clientY: number, pressure: number, pointerType: string, tMs: number) => {
       let lx = clientX - rect.left
       let ly = clientY - rect.top
       let sx = lx / vp.zoom - vp.scrollX
       let sy = ly / vp.zoom - vp.scrollY
 
-      // Chế độ PDF Full Resolution: khóa gọn nét viết/vẽ trong đúng khung trang A4 hiện tại
       if (activePageBounds) {
         const minX = activePageBounds.x
         const maxX = activePageBounds.x + activePageBounds.width
@@ -257,13 +311,18 @@ export default function DirectInkLayer() {
       }
 
       const last = samples[samples.length - 1]
-      // Lọc nhiễu vi mô (< 0.4px) trước khi qua bộ lọc One-Euro
-      if (last && Math.hypot(lx - last.lx, ly - last.ly) < 0.4) return
+      if (last && Math.hypot(lx - last.lx, ly - last.ly) < 0.35) return
 
-      lx = filterX.filter(lx, tMs)
-      ly = filterY.filter(ly, tMs)
-      sx = lx / vp.zoom - vp.scrollX
-      sy = ly / vp.zoom - vp.scrollY
+      // Điểm đầu (0) & điểm thứ hai (1): giữ nguyên tọa độ thô để mực hiện ngay tức thì khi đặt bút (0 sticky-start)
+      if (samples.length < 2) {
+        filterX.filter(lx, tMs)
+        filterY.filter(ly, tMs)
+      } else {
+        lx = filterX.filter(lx, tMs)
+        ly = filterY.filter(ly, tMs)
+        sx = lx / vp.zoom - vp.scrollX
+        sy = ly / vp.zoom - vp.scrollY
+      }
 
       const rawP = pointerType === 'pen' && pressure > 0 ? pressure : 0.5
       if (pointerType === 'pen' && pressure > 0 && Math.abs(pressure - 0.5) > 0.01) {
@@ -280,11 +339,12 @@ export default function DirectInkLayer() {
       if (prev1) {
         drawSegment(prev2, prev1, next)
       } else {
+        // Chấm mực rõ nét ngay lập tức ở khung hình đầu tiên khi chạm ngòi bút
         ctx.save()
         ctx.scale(dpr, dpr)
         ctx.fillStyle = style.strokeColor
         ctx.globalAlpha = Math.max(0.05, Math.min(1, style.opacity / 100))
-        const r = Math.max(0.5, (style.strokeWidth * 3.0 * vp.zoom) / 2)
+        const r = Math.max(1.1, strokeLineWidth(p) / 2)
         ctx.beginPath()
         ctx.arc(lx, ly, r, 0, Math.PI * 2)
         ctx.fill()
@@ -306,7 +366,6 @@ export default function DirectInkLayer() {
       clearCanvas()
       if (captured.length === 0) return
 
-      // Khử móc nhiễu rất nhỏ khi nhấc ngòi bút bảng điện tử (XP-Pen / Wacom / Surface)
       if (captured.length > 3) {
         const tail = captured[captured.length - 1]
         const prev = captured[captured.length - 2]
@@ -356,10 +415,10 @@ export default function DirectInkLayer() {
       try {
         presenterRef.current.updateInkTrailStartPoint(e, {
           color: style.strokeColor,
-          diameter: Math.max(1, style.strokeWidth * 3.0 * vp.zoom),
+          diameter: Math.max(1.5, style.strokeWidth * 3.0 * vp.zoom),
         })
       } catch {
-        // Bỏ qua nếu màu/kích thước không hợp lệ với OS presenter
+        // Bỏ qua
       }
     }
 
@@ -371,13 +430,11 @@ export default function DirectInkLayer() {
       if (e.pointerType === 'pen') {
         penDetected = true
         lastPenTime = performance.now()
-        // Palm rejection hồi tố: nếu lòng bàn tay vừa chạm (< 100ms trước) thì hủy nét chạm đó ngay
         if (drawing && activePointerType === 'touch' && performance.now() - strokeStartTime < 120) {
           discardStroke()
         }
       }
 
-      // 1 ngón tay kéo cuộn trang khi đang dùng bút điện tử
       if (e.pointerType === 'touch' && penDetected) {
         e.preventDefault()
         touchPanning = { pointerId: e.pointerId, lastX: e.clientX, lastY: e.clientY }
@@ -389,7 +446,6 @@ export default function DirectInkLayer() {
         return
       }
 
-      // Nút bên thân bút hoặc đầu tẩy đuôi bút -> Tẩy tức thời
       const isStylusEraser =
         e.pointerType === 'pen' && (e.button === 5 || e.button === 2 || (e.buttons & 32) !== 0 || (e.buttons & 2) !== 0)
       if (isStylusEraser) {
@@ -402,15 +458,13 @@ export default function DirectInkLayer() {
       }
 
       if (e.button !== 0) return
-      // Nếu nét cũ bị kẹt vì driver rơi pointerup trước đó -> kết thúc nét cũ ngay trước khi bắt đầu nét mới
       if (drawing) finishStroke()
 
       e.preventDefault()
       if (document.activeElement instanceof HTMLButtonElement) {
         document.activeElement.blur()
       }
-      resize()
-      rect = canvas.getBoundingClientRect()
+      // KHÔNG gọi resize() / getBoundingClientRect() ở đây để đảm bảo 0ms layout reflow khi đặt ngòi bút!
       vp = getViewport()
 
       activePageBounds = null
@@ -440,7 +494,6 @@ export default function DirectInkLayer() {
       samples = []
       filterX.reset()
       filterY.reset()
-      clearCanvas()
       try {
         canvas.setPointerCapture(e.pointerId)
       } catch {
@@ -455,7 +508,6 @@ export default function DirectInkLayer() {
 
     const handleMoveEvent = (e: PointerEvent, isRaw: boolean) => {
       if (!drawing) return
-      // Chống giữ/dính nét tuyệt đối: nếu nút chính không còn được giữ (ngòi bút đã nhấc nhưng driver rơi pointerup) -> chốt nét ngay!
       if ((e.buttons & 1) === 0) {
         finishStroke()
         return
@@ -475,7 +527,10 @@ export default function DirectInkLayer() {
         pushSample(e.clientX, e.clientY, e.pressure, e.pointerType, e.timeStamp || performance.now())
       }
 
-      if (!isRaw) updateOsInkTrail(e)
+      if (!isRaw) {
+        drawPredictedTip(e)
+        updateOsInkTrail(e)
+      }
     }
 
     const onRawUpdate = (e: Event) => {
@@ -510,7 +565,6 @@ export default function DirectInkLayer() {
         return
       }
       if (!drawing) return
-      // Kiểm tra `(e.buttons & 1) === 0` NGAY CẢ KHI `handledByRaw === true` để triệt tiêu 100% lỗi giữ nét
       if ((e.buttons & 1) === 0) {
         finishStroke()
         return
@@ -518,6 +572,7 @@ export default function DirectInkLayer() {
       if (e.pointerId !== activePointerId) return
       if (handledByRaw) {
         handledByRaw = false
+        drawPredictedTip(e)
         updateOsInkTrail(e)
         return
       }
@@ -545,7 +600,6 @@ export default function DirectInkLayer() {
         return
       }
       if (drawing && e.pointerId === activePointerId) {
-        // Nếu OS hủy sự kiện chạm tay (nhận ra là lòng bàn tay) -> loại bỏ nét thay vì chấm điểm rác
         if (activePointerType === 'touch') discardStroke()
         else finishStroke()
       }
@@ -592,6 +646,7 @@ export default function DirectInkLayer() {
 
     return () => {
       ro.disconnect()
+      window.removeEventListener('resize', resize)
       canvas.removeEventListener('pointerdown', onPointerDown)
       if (supportsRawUpdate) {
         canvas.removeEventListener('pointerrawupdate', onRawUpdate)
@@ -611,17 +666,24 @@ export default function DirectInkLayer() {
   if (!enabled) return null
 
   return (
-    <canvas
-      ref={canvasRef}
-      onContextMenu={(e) => e.preventDefault()}
-      className="pointer-events-auto absolute inset-0 z-20 h-full w-full cursor-crosshair"
-      style={{
-        touchAction: 'none',
-        userSelect: 'none',
-        WebkitUserSelect: 'none',
-        WebkitTouchCallout: 'none',
-        overscrollBehavior: 'none',
-      }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        onContextMenu={(e) => e.preventDefault()}
+        className="pointer-events-auto absolute inset-0 z-20 h-full w-full cursor-crosshair"
+        style={{
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          WebkitTouchCallout: 'none',
+          overscrollBehavior: 'none',
+        }}
+      />
+      <canvas
+        ref={predictRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-20 h-full w-full"
+      />
+    </>
   )
 }
