@@ -743,42 +743,70 @@ public sealed partial class MainWindow
         {
             var da = stroke.DrawingAttributes;
             var col = da.Color;
-            if (da.DrawAsHighlighter) col = Color.FromArgb(115, col.R, col.G, col.B);
-            float width = da.DrawAsHighlighter
-                ? (float)Math.Max(da.Size.Width, da.Size.Height)
-                : (float)Math.Max(0.5, (da.Size.Width + da.Size.Height) * 0.5);
-
             var pts = stroke.GetInkPoints();
             if (pts.Count == 0) continue;
-            if (pts.Count == 1)
+
+            if (da.DrawAsHighlighter)
             {
-                var p = pts[0].Position;
-                ds.FillCircle((float)p.X, (float)p.Y, width * 0.5f, col);
+                col = Color.FromArgb(115, col.R, col.G, col.B);
+                float hlWidth = (float)Math.Max(da.Size.Width, da.Size.Height);
+                if (pts.Count == 1)
+                {
+                    var p = pts[0].Position;
+                    ds.FillCircle((float)p.X, (float)p.Y, hlWidth * 0.5f, col);
+                    continue;
+                }
+                var segs = stroke.GetRenderingSegments();
+                using var pb = new CanvasPathBuilder(ds);
+                var p0 = pts[0].Position;
+                pb.BeginFigure((float)p0.X, (float)p0.Y);
+                if (segs.Count > 0)
+                {
+                    foreach (var seg in segs)
+                    {
+                        pb.AddCubicBezier(
+                            new Vector2((float)seg.BezierControlPoint1.X, (float)seg.BezierControlPoint1.Y),
+                            new Vector2((float)seg.BezierControlPoint2.X, (float)seg.BezierControlPoint2.Y),
+                            new Vector2((float)seg.Position.X, (float)seg.Position.Y));
+                    }
+                }
+                else
+                {
+                    for (int i = 1; i < pts.Count; i++)
+                        pb.AddLine((float)pts[i].Position.X, (float)pts[i].Position.Y);
+                }
+                pb.EndFigure(CanvasFigureLoop.Open);
+                using var geom = CanvasGeometry.CreatePath(pb);
+                ds.DrawGeometry(geom, col, hlWidth, style);
                 continue;
             }
 
-            var segs = stroke.GetRenderingSegments();
-            using var pb = new CanvasPathBuilder(ds);
-            var p0 = pts[0].Position;
-            pb.BeginFigure((float)p0.X, (float)p0.Y);
-            if (segs.Count > 0)
+            // Pressure-modulated pen rendering matching Windows DirectInk's on-screen stroke weight 1:1
+            float baseSize = (float)Math.Max(0.4, (da.Size.Width + da.Size.Height) * 0.5);
+            float WidthForPressure(float pressure)
             {
-                foreach (var seg in segs)
-                {
-                    pb.AddCubicBezier(
-                        new Vector2((float)seg.BezierControlPoint1.X, (float)seg.BezierControlPoint1.Y),
-                        new Vector2((float)seg.BezierControlPoint2.X, (float)seg.BezierControlPoint2.Y),
-                        new Vector2((float)seg.Position.X, (float)seg.Position.Y));
-                }
+                if (da.IgnorePressure) return Math.Max(0.4f, baseSize * 0.72f);
+                float p = Math.Clamp(pressure, 0.05f, 1.0f);
+                return Math.Max(0.35f, baseSize * (0.24f + 0.76f * p));
             }
-            else
+
+            if (pts.Count == 1)
             {
-                for (int i = 1; i < pts.Count; i++)
-                    pb.AddLine((float)pts[i].Position.X, (float)pts[i].Position.Y);
+                var p = pts[0].Position;
+                ds.FillCircle((float)p.X, (float)p.Y, WidthForPressure(pts[0].Pressure) * 0.5f, col);
+                continue;
             }
-            pb.EndFigure(CanvasFigureLoop.Open);
-            using var geom = CanvasGeometry.CreatePath(pb);
-            ds.DrawGeometry(geom, col, width, style);
+
+            for (int i = 1; i < pts.Count; i++)
+            {
+                var a = pts[i - 1];
+                var b = pts[i];
+                float w = (WidthForPressure(a.Pressure) + WidthForPressure(b.Pressure)) * 0.5f;
+                ds.DrawLine(
+                    (float)a.Position.X, (float)a.Position.Y,
+                    (float)b.Position.X, (float)b.Position.Y,
+                    col, w, style);
+            }
         }
     }
 
