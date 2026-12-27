@@ -5,14 +5,20 @@ using System.Text.Json;
 
 namespace InactiveChemist.Ink;
 
-public sealed record UpdateCheckResult(bool HasUpdate, string LatestTag, string? DownloadUrl, string? AssetName, string Message);
+public sealed record UpdateCheckResult(
+    bool HasUpdate,
+    string LatestTag,
+    string? DownloadUrl,
+    string? AssetName,
+    string Message,
+    string? ReleaseNotes = null);
 
 /// <summary>
 /// Lightweight GitHub Releases updater + portable notebook backup/restore (.zip).
 /// </summary>
 internal static class UpdateChecker
 {
-    public const string CurrentVersion = "2.0.6";
+    public const string CurrentVersion = "2.0.7";
     private const string RepoApiUrl = "https://api.github.com/repos/hoangminh311o19-glitch/inactivechemistapp/releases/latest";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
@@ -58,7 +64,8 @@ internal static class UpdateChecker
                 latestVer > curVer &&
                 !string.IsNullOrEmpty(url))
             {
-                return new(true, tag, url, name, $"Có bản mới v{tag} sẵn sàng tải!");
+                string? body = root.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString() : null;
+                return new(true, tag, url, name, $"Có bản mới v{tag} sẵn sàng tải!", body);
             }
 
             return new(false, string.IsNullOrEmpty(tag) ? CurrentVersion : tag, null, null, $"Bạn đang dùng bản mới nhất (v{CurrentVersion}).");

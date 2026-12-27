@@ -127,6 +127,7 @@ public sealed partial class MainWindow : Window
         {
             await InitializeDataAsync();
             _ = InitWebViewAsync();
+            _ = AutoCheckForUpdatesAsync();
         };
     }
 

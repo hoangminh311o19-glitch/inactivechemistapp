@@ -28,6 +28,7 @@ namespace InactiveChemist.Ink;
 public sealed partial class MainWindow
 {
     private bool _webViewReady;
+    private bool _autoUpdateChecked;
     private string? _pendingWidget;
     private string? _pendingAnswersJson;
     private string _pendingAnswersTitle = "Đáp án";
@@ -1302,23 +1303,9 @@ public sealed partial class MainWindow
         };
         installUpdateBtn.Click += async (_, _) =>
         {
-            if (foundUpdate?.DownloadUrl == null || foundUpdate.AssetName == null) return;
+            if (foundUpdate == null) return;
             flyout.Hide();
-            SetBusyProgress(true, $"Đang tải bản cập nhật v{foundUpdate.LatestTag}…", 0);
-            try
-            {
-                var exe = await UpdateChecker.DownloadInstallerAsync(
-                    foundUpdate.DownloadUrl, foundUpdate.AssetName,
-                    pct => SetBusyProgress(true, $"Đang tải v{foundUpdate.LatestTag}…", pct));
-                SetBusyProgress(false);
-                UpdateChecker.LaunchInstaller(exe);
-                Close();
-            }
-            catch (Exception ex)
-            {
-                SetBusyProgress(false);
-                ShowStatus($"Lỗi tải cập nhật: {ex.Message}");
-            }
+            await DownloadAndInstallUpdateAsync(foundUpdate);
         };
 
         var backupRow = new Grid { ColumnSpacing = 6 };
@@ -1348,5 +1335,107 @@ public sealed partial class MainWindow
             },
         };
         ShowFlyoutGuarded(flyout, (FrameworkElement)sender);
+    }
+
+    // ═════════════════════════ Auto Update Check & Prompt ═════════════════════════
+
+    private async Task AutoCheckForUpdatesAsync()
+    {
+        if (_autoUpdateChecked) return;
+        _autoUpdateChecked = true;
+        try
+        {
+            await Task.Delay(2500);
+            var res = await UpdateChecker.CheckLatestAsync();
+            if (!res.HasUpdate || string.IsNullOrEmpty(res.DownloadUrl) || string.IsNullOrEmpty(res.AssetName))
+                return;
+
+            var skipped = _db.GetSetting("skipped_update_version");
+            if (string.Equals(skipped, res.LatestTag, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            if (Root.XamlRoot == null) return;
+
+            var bodyPanel = new StackPanel { Spacing = 10, MaxWidth = 440 };
+            bodyPanel.Children.Add(new TextBlock
+            {
+                Text = $"Phiên bản mới v{res.LatestTag} đã có mặt trên GitHub (bản hiện tại: v{UpdateChecker.CurrentVersion}).\nBạn có muốn tải xuống và cập nhật ngay không?",
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 13,
+            });
+
+            if (!string.IsNullOrWhiteSpace(res.ReleaseNotes))
+            {
+                var notesBox = new TextBox
+                {
+                    Text = res.ReleaseNotes.Trim(),
+                    IsReadOnly = true,
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 12,
+                    MaxHeight = 200,
+                };
+                ScrollViewer.SetVerticalScrollBarVisibility(notesBox, ScrollBarVisibility.Auto);
+                bodyPanel.Children.Add(notesBox);
+            }
+
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = $"Có bản cập nhật mới v{res.LatestTag}",
+                Content = bodyPanel,
+                PrimaryButtonText = "Cập nhật ngay",
+                SecondaryButtonText = "Bỏ qua bản này",
+                CloseButtonText = "Để sau",
+                DefaultButton = ContentDialogButton.Primary,
+            };
+
+            PushInkSuspend();
+            ContentDialogResult choice;
+            try
+            {
+                choice = await dialog.ShowAsync();
+            }
+            finally
+            {
+                PopInkSuspend();
+            }
+
+            if (choice == ContentDialogResult.Primary)
+            {
+                await DownloadAndInstallUpdateAsync(res);
+            }
+            else if (choice == ContentDialogResult.Secondary)
+            {
+                _db.SetSetting("skipped_update_version", res.LatestTag);
+                ShowStatus($"Đã bỏ qua nhắc cập nhật cho v{res.LatestTag}. Bạn vẫn có thể cập nhật thủ công trong Cài đặt (⚙).");
+            }
+        }
+        catch
+        {
+            // Silent on startup network/dialog errors so normal app launch is never disrupted
+        }
+    }
+
+    private async Task DownloadAndInstallUpdateAsync(UpdateCheckResult update)
+    {
+        if (string.IsNullOrEmpty(update.DownloadUrl) || string.IsNullOrEmpty(update.AssetName)) return;
+        SetBusyProgress(true, $"Đang tải bản cập nhật v{update.LatestTag}…", 0);
+        try
+        {
+            await SaveCurrentPageAsync(force: true);
+            PersistUiSettings();
+            var exe = await UpdateChecker.DownloadInstallerAsync(
+                update.DownloadUrl, update.AssetName,
+                pct => SetBusyProgress(true, $"Đang tải v{update.LatestTag}…", pct));
+            SetBusyProgress(false);
+            UpdateChecker.LaunchInstaller(exe);
+            Close();
+        }
+        catch (Exception ex)
+        {
+            SetBusyProgress(false);
+            ShowStatus($"Lỗi tải cập nhật: {ex.Message}");
+        }
     }
 }
