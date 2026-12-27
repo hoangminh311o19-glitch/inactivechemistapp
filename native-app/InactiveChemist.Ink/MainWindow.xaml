@@ -55,13 +55,19 @@
                             <TextBlock Text="Tẩy" />
                         </StackPanel>
                     </ToggleButton>
-                    <ToggleButton x:Name="LassoToggle" Style="{StaticResource IcToggle}" Click="Lasso_Click"
-                                  ToolTipService.ToolTip="Khoanh chọn nét &amp; di chuyển công thức/dụng cụ (L)">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <FontIcon Glyph="&#xEF20;" FontSize="13" />
-                            <TextBlock Text="Chọn" />
-                        </StackPanel>
-                    </ToggleButton>
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <ToggleButton x:Name="LassoToggle" Style="{StaticResource IcToggle}" Click="Lasso_Click"
+                                      ToolTipService.ToolTip="Khoanh chọn nét &amp; di chuyển công thức/dụng cụ (L)">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <FontIcon x:Name="LassoIcon" Glyph="&#xEF20;" FontSize="13" />
+                                <TextBlock x:Name="LassoLabel" Text="Chọn" />
+                            </StackPanel>
+                        </ToggleButton>
+                        <Button x:Name="LassoModeBtn" Style="{StaticResource IcToolButton}" Click="LassoMode_Click"
+                                Padding="5,5" ToolTipService.ToolTip="Đổi kiểu chọn: Khoanh tự do hoặc Hình chữ nhật">
+                            <FontIcon Glyph="&#xE70D;" FontSize="10" />
+                        </Button>
+                    </StackPanel>
                     <ToggleButton x:Name="LaserToggle" Style="{StaticResource IcToggle}" Click="Laser_Click"
                                   ToolTipService.ToolTip="Bút chỉ Laser (K)">
                         <StackPanel Orientation="Horizontal" Spacing="5">
@@ -180,7 +186,7 @@
                             </Border>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="Inactive Chemist" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource IcChalk}" />
-                                <TextBlock Text="v2.0.7 · Native DirectInk" FontSize="11" Foreground="{StaticResource IcWood}" />
+                                <TextBlock Text="v2.0.8 · Native DirectInk" FontSize="11" Foreground="{StaticResource IcWood}" />
                             </StackPanel>
                         </StackPanel>
                         <Button Style="{StaticResource IcToolButton}" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -289,7 +295,7 @@
                                 </StackPanel>
                             </Button>
                             <Button HorizontalAlignment="Stretch" Style="{StaticResource IcToolButton}" Click="ExtractOrSolveAnswers_Click"
-                                    ToolTipService.ToolTip="Bóc tách bảng đáp án có sẵn hoặc nhờ Gemini AI tự giải đề (PDF / Ảnh) &amp; xuất Word (.docx)">
+                                    ToolTipService.ToolTip="Bóc tách bảng đáp án có sẵn hoặc nhờ Gemini AI tự giải đề (PDF / Word .docx / Ảnh) &amp; xuất Word (.docx)">
                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                     <FontIcon Glyph="&#xE9D5;" FontSize="13" Foreground="{StaticResource IcWood}" />
                                     <TextBlock Text="Giải đề / Đáp án (AI)" FontSize="12" />
@@ -374,7 +380,7 @@
                     <TextBlock x:Name="TaskProgressText" FontSize="11" Foreground="{StaticResource IcWood}"
                                VerticalAlignment="Center" />
                 </StackPanel>
-                <TextBlock Grid.Column="2" Text="v2.0.7 · DirectInk + WebView2 + Python AI"
+                <TextBlock Grid.Column="2" Text="v2.0.8 · DirectInk + WebView2 + Python AI"
                            FontSize="12" Foreground="{StaticResource IcWood}" VerticalAlignment="Center" />
             </Grid>
         </Border>

@@ -20,16 +20,22 @@ internal sealed class LassoController
     private readonly Action _onChanged;
 
     private readonly Polyline _lassoLine;
+    private readonly Rectangle _rectMarquee;
     private readonly Rectangle _selectionBox;
     private readonly List<Point> _lassoPoints = new();
 
     private Rect _selectionRect = Rect.Empty;
+    private Rect _lastDragBounds = Rect.Empty;
+    private Point _rectStart;
+    private Point _rectCurrent;
     private bool _drawingLasso;
     private bool _draggingSelection;
     private Point _lastDragPt;
     private double _totalDx, _totalDy;
 
+    public bool UseRectangle { get; set; }
     public bool HasSelection => !_selectionRect.IsEmpty && _selectionRect.Width > 0 && _selectionRect.Height > 0;
+    public Rect LastDragBounds => _lastDragBounds;
 
     public LassoController(Canvas overlay, InkStrokeContainer container, InkHistory history, Action onChanged)
     {
@@ -47,6 +53,16 @@ internal sealed class LassoController
             Visibility = Visibility.Collapsed,
             IsHitTestVisible = false,
         };
+        _rectMarquee = new Rectangle
+        {
+            Stroke = new SolidColorBrush(Color.FromArgb(255, 0xC8, 0x92, 0x5A)),
+            StrokeThickness = 1.6,
+            StrokeDashArray = [4, 3],
+            Fill = new SolidColorBrush(Color.FromArgb(28, 0xC8, 0x92, 0x5A)),
+            RadiusX = 3, RadiusY = 3,
+            Visibility = Visibility.Collapsed,
+            IsHitTestVisible = false,
+        };
         _selectionBox = new Rectangle
         {
             Stroke = new SolidColorBrush(Color.FromArgb(255, 0xB8, 0x32, 0x27)),
@@ -58,6 +74,7 @@ internal sealed class LassoController
             IsHitTestVisible = false,
         };
         _overlay.Children.Add(_lassoLine);
+        _overlay.Children.Add(_rectMarquee);
         _overlay.Children.Add(_selectionBox);
     }
 
@@ -65,9 +82,11 @@ internal sealed class LassoController
     {
         foreach (var s in _container.GetStrokes()) s.Selected = false;
         _selectionRect = Rect.Empty;
+        _lastDragBounds = Rect.Empty;
         _drawingLasso = false;
         _draggingSelection = false;
         _lassoLine.Visibility = Visibility.Collapsed;
+        _rectMarquee.Visibility = Visibility.Collapsed;
         _selectionBox.Visibility = Visibility.Collapsed;
     }
 
@@ -84,10 +103,23 @@ internal sealed class LassoController
 
         ClearSelection();
         _drawingLasso = true;
-        _lassoPoints.Clear();
-        _lassoPoints.Add(pt);
-        _lassoLine.Points = new PointCollection { pt };
-        _lassoLine.Visibility = Visibility.Visible;
+        if (UseRectangle)
+        {
+            _rectStart = pt;
+            _rectCurrent = pt;
+            Canvas.SetLeft(_rectMarquee, pt.X);
+            Canvas.SetTop(_rectMarquee, pt.Y);
+            _rectMarquee.Width = 0;
+            _rectMarquee.Height = 0;
+            _rectMarquee.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _lassoPoints.Clear();
+            _lassoPoints.Add(pt);
+            _lassoLine.Points = new PointCollection { pt };
+            _lassoLine.Visibility = Visibility.Visible;
+        }
     }
 
     public void PointerMoved(Point pt)
@@ -107,10 +139,25 @@ internal sealed class LassoController
 
         if (_drawingLasso)
         {
-            var prev = _lassoPoints[^1];
-            if (Math.Abs(pt.X - prev.X) < 3 && Math.Abs(pt.Y - prev.Y) < 3) return;
-            _lassoPoints.Add(pt);
-            _lassoLine.Points.Add(pt);
+            if (UseRectangle)
+            {
+                _rectCurrent = pt;
+                double x = Math.Min(_rectStart.X, _rectCurrent.X);
+                double y = Math.Min(_rectStart.Y, _rectCurrent.Y);
+                double w = Math.Abs(_rectCurrent.X - _rectStart.X);
+                double h = Math.Abs(_rectCurrent.Y - _rectStart.Y);
+                Canvas.SetLeft(_rectMarquee, x);
+                Canvas.SetTop(_rectMarquee, y);
+                _rectMarquee.Width = w;
+                _rectMarquee.Height = h;
+            }
+            else
+            {
+                var prev = _lassoPoints[^1];
+                if (Math.Abs(pt.X - prev.X) < 3 && Math.Abs(pt.Y - prev.Y) < 3) return;
+                _lassoPoints.Add(pt);
+                _lassoLine.Points.Add(pt);
+            }
         }
     }
 
@@ -132,13 +179,76 @@ internal sealed class LassoController
         {
             _drawingLasso = false;
             _lassoLine.Visibility = Visibility.Collapsed;
-            if (_lassoPoints.Count >= 3)
+            _rectMarquee.Visibility = Visibility.Collapsed;
+
+            if (UseRectangle)
             {
-                _selectionRect = _container.SelectWithPolyLine(_lassoPoints);
-                UpdateSelectionBox();
+                double x = Math.Min(_rectStart.X, _rectCurrent.X);
+                double y = Math.Min(_rectStart.Y, _rectCurrent.Y);
+                double w = Math.Abs(_rectCurrent.X - _rectStart.X);
+                double h = Math.Abs(_rectCurrent.Y - _rectStart.Y);
+                if (w >= 4 || h >= 4)
+                {
+                    var dragRect = new Rect(x, y, Math.Max(1, w), Math.Max(1, h));
+                    _lastDragBounds = dragRect;
+                    _selectionRect = SelectStrokesInRect(dragRect);
+                    UpdateSelectionBox();
+                }
             }
-            _lassoPoints.Clear();
+            else
+            {
+                if (_lassoPoints.Count >= 3)
+                {
+                    double minX = _lassoPoints.Min(p => p.X);
+                    double minY = _lassoPoints.Min(p => p.Y);
+                    double maxX = _lassoPoints.Max(p => p.X);
+                    double maxY = _lassoPoints.Max(p => p.Y);
+                    _lastDragBounds = new Rect(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY));
+                    _selectionRect = _container.SelectWithPolyLine(_lassoPoints);
+                    UpdateSelectionBox();
+                }
+                _lassoPoints.Clear();
+            }
         }
+    }
+
+    private Rect SelectStrokesInRect(Rect rect)
+    {
+        double minX = double.PositiveInfinity, minY = double.PositiveInfinity;
+        double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity;
+        bool any = false;
+
+        foreach (var s in _container.GetStrokes())
+        {
+            var br = s.BoundingRect;
+            if (br.X > rect.Right || br.Right < rect.X || br.Y > rect.Bottom || br.Bottom < rect.Y)
+            {
+                s.Selected = false;
+                continue;
+            }
+
+            bool hit = false;
+            foreach (var pt in s.GetInkPoints())
+            {
+                if (rect.Contains(pt.Position))
+                {
+                    hit = true;
+                    break;
+                }
+            }
+
+            s.Selected = hit;
+            if (hit)
+            {
+                any = true;
+                minX = Math.Min(minX, br.X);
+                minY = Math.Min(minY, br.Y);
+                maxX = Math.Max(maxX, br.Right);
+                maxY = Math.Max(maxY, br.Bottom);
+            }
+        }
+
+        return any ? new Rect(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY)) : Rect.Empty;
     }
 
     public bool DeleteSelected()

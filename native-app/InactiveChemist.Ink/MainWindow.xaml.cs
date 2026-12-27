@@ -89,6 +89,8 @@ public sealed partial class MainWindow : Window
     private bool _suppressUiEvents;
     private bool _switchingPage;
     private int _inkSuspendCount;
+    private uint? _overlayPointerId;
+    private bool _scrollLockedForOverlay;
     private string _lastDevice = "—";
     private string? _transient;
 
@@ -104,9 +106,13 @@ public sealed partial class MainWindow : Window
         SetupWindowChrome();
         SetupInk();
 
-        _lasso = new LassoController(OverlayLayer, Ink.InkPresenter.StrokeContainer, _history, MarkDirty);
+        _lasso = new LassoController(OverlayLayer, Ink.InkPresenter.StrokeContainer, _history, MarkDirty)
+        {
+            UseRectangle = _db.GetSetting("lasso_shape") == "rect",
+        };
         _laser = new LaserOverlay(OverlayLayer);
         _objects = new BoardObjectManager(ObjectLayer, _db);
+        UpdateLassoModeVisual();
 
         BuildPenGallery();
 
@@ -195,6 +201,17 @@ public sealed partial class MainWindow : Window
         if (_tool != ToolMode.Lasso && _tool != ToolMode.Laser) return;
         // Keep touch for palm rejection / ScrollViewer pan & pinch-zoom
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch) return;
+
+        // Prevent ScrollViewer DirectManipulation from hijacking Stylus/Pen drags into page scrolling
+        if (e.Pointer.PointerDeviceType == PointerDeviceType.Pen)
+        {
+            Scroller.CancelDirectManipulations();
+            Scroller.VerticalScrollMode = ScrollMode.Disabled;
+            Scroller.HorizontalScrollMode = ScrollMode.Disabled;
+            _scrollLockedForOverlay = true;
+        }
+
+        _overlayPointerId = e.Pointer.PointerId;
         OverlayLayer.CapturePointer(e.Pointer);
         var pt = e.GetCurrentPoint(OverlayLayer).Position;
         if (_tool == ToolMode.Lasso)
@@ -210,6 +227,7 @@ public sealed partial class MainWindow : Window
     {
         if (_tool != ToolMode.Lasso && _tool != ToolMode.Laser) return;
         if (e.Pointer.PointerDeviceType == PointerDeviceType.Touch) return;
+        if (_overlayPointerId != e.Pointer.PointerId) return;
         var cur = e.GetCurrentPoint(OverlayLayer);
         if (!cur.IsInContact) return;
         if (_tool == ToolMode.Lasso)
@@ -222,11 +240,26 @@ public sealed partial class MainWindow : Window
 
     private void Overlay_PointerReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (_overlayPointerId != null && e.Pointer.PointerId != _overlayPointerId) return;
+        _overlayPointerId = null;
+
+        if (_scrollLockedForOverlay)
+        {
+            _scrollLockedForOverlay = false;
+            Scroller.VerticalScrollMode = ScrollMode.Auto;
+            Scroller.HorizontalScrollMode = ScrollMode.Auto;
+        }
+
         if (_tool != ToolMode.Lasso && _tool != ToolMode.Laser) return;
         OverlayLayer.ReleasePointerCaptures();
         if (_tool == ToolMode.Lasso)
         {
-            if (!_objects.TryPointerReleased()) _lasso.PointerReleased();
+            if (!_objects.TryPointerReleased())
+            {
+                _lasso.PointerReleased();
+                if (!_lasso.HasSelection && !_lasso.LastDragBounds.IsEmpty)
+                    _objects.TrySelectInRect(_lasso.LastDragBounds);
+            }
         }
         else if (_tool == ToolMode.Laser) _laser.End();
         e.Handled = true;
@@ -472,6 +505,17 @@ public sealed partial class MainWindow : Window
         bool useOverlay = _tool == ToolMode.Lasso || _tool == ToolMode.Laser;
         OverlayLayer.IsHitTestVisible = !suspended && useOverlay;
         OverlayLayer.Background = (!suspended && useOverlay) ? new SolidColorBrush(Colors.Transparent) : null;
+        // Disable System DirectManipulation on OverlayLayer when Lasso/Laser is active so Pen drags select instead of scrolling
+        OverlayLayer.ManipulationMode = (!suspended && useOverlay)
+            ? (ManipulationModes.TranslateX | ManipulationModes.TranslateY)
+            : ManipulationModes.System;
+        if ((!useOverlay || suspended) && _scrollLockedForOverlay)
+        {
+            _scrollLockedForOverlay = false;
+            _overlayPointerId = null;
+            Scroller.VerticalScrollMode = ScrollMode.Auto;
+            Scroller.HorizontalScrollMode = ScrollMode.Auto;
+        }
         Ink.Visibility = widgetOpen ? Visibility.Collapsed : Visibility.Visible;
         ip.IsInputEnabled = !suspended && !useOverlay;
         ip.InputDeviceTypes = suspended
@@ -519,6 +563,70 @@ public sealed partial class MainWindow : Window
 
     private void Lasso_Click(object sender, RoutedEventArgs e) =>
         SetTool(LassoToggle.IsChecked == true ? ToolMode.Lasso : ToolMode.Pen);
+
+    private void UpdateLassoModeVisual()
+    {
+        bool rect = _lasso.UseRectangle;
+        LassoIcon.Glyph = rect ? "\uF407" : "\uEF20";
+        LassoLabel.Text = rect ? "Chọn □" : "Chọn";
+        ToolTipService.SetToolTip(
+            LassoToggle,
+            rect
+                ? "Chọn vùng hình chữ nhật & di chuyển nét/công thức (L)"
+                : "Khoanh chọn tự do & di chuyển nét/công thức (L)");
+    }
+
+    private void LassoMode_Click(object sender, RoutedEventArgs e)
+    {
+        var flyout = new Flyout();
+        var freeBtn = new Button
+        {
+            Content = _lasso.UseRectangle ? "Khoanh tự do (Lasso)" : "✓ Khoanh tự do (Lasso)",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+        };
+        var rectBtn = new Button
+        {
+            Content = _lasso.UseRectangle ? "✓ Chọn hình chữ nhật (□)" : "Chọn hình chữ nhật (□)",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+        };
+        freeBtn.Click += (_, _) =>
+        {
+            _lasso.UseRectangle = false;
+            _db.SetSetting("lasso_shape", "freehand");
+            UpdateLassoModeVisual();
+            SetTool(ToolMode.Lasso);
+            flyout.Hide();
+            ShowStatus("Chế độ chọn: Khoanh tự do (Lasso).");
+        };
+        rectBtn.Click += (_, _) =>
+        {
+            _lasso.UseRectangle = true;
+            _db.SetSetting("lasso_shape", "rect");
+            UpdateLassoModeVisual();
+            SetTool(ToolMode.Lasso);
+            flyout.Hide();
+            ShowStatus("Chế độ chọn: Hình chữ nhật (□).");
+        };
+
+        flyout.Content = new StackPanel
+        {
+            Spacing = 6,
+            Width = 210,
+            Children =
+            {
+                new TextBlock { Text = "Kiểu vùng chọn (L)", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 },
+                freeBtn,
+                rectBtn,
+            },
+        };
+        ShowFlyoutGuarded(flyout, (FrameworkElement)sender);
+    }
 
     private void Laser_Click(object sender, RoutedEventArgs e) =>
         SetTool(LaserToggle.IsChecked == true ? ToolMode.Laser : ToolMode.Pen);
@@ -1204,7 +1312,7 @@ public sealed partial class MainWindow : Window
         string tool = _tool switch
         {
             ToolMode.Eraser => "Tẩy (E)",
-            ToolMode.Lasso => "Khoanh chọn (L)",
+            ToolMode.Lasso => _lasso.UseRectangle ? "Chọn hình chữ nhật (L)" : "Khoanh chọn (L)",
             ToolMode.Laser => "Laser (K)",
             _ => $"{_pens[_penIndex].Name} {_pens[_penIndex].Width:0.##}px",
         };

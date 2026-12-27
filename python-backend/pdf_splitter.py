@@ -701,14 +701,173 @@ def merge_answer_batches(batches: list[dict[str, Any]]) -> dict[str, Any]:
     return {"mcq": mcq, "true_false": true_false, "short_answer": short_answer}
 
 
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_M_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
+_A_NS = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+_R_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_V_NS = "{urn:schemas-microsoft-com:vml}"
+
+
+def _omml_to_text(node: Any) -> str:
+    """Chuyển cây XML OMML (m:oMath) trong file Word sang chuỗi công thức đọc được cho Gemini."""
+    tag = node.tag
+    if tag == f"{_M_NS}t":
+        return node.text or ""
+    if tag == f"{_M_NS}f":
+        num = node.find(f"{_M_NS}num")
+        den = node.find(f"{_M_NS}den")
+        return f"({_omml_to_text(num) if num is not None else ''})/({_omml_to_text(den) if den is not None else ''})"
+    if tag == f"{_M_NS}sSup":
+        e = node.find(f"{_M_NS}e")
+        sup = node.find(f"{_M_NS}sup")
+        return f"{_omml_to_text(e) if e is not None else ''}^({_omml_to_text(sup) if sup is not None else ''})"
+    if tag == f"{_M_NS}sSub":
+        e = node.find(f"{_M_NS}e")
+        sub = node.find(f"{_M_NS}sub")
+        return f"{_omml_to_text(e) if e is not None else ''}_({_omml_to_text(sub) if sub is not None else ''})"
+    if tag == f"{_M_NS}sSubSup":
+        e = node.find(f"{_M_NS}e")
+        sub = node.find(f"{_M_NS}sub")
+        sup = node.find(f"{_M_NS}sup")
+        return (
+            f"{_omml_to_text(e) if e is not None else ''}"
+            f"_({_omml_to_text(sub) if sub is not None else ''})"
+            f"^({_omml_to_text(sup) if sup is not None else ''})"
+        )
+    if tag == f"{_M_NS}rad":
+        e = node.find(f"{_M_NS}e")
+        deg = node.find(f"{_M_NS}deg")
+        deg_txt = _omml_to_text(deg).strip() if deg is not None else ""
+        e_txt = _omml_to_text(e) if e is not None else ""
+        return f"root({deg_txt}, {e_txt})" if deg_txt else f"sqrt({e_txt})"
+    return "".join(_omml_to_text(child) for child in node)
+
+
+def _extract_docx_content_for_gemini(docx_path: Path) -> tuple[str, list[tuple[bytes, str]]]:
+    """
+    Trích xuất toàn bộ nội dung đề thi từ file Word (.docx) theo đúng thứ tự đọc:
+    - Văn bản từng đoạn (giữ nguyên ký hiệu chỉ số trên/dưới, xuống dòng)
+    - Công thức toán/hóa học OMML (m:oMath)
+    - Bảng biểu (bảng số liệu, bảng Đúng/Sai, bảng đáp án)
+    - Hình ảnh nhúng (PNG/JPEG/WEBP/GIF) gắn nhãn [Hình 1], [Hình 2]... đúng vị trí
+    """
+    from docx import Document
+
+    doc = Document(str(docx_path))
+    rels = doc.part.rels
+    lines: list[str] = []
+    images: list[tuple[bytes, str]] = []
+    seen_rids: dict[str, int] = {}
+
+    supported_mimes = {
+        "image/png": "image/png",
+        "image/jpeg": "image/jpeg",
+        "image/jpg": "image/jpeg",
+        "image/webp": "image/webp",
+        "image/gif": "image/gif",
+    }
+
+    def _register_image(rid: str) -> str:
+        if not rid or rid not in rels:
+            return ""
+        if rid in seen_rids:
+            return f" [Hình {seen_rids[rid]}] "
+        try:
+            part = rels[rid].target_part
+            ctype = (getattr(part, "content_type", "") or "").lower()
+            mime = supported_mimes.get(ctype)
+            if not mime:
+                return ""
+            blob = part.blob
+            if not blob or len(blob) < 400:
+                return ""
+            if len(images) >= 24:
+                return ""
+            images.append((blob, mime))
+            idx = len(images)
+            seen_rids[rid] = idx
+            return f" [Hình {idx}] "
+        except Exception:
+            return ""
+
+    def _paragraph_to_text(p_el: Any) -> str:
+        chunks: list[str] = []
+        for child in p_el:
+            ctag = child.tag
+            if ctag == f"{_W_NS}r":
+                # Kiểm tra chỉ số trên/dưới (superscript/subscript)
+                rpr = child.find(f"{_W_NS}rPr")
+                valign = None
+                if rpr is not None:
+                    va = rpr.find(f"{_W_NS}vertAlign")
+                    if va is not None:
+                        valign = va.get(f"{_W_NS}val")
+                run_parts: list[str] = []
+                for sub in child:
+                    stag = sub.tag
+                    if stag == f"{_W_NS}t":
+                        run_parts.append(sub.text or "")
+                    elif stag == f"{_W_NS}tab":
+                        run_parts.append("\t")
+                    elif stag in (f"{_W_NS}br", f"{_W_NS}cr"):
+                        run_parts.append("\n")
+                    elif stag == f"{_W_NS}drawing":
+                        for blip in sub.iter(f"{_A_NS}blip"):
+                            rid = blip.get(f"{_R_NS}embed")
+                            if rid:
+                                run_parts.append(_register_image(rid))
+                    elif stag == f"{_W_NS}pict":
+                        for im in sub.iter(f"{_V_NS}imagedata"):
+                            rid = im.get(f"{_R_NS}id")
+                            if rid:
+                                run_parts.append(_register_image(rid))
+                txt = "".join(run_parts)
+                if txt:
+                    if valign == "superscript":
+                        chunks.append(f"^{txt}")
+                    elif valign == "subscript":
+                        chunks.append(f"_{txt}")
+                    else:
+                        chunks.append(txt)
+            elif ctag in (f"{_M_NS}oMath", f"{_M_NS}oMathPara"):
+                mtxt = _omml_to_text(child).strip()
+                if mtxt:
+                    chunks.append(f" {mtxt} ")
+            elif ctag == f"{_W_NS}hyperlink":
+                chunks.append(_paragraph_to_text(child))
+        return "".join(chunks).strip()
+
+    body = doc.element.body
+    for child in body:
+        tag = child.tag
+        if tag == f"{_W_NS}p":
+            txt = _paragraph_to_text(child)
+            if txt:
+                lines.append(txt)
+        elif tag == f"{_W_NS}tbl":
+            lines.append("[BẢNG]")
+            for tr in child.findall(f"{_W_NS}tr"):
+                row_cells: list[str] = []
+                for tc in tr.findall(f"{_W_NS}tc"):
+                    cell_lines = [
+                        t for t in (_paragraph_to_text(p) for p in tc.findall(f"{_W_NS}p")) if t
+                    ]
+                    row_cells.append(" / ".join(cell_lines))
+                if any(row_cells):
+                    lines.append(" | ".join(row_cells))
+            lines.append("[/BẢNG]")
+
+    return "\n".join(lines), images
+
+
 def solve_exam_answers_with_gemini(
     input_path: str | Path,
     cfg: BackendConfig,
     on_progress: Any | None = None,
 ) -> dict[str, Any]:
     """
-    Dùng Gemini Vision API (thinking_level='medium') tự giải toàn bộ đề thi (không giới hạn số trang)
-    bằng cách tự động chia đợt 7 trang/lần, giữ ngữ cảnh PHẦN I/II/III, báo tiến trình trực tiếp
+    Dùng Gemini Vision API (thinking_level='medium') tự giải toàn bộ đề thi (PDF / Word .docx / Ảnh)
+    bằng cách tự động chia đợt 7 trang/lần đối với PDF, giữ ngữ cảnh PHẦN I/II/III, báo tiến trình trực tiếp
     và gộp sạch toàn bộ đáp án Phần I / II / III.
     """
     if not cfg.api_key:
@@ -721,11 +880,40 @@ def solve_exam_answers_with_gemini(
 
     client = genai.Client(api_key=cfg.api_key)
     path = Path(input_path)
+    ext = path.suffix.lower()
 
-    if path.suffix.lower() != ".pdf":
+    if ext == ".docx":
+        if on_progress:
+            on_progress(1, 2, "Đang đọc nội dung & hình ảnh file Word (.docx)...")
+        docx_text, docx_images = _extract_docx_content_for_gemini(path)
+        if not docx_text.strip() and not docx_images:
+            return {"mcq": [], "true_false": [], "short_answer": [], "failedBatches": []}
+        if on_progress:
+            on_progress(2, 2, f"Gemini AI đang giải đề Word ({len(docx_images)} hình ảnh nhúng)...")
+        parts: list[Any] = [
+            SOLVE_EXAM_ANSWERS_PROMPT
+            + "\n\nDưới đây là toàn bộ nội dung đề thi được trích xuất từ file Word (.docx). "
+            "Các ký hiệu [Hình 1], [Hình 2]... tương ứng theo đúng thứ tự các ảnh đính kèm bên dưới:\n\n"
+            + docx_text
+        ]
+        for img_bytes, mime in docx_images:
+            parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
+        resp = call_gemini_with_retry(
+            client,
+            cfg,
+            contents=parts,
+            gen_config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0.0),
+            thinking_level="medium",
+        )
+        data = safe_parse_llm_json((resp.text or "{}").strip())
+        merged = merge_answer_batches([data])
+        merged["failedBatches"] = []
+        return merged
+
+    if ext != ".pdf":
         if on_progress:
             on_progress(1, 1, "Đang giải ảnh đề thi...")
-        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
         resp = call_gemini_with_retry(
             client,
             cfg,
@@ -831,7 +1019,8 @@ def extract_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> d
     path = Path(input_path)
     parts: list[Any] = [ANSWER_EXTRACT_PROMPT]
 
-    if path.suffix.lower() == ".pdf":
+    ext = path.suffix.lower()
+    if ext == ".pdf":
         doc = pymupdf.open(str(path))
         try:
             # Ưu tiên các trang cuối nếu đề dài (> 4 trang) vì bảng đáp án thường ở cuối
@@ -844,8 +1033,15 @@ def extract_answers_with_gemini(input_path: str | Path, cfg: BackendConfig) -> d
                 parts.append(types.Part.from_bytes(data=png, mime_type="image/png"))
         finally:
             doc.close()
+    elif ext == ".docx":
+        docx_text, docx_images = _extract_docx_content_for_gemini(path)
+        parts.append(
+            "Nội dung file Word (.docx) cần trích xuất bảng đáp án (nếu có):\n\n" + docx_text
+        )
+        for img_bytes, mime in docx_images:
+            parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
     else:
-        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+        mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
         parts.append(types.Part.from_bytes(data=path.read_bytes(), mime_type=mime))
 
     resp = call_gemini_with_retry(

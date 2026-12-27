@@ -617,7 +617,7 @@ public sealed partial class MainWindow
 
         var solveAiBtn = new Button
         {
-            Content = "Gemini AI tự giải đề (chọn PDF / Ảnh)…",
+            Content = "Gemini AI tự giải đề (PDF / Word / Ảnh)…",
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = (Brush)Application.Current.Resources["IcAccent"],
             Foreground = (Brush)Application.Current.Resources["IcChalk"],
@@ -655,7 +655,7 @@ public sealed partial class MainWindow
 
         var extractOnlyBtn = new Button
         {
-            Content = "Bóc tách bảng đáp án có sẵn (PDF / Ảnh)…",
+            Content = "Bóc tách bảng đáp án có sẵn (PDF / Word / Ảnh)…",
             HorizontalAlignment = HorizontalAlignment.Stretch,
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(12, 6, 12, 6),
@@ -675,7 +675,7 @@ public sealed partial class MainWindow
     private async Task PickAndRunAnswersAsync(bool solveWithAi)
     {
         var open = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
-        foreach (var ext in new[] { ".pdf", ".png", ".jpg", ".jpeg", ".webp" }) open.FileTypeFilter.Add(ext);
+        foreach (var ext in new[] { ".pdf", ".docx", ".png", ".jpg", ".jpeg", ".webp" }) open.FileTypeFilter.Add(ext);
         WinRT.Interop.InitializeWithWindow.Initialize(open, WinRT.Interop.WindowNative.GetWindowHandle(this));
         var file = await open.PickSingleFileAsync();
         if (file == null) return;

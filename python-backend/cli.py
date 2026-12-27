@@ -200,7 +200,7 @@ def _run_extract_answers(args: argparse.Namespace, cfg: BackendConfig) -> dict[s
     elif Path(args.input).suffix.lower() == ".pdf":
         answers = extract_answers_local(args.input)
     else:
-        raise ValueError("Cần GEMINI_API_KEY để bóc tách đáp án từ file ảnh.")
+        raise ValueError("Cần GEMINI_API_KEY để bóc tách đáp án từ file Word (.docx) hoặc file ảnh.")
     return {"ok": True, "answers": answers, "solvedByAi": False}
 
 

@@ -249,6 +249,24 @@ internal sealed class BoardObjectManager
         return true;
     }
 
+    public bool TrySelectInRect(Rect selectionRect)
+    {
+        if (selectionRect.IsEmpty || selectionRect.Width < 2 || selectionRect.Height < 2) return false;
+        for (int i = _entries.Count - 1; i >= 0; i--)
+        {
+            var e = _entries[i];
+            var r = new Rect(e.Record.X, e.Record.Y, e.Record.Width, e.Record.Height);
+            bool intersects = !(r.X > selectionRect.Right || r.Right < selectionRect.X ||
+                                r.Y > selectionRect.Bottom || r.Bottom < selectionRect.Y);
+            if (intersects)
+            {
+                Select(e);
+                return true;
+            }
+        }
+        return false;
+    }
+
     public bool TryPointerReleased()
     {
         if (!_dragging && !_resizing) return false;

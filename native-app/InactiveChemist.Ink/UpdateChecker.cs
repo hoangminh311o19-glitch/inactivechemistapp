@@ -18,7 +18,7 @@ public sealed record UpdateCheckResult(
 /// </summary>
 internal static class UpdateChecker
 {
-    public const string CurrentVersion = "2.0.7";
+    public const string CurrentVersion = "2.0.8";
     private const string RepoApiUrl = "https://api.github.com/repos/hoangminh311o19-glitch/inactivechemistapp/releases/latest";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
