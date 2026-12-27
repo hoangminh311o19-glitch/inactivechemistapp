@@ -1,5 +1,5 @@
 ﻿import { lazy, Suspense, useEffect, useRef, useState } from 'react'
-import { ChevronRight, HelpCircle } from 'lucide-react'
+import { ChevronRight, Eye, HelpCircle } from 'lucide-react'
 import { focusPageCenter, isBoardTextEditing, redoBoard, selectAllBoardElements, undoBoard } from './components/canvas/boardApi'
 import DrawingCanvas from './components/canvas/DrawingCanvas'
 import PenGallery from './components/canvas/PenGallery'
@@ -22,10 +22,12 @@ export default function App() {
   const currentPageId = useAppStore((s) => s.currentPageId)
   const showFrame169 = useAppStore((s) => s.showFrame169)
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed)
+  const teachBarsHidden = useAppStore((s) => s.teachBarsHidden)
   const organicOpen = useAppStore((s) => s.widget === 'organic')
   const toggleMode = useAppStore((s) => s.toggleMode)
   const toggleSidebar = useAppStore((s) => s.toggleSidebar)
   const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed)
+  const toggleTeachBarsHidden = useAppStore((s) => s.toggleTeachBarsHidden)
 
   const mainRef = useRef<HTMLElement>(null)
   const autoCollapsedRef = useRef(false)
@@ -124,6 +126,11 @@ export default function App() {
         setShowHelp((v) => !v)
         return
       }
+      if ((e.key === 'F2' || (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'h')) && useAppStore.getState().mode === 'teach') {
+        e.preventDefault()
+        toggleTeachBarsHidden()
+        return
+      }
       if (e.key === 'Escape' && showHelp) {
         setShowHelp(false)
         return
@@ -169,6 +176,7 @@ export default function App() {
   }, [toggleMode, showHelp])
 
   const teach = mode === 'teach'
+  const hideTeachBars = teach && teachBarsHidden
 
   // Canvas luôn nằm cùng vị trí trong cây React => đổi mode không làm mất nét vẽ đang dở.
   return (
@@ -176,7 +184,7 @@ export default function App() {
       {!teach && <TopToolbar />}
       <div className="flex min-h-0 flex-1">
         {!teach && !sidebarCollapsed && <Sidebar />}
-        <main ref={mainRef} className="relative min-w-0 flex-1">
+        <main ref={mainRef} className={`relative min-w-0 flex-1 ${hideTeachBars ? 'teach-bars-hidden' : ''}`}>
           {!teach && sidebarCollapsed && (
             <button
               type="button"
@@ -191,19 +199,31 @@ export default function App() {
             </button>
           )}
           <DrawingCanvas key={currentPageId} pageId={currentPageId} />
-          {!organicOpen && <PenGallery />}
+          {!organicOpen && !hideTeachBars && <PenGallery />}
           {organicOpen && (
             <Suspense fallback={null}>
               <OrganicCanvasOverlay />
             </Suspense>
           )}
           {teach && showFrame169 && <FrameOverlay />}
-          {teach && <FloatingDock />}
+          {teach && !hideTeachBars && <FloatingDock />}
+          {hideTeachBars && (
+            <button
+              type="button"
+              onClick={toggleTeachBarsHidden}
+              title="Hiện lại thanh vẽ & thanh công cụ Giảng dạy (F2 hoặc Alt + H)"
+              className="pointer-events-auto absolute right-12 bottom-3 z-50 flex items-center gap-1.5 rounded-lg border border-[#3E4A44] bg-[#2D3732]/85 px-2.5 py-1.5 text-xs font-medium text-[#C8925A] opacity-65 shadow-lg backdrop-blur-sm transition hover:border-[#C8925A] hover:bg-[#3E4A44] hover:text-[#F5F3EE] hover:opacity-100"
+            >
+              <Eye size={14} /> Hiện thanh công cụ
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowHelp(true)}
             title="Hướng dẫn sử dụng & Phím tắt Inactive Chemist (F1)"
-            className="pointer-events-auto absolute right-3 bottom-3 z-40 flex h-8 w-8 items-center justify-center rounded-lg border border-[#3E4A44] bg-[#2D3732] text-[#C8925A] shadow-lg transition hover:border-[#C8925A] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
+            className={`pointer-events-auto absolute right-3 bottom-3 z-40 flex h-8 w-8 items-center justify-center rounded-lg border border-[#3E4A44] bg-[#2D3732] text-[#C8925A] shadow-lg transition hover:border-[#C8925A] hover:bg-[#3E4A44] hover:text-[#F5F3EE] ${
+              hideTeachBars ? 'opacity-50 hover:opacity-100' : ''
+            }`}
           >
             <HelpCircle size={16} />
           </button>

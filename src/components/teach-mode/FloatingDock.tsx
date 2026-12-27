@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Frame, GripVertical, Hexagon, Moon, PencilRuler, Redo2, Sun, Undo2, Wand2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, EyeOff, Frame, GripVertical, Hexagon, Moon, PencilRuler, Redo2, Sun, Undo2, Wand2 } from 'lucide-react'
 import { useAppStore } from '../../store/useAppStore'
 import { activateBoardTool, redoBoard, undoBoard } from '../canvas/boardApi'
 import ColorPaletteButton from '../widgets/ColorPaletteButton'
@@ -22,6 +22,7 @@ export default function FloatingDock() {
   const closeWidget = useAppStore((s) => s.closeWidget)
   const stepPage = useAppStore((s) => s.stepPage)
   const setMode = useAppStore((s) => s.setMode)
+  const toggleTeachBarsHidden = useAppStore((s) => s.toggleTeachBarsHidden)
 
   const isOrganic = widget === 'organic'
   const isLaser = !isOrganic && activeBoardTool === 'laser'
@@ -125,6 +126,9 @@ export default function FloatingDock() {
       <span className="mx-1 h-5 w-px bg-[#3E4A44]" />
       <WidgetButtons variant="dark" />
       <span className="mx-1 h-5 w-px bg-[#3E4A44]" />
+      <button className={btn} onClick={toggleTeachBarsHidden} title="Ẩn toàn bộ thanh vẽ & công cụ (F2 hoặc Alt + H)">
+        <EyeOff size={16} />
+      </button>
       <button className={btn} onClick={() => setMode('prep')} title="Ctrl + Tab">
         <PencilRuler size={18} /> Soạn bài
       </button>

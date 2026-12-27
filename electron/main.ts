@@ -11,8 +11,9 @@ import zlib from 'node:zlib'
 const DEV_URL = process.env.VITE_DEV_SERVER_URL
 const DIST = path.join(__dirname, '../dist')
 
-// Bật tăng tốc phần cứng GPU ổn định theo đúng tần số quét màn hình (tránh quá tải GPU/CPU)
+// Bật tăng tốc phần cứng GPU & Windows DirectInk Delegated Ink Trail (giảm độ trễ nét bút 30–60ms)
 app.commandLine.appendSwitch('enable-gpu-rasterization')
+app.commandLine.appendSwitch('enable-features', 'DelegatedInkTrail')
 app.commandLine.appendSwitch('enable-zero-copy')
 
 // Bản build chạy qua giao thức app:// thay vì file://: file:// coi mỗi file là một origin riêng

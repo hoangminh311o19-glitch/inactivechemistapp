@@ -32,9 +32,7 @@ export default function WidgetHost() {
     <>
       <Suspense fallback={null}>
         {widget === 'periodic' && <PeriodicTableModal />}
-        {(widget === 'formula' || widget === 'subscript') && (
-          <ChemFormulaModal initialTab={widget === 'subscript' ? 'unicode' : 'katex'} />
-        )}
+        {widget === 'formula' && <ChemFormulaModal />}
         {widget === 'labware' && <LabwareLibrary />}
       </Suspense>
       <LabwareInspector />

@@ -7,8 +7,8 @@ import { idbStorage } from './idbStorage'
 export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
 export type PagePattern = 'none' | 'ruled' | 'grid' | 'hex'
-/** Widget đang mở (chỉ UI, không lưu). 'subscript' = tab gõ nhanh của ChemFormulaModal. */
-export type WidgetId = 'periodic' | 'formula' | 'subscript' | 'organic' | 'labware'
+/** Widget đang mở (chỉ UI, không lưu). */
+export type WidgetId = 'periodic' | 'formula' | 'organic' | 'labware'
 export type AppAction = 'import-pdf' | 'ocr-word' | 'overwrite-pdf' | 'export-pdf' | 'settings'
 
 export interface PenPreset {
@@ -156,6 +156,7 @@ interface AppState {
   customBoardBg: string | null
   showFrame169: boolean
   sidebarCollapsed: boolean
+  teachBarsHidden: boolean
   profileName: string
   profileSubtitle: string
   profileAvatar: string | null
@@ -192,6 +193,8 @@ interface AppState {
   toggleFrame169: () => void
   toggleSidebar: () => void
   setSidebarCollapsed: (collapsed: boolean) => void
+  toggleTeachBarsHidden: () => void
+  setTeachBarsHidden: (hidden: boolean) => void
   setProfile: (patch: { profileName?: string; profileSubtitle?: string; profileAvatar?: string | null }) => void
   resetProfile: () => void
   setGeminiApiKey: (key: string) => void
@@ -280,6 +283,7 @@ export const useAppStore = create<AppState>()(
       customBoardBg: null,
       showFrame169: false,
       sidebarCollapsed: false,
+      teachBarsHidden: false,
       profileName: 'Inactive Chemist',
       profileSubtitle: 'Chalkboard Chemistry Lab',
       profileAvatar: null,
@@ -335,6 +339,8 @@ export const useAppStore = create<AppState>()(
       toggleFrame169: () => set({ showFrame169: !get().showFrame169 }),
       toggleSidebar: () => set({ sidebarCollapsed: !get().sidebarCollapsed }),
       setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
+      toggleTeachBarsHidden: () => set({ teachBarsHidden: !get().teachBarsHidden }),
+      setTeachBarsHidden: (teachBarsHidden) => set({ teachBarsHidden }),
       setProfile: (patch) => set(patch),
       resetProfile: () =>
         set({

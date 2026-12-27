@@ -106,6 +106,13 @@
   display: none !important;
 }
 
+/* Chế độ ẩn thanh vẽ & công cụ trong Giảng dạy (F2 / Alt+H) cho bảng viết toàn màn hình */
+.teach-bars-hidden .chem-canvas .App-toolbar-container,
+.teach-bars-hidden .chem-canvas .App-menu_top,
+.teach-bars-hidden .chem-canvas .App-bottom-bar {
+  display: none !important;
+}
+
 html,
 body,
 #root {
