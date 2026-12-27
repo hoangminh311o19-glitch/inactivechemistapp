@@ -31,6 +31,9 @@ public sealed partial class MainWindow
     private string? _pendingWidget;
     private string? _pendingAnswersJson;
     private string _pendingAnswersTitle = "Đáp án";
+    private bool _pendingAnswersSolvedByAi;
+    private string? _pendingSolveFilePath;
+    private string _pendingSolveTitle = "DeThi";
 
     private void SetBusyProgress(bool active, string? message = null, double? percent = null)
     {
@@ -431,10 +434,16 @@ public sealed partial class MainWindow
 
                 if (!string.IsNullOrEmpty(res.AnswersJson) && res.AnswerCount > 0)
                 {
-                    _pendingAnswersJson = res.AnswersJson;
-                    _pendingAnswersTitle = title;
-                    AnswerBannerText.Text = $"Đã tìm thấy bảng đáp án ({res.AnswerCount} mục) cho \"{title}\".";
-                    AnswerBanner.Visibility = Visibility.Visible;
+                    ShowAnswersFoundBanner(
+                        res.AnswersJson, title,
+                        res.McqCount, res.TrueFalseCount, res.ShortAnswerCount,
+                        solvedByAi: false, warning: res.Warning);
+                }
+                else if (extractAns)
+                {
+                    ShowSolveWithAiSuggestionBanner(
+                        file.Path, title,
+                        $"Không tìm thấy bảng đáp án sẵn trong \"{title}\".");
                 }
                 else if (!string.IsNullOrEmpty(res.Warning))
                 {
@@ -545,7 +554,340 @@ public sealed partial class MainWindow
         }
     }
 
-    private async void ExportAnswers_Click(object sender, RoutedEventArgs e)
+    private void ShowAnswersFoundBanner(
+        string answersJson,
+        string title,
+        int mcq,
+        int tf,
+        int sa,
+        bool solvedByAi,
+        string? warning = null)
+    {
+        _pendingAnswersJson = answersJson;
+        _pendingAnswersTitle = title;
+        _pendingAnswersSolvedByAi = solvedByAi;
+        _pendingSolveFilePath = null;
+
+        int total = mcq + tf + sa;
+        string prefix = solvedByAi ? "Gemini AI đã giải xong" : "Đã tìm thấy bảng đáp án";
+        AnswerBannerText.Text = $"{prefix} {total} câu (P.I: {mcq} · P.II: {tf} · P.III: {sa}) — \"{title}\".";
+        SolveWithAiBannerBtn.Visibility = Visibility.Collapsed;
+        PreviewAnswersBannerBtn.Visibility = Visibility.Visible;
+        CopyAnswersBannerBtn.Visibility = Visibility.Visible;
+        ExportAnswersBannerBtn.Visibility = Visibility.Visible;
+        AnswerBanner.Visibility = Visibility.Visible;
+
+        if (!string.IsNullOrEmpty(warning)) ShowStatus(warning);
+        else ShowStatus(AnswerBannerText.Text);
+    }
+
+    private void ShowSolveWithAiSuggestionBanner(string filePath, string title, string message)
+    {
+        _pendingAnswersJson = null;
+        _pendingSolveFilePath = filePath;
+        _pendingSolveTitle = title;
+
+        AnswerBannerText.Text = message;
+        SolveWithAiBannerBtn.Visibility = Visibility.Visible;
+        PreviewAnswersBannerBtn.Visibility = Visibility.Collapsed;
+        CopyAnswersBannerBtn.Visibility = Visibility.Collapsed;
+        ExportAnswersBannerBtn.Visibility = Visibility.Collapsed;
+        AnswerBanner.Visibility = Visibility.Visible;
+        ShowStatus(message);
+    }
+
+    private void ExtractOrSolveAnswers_Click(object sender, RoutedEventArgs e)
+    {
+        var flyout = new Flyout();
+        var panel = new StackPanel { Spacing = 8, Width = 280 };
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Giải đề & Bóc tách đáp án (AI)",
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            FontSize = 13,
+        });
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Hỗ trợ cấu trúc đề P.I (A/B/C/D), P.II (Đúng/Sai a-d), P.III (Trả lời ngắn) và xuất file Word (.docx).",
+            FontSize = 11,
+            Foreground = (Brush)Application.Current.Resources["IcMuted"],
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var solveAiBtn = new Button
+        {
+            Content = "Gemini AI tự giải đề (chọn PDF / Ảnh)…",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = (Brush)Application.Current.Resources["IcAccent"],
+            Foreground = (Brush)Application.Current.Resources["IcChalk"],
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 7, 12, 7),
+            FontSize = 12,
+        };
+        solveAiBtn.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            await PickAndRunAnswersAsync(solveWithAi: true);
+        };
+        panel.Children.Add(solveAiBtn);
+
+        if (_currentPage != null && !string.IsNullOrWhiteSpace(_currentPage.PdfPath) && File.Exists(_currentPage.PdfPath))
+        {
+            var curPdfPath = _currentPage.PdfPath;
+            var curTitle = _currentPage.Title;
+            var solveCurBtn = new Button
+            {
+                Content = $"Giải đề PDF trang hiện tại",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12, 6, 12, 6),
+                FontSize = 12,
+                BorderBrush = (Brush)Application.Current.Resources["IcWood"],
+            };
+            solveCurBtn.Click += async (_, _) =>
+            {
+                flyout.Hide();
+                await RunExtractOrSolveAnswersAsync(curPdfPath, curTitle, solveWithAi: true);
+            };
+            panel.Children.Add(solveCurBtn);
+        }
+
+        var extractOnlyBtn = new Button
+        {
+            Content = "Bóc tách bảng đáp án có sẵn (PDF / Ảnh)…",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 6, 12, 6),
+            FontSize = 12,
+        };
+        extractOnlyBtn.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            await PickAndRunAnswersAsync(solveWithAi: false);
+        };
+        panel.Children.Add(extractOnlyBtn);
+
+        flyout.Content = panel;
+        ShowFlyoutGuarded(flyout, (FrameworkElement)sender);
+    }
+
+    private async Task PickAndRunAnswersAsync(bool solveWithAi)
+    {
+        var open = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        foreach (var ext in new[] { ".pdf", ".png", ".jpg", ".jpeg", ".webp" }) open.FileTypeFilter.Add(ext);
+        WinRT.Interop.InitializeWithWindow.Initialize(open, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var file = await open.PickSingleFileAsync();
+        if (file == null) return;
+
+        var title = Path.GetFileNameWithoutExtension(file.Path);
+        await RunExtractOrSolveAnswersAsync(file.Path, title, solveWithAi);
+    }
+
+    private async Task RunExtractOrSolveAnswersAsync(string filePath, string title, bool solveWithAi)
+    {
+        var (apiKey, model) = GetAiConfig();
+        if (solveWithAi && string.IsNullOrWhiteSpace(apiKey))
+        {
+            ShowStatus("Chưa có GEMINI_API_KEY — hãy bấm biểu tượng Cài đặt (⚙) ở góc trên Sidebar để nhập API key.");
+            return;
+        }
+
+        SetBusyProgress(
+            true,
+            solveWithAi
+                ? $"Gemini AI ({model}) đang đọc và giải đề \"{title}\"…"
+                : $"Đang bóc tách bảng đáp án từ \"{title}\"…",
+            null);
+
+        try
+        {
+            var res = await PythonBridge.ExtractAnswersAsync(
+                filePath,
+                useGemini: solveWithAi || !string.IsNullOrWhiteSpace(apiKey),
+                solveWithAi: solveWithAi,
+                apiKey,
+                model,
+                (msg, pct) => SetBusyProgress(true, msg, pct));
+
+            SetBusyProgress(false);
+
+            if (!res.Ok)
+            {
+                ShowStatus($"Lỗi giải đề / bóc đáp án: {res.Error}");
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(res.AnswersJson) && res.TotalCount > 0)
+            {
+                ShowAnswersFoundBanner(
+                    res.AnswersJson, title,
+                    res.McqCount, res.TrueFalseCount, res.ShortAnswerCount,
+                    res.SolvedByAi, res.Warning);
+                await ShowAnswersDialogAsync();
+            }
+            else if (!solveWithAi)
+            {
+                ShowSolveWithAiSuggestionBanner(
+                    filePath, title,
+                    $"Không tìm thấy bảng đáp án sẵn trong \"{title}\".");
+            }
+            else
+            {
+                ShowStatus("Gemini AI không trích xuất được câu hỏi nào từ tài liệu này.");
+            }
+        }
+        catch (Exception ex)
+        {
+            SetBusyProgress(false);
+            ShowStatus($"Lỗi giải đề / bóc đáp án: {ex.Message}");
+        }
+    }
+
+    private async void SolvePendingExamWithAi_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(_pendingSolveFilePath) || !File.Exists(_pendingSolveFilePath))
+        {
+            ShowStatus("Không tìm thấy file đề gốc để giải.");
+            return;
+        }
+        await RunExtractOrSolveAnswersAsync(_pendingSolveFilePath, _pendingSolveTitle, solveWithAi: true);
+    }
+
+    private async void PreviewAnswers_Click(object sender, RoutedEventArgs e) =>
+        await ShowAnswersDialogAsync();
+
+    private void CopyAnswers_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_pendingAnswersJson)) return;
+        CopyPendingAnswersToClipboard();
+    }
+
+    private void CopyPendingAnswersToClipboard()
+    {
+        if (string.IsNullOrEmpty(_pendingAnswersJson)) return;
+        var text = FormatAnswersPlainText(_pendingAnswersJson, _pendingAnswersTitle, _pendingAnswersSolvedByAi);
+        var pkg = new DataPackage();
+        pkg.SetText(text);
+        Clipboard.SetContent(pkg);
+        ShowStatus("Đã sao chép toàn bộ bảng đáp án vào Clipboard.");
+    }
+
+    private async Task ShowAnswersDialogAsync()
+    {
+        if (string.IsNullOrEmpty(_pendingAnswersJson)) return;
+        var formatted = FormatAnswersPlainText(_pendingAnswersJson, _pendingAnswersTitle, _pendingAnswersSolvedByAi);
+
+        var textBox = new TextBox
+        {
+            Text = formatted,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            MaxHeight = 420,
+            MinWidth = 460,
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(textBox, ScrollBarVisibility.Auto);
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = _pendingAnswersSolvedByAi
+                ? $"Bảng đáp án do Gemini AI giải — {_pendingAnswersTitle}"
+                : $"Bảng đáp án — {_pendingAnswersTitle}",
+            Content = textBox,
+            PrimaryButtonText = "Xuất đáp án (.docx)",
+            SecondaryButtonText = "Sao chép",
+            CloseButtonText = "Đóng",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+
+        PushInkSuspend();
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        finally
+        {
+            PopInkSuspend();
+        }
+
+        if (result == ContentDialogResult.Primary)
+        {
+            await ExportPendingAnswersDocxAsync();
+        }
+        else if (result == ContentDialogResult.Secondary)
+        {
+            CopyPendingAnswersToClipboard();
+        }
+    }
+
+    private static string FormatAnswersPlainText(string answersJson, string title, bool solvedByAi)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine(solvedByAi ? $"ĐÁP ÁN DO GEMINI AI GIẢI: {title}" : $"BẢNG ĐÁP ÁN: {title}");
+        try
+        {
+            using var doc = JsonDocument.Parse(answersJson);
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("mcq", out var mcq) && mcq.ValueKind == JsonValueKind.Array && mcq.GetArrayLength() > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"PHẦN I — Trắc nghiệm ({mcq.GetArrayLength()} câu):");
+                var items = new List<string>();
+                foreach (var item in mcq.EnumerateArray())
+                {
+                    var q = item.TryGetProperty("question", out var qEl) ? qEl.ToString() : "";
+                    var a = item.TryGetProperty("answer", out var aEl) ? aEl.ToString() : "";
+                    items.Add($"{q}: {a}");
+                }
+                for (int i = 0; i < items.Count; i += 5)
+                    sb.AppendLine("  " + string.Join("  |  ", items.Skip(i).Take(5)));
+            }
+
+            if (root.TryGetProperty("true_false", out var tf) && tf.ValueKind == JsonValueKind.Array && tf.GetArrayLength() > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"PHẦN II — Đúng / Sai ({tf.GetArrayLength()} câu):");
+                foreach (var item in tf.EnumerateArray())
+                {
+                    var q = item.TryGetProperty("question", out var qEl) ? qEl.ToString() : "";
+                    var parts = new List<string>();
+                    foreach (var prop in item.EnumerateObject())
+                    {
+                        if (prop.Name.Equals("question", StringComparison.OrdinalIgnoreCase)) continue;
+                        parts.Add($"{prop.Name}:{prop.Value}");
+                    }
+                    sb.AppendLine($"  {q}: {string.Join(" · ", parts)}");
+                }
+            }
+
+            if (root.TryGetProperty("short_answer", out var sa) && sa.ValueKind == JsonValueKind.Array && sa.GetArrayLength() > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"PHẦN III — Trả lời ngắn ({sa.GetArrayLength()} câu):");
+                foreach (var item in sa.EnumerateArray())
+                {
+                    var q = item.TryGetProperty("question", out var qEl) ? qEl.ToString() : "";
+                    var a = item.TryGetProperty("answer", out var aEl) ? aEl.ToString() : "";
+                    sb.AppendLine($"  {q}: {a}");
+                }
+            }
+        }
+        catch
+        {
+            sb.AppendLine(answersJson);
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private async void ExportAnswers_Click(object sender, RoutedEventArgs e) =>
+        await ExportPendingAnswersDocxAsync();
+
+    private async Task ExportPendingAnswersDocxAsync()
     {
         if (string.IsNullOrEmpty(_pendingAnswersJson)) return;
         var save = new FileSavePicker

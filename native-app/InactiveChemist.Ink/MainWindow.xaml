@@ -180,7 +180,7 @@
                             </Border>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="Inactive Chemist" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource IcChalk}" />
-                                <TextBlock Text="v2.0.5 · Native DirectInk" FontSize="11" Foreground="{StaticResource IcWood}" />
+                                <TextBlock Text="v2.0.6 · Native DirectInk" FontSize="11" Foreground="{StaticResource IcWood}" />
                             </StackPanel>
                         </StackPanel>
                         <Button Style="{StaticResource IcToolButton}" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -288,6 +288,13 @@
                                     <TextBlock Text="OCR sang Word (.docx)" FontSize="12" />
                                 </StackPanel>
                             </Button>
+                            <Button HorizontalAlignment="Stretch" Style="{StaticResource IcToolButton}" Click="ExtractOrSolveAnswers_Click"
+                                    ToolTipService.ToolTip="Bóc tách bảng đáp án có sẵn hoặc nhờ Gemini AI tự giải đề (PDF / Ảnh) &amp; xuất Word (.docx)">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE9D5;" FontSize="13" Foreground="{StaticResource IcWood}" />
+                                    <TextBlock Text="Giải đề / Đáp án (AI)" FontSize="12" />
+                                </StackPanel>
+                            </Button>
                             <Button HorizontalAlignment="Stretch" Style="{StaticResource IcToolButton}" Click="ExportPdf_Click"
                                     ToolTipService.ToolTip="Xuất trang hiện tại (kèm nét viết &amp; công thức) ra file PDF">
                                 <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
@@ -315,14 +322,21 @@
                 </Grid>
             </ScrollViewer>
 
-            <!-- Answer Key Banner (appears when Smart Import PDF finds answers) -->
+            <!-- Answer Key Banner (appears when Smart Import PDF or AI Solver finds/solves answers, or offers Gemini AI solve) -->
             <Border x:Name="AnswerBanner" Grid.Column="1" Visibility="Collapsed"
                     HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0"
                     Background="#F02D3732" BorderBrush="{StaticResource IcWood}" BorderThickness="1.5"
                     CornerRadius="12" Padding="14,8">
-                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <TextBlock x:Name="AnswerBannerText" FontSize="13" Foreground="{StaticResource IcChalk}" VerticalAlignment="Center" />
-                    <Button Content="Xuất đáp án (.docx)" Background="{StaticResource IcAccent}" Foreground="{StaticResource IcChalk}"
+                    <Button x:Name="SolveWithAiBannerBtn" Content="Nhờ Gemini AI tự giải đề" Visibility="Collapsed"
+                            Background="{StaticResource IcAccent}" Foreground="{StaticResource IcChalk}"
+                            CornerRadius="8" Padding="12,5" FontSize="12" Click="SolvePendingExamWithAi_Click" />
+                    <Button x:Name="PreviewAnswersBannerBtn" Content="Xem nhanh" Style="{StaticResource IcToolButton}"
+                            Padding="10,5" FontSize="12" Click="PreviewAnswers_Click" />
+                    <Button x:Name="CopyAnswersBannerBtn" Content="Sao chép" Style="{StaticResource IcToolButton}"
+                            Padding="10,5" FontSize="12" Click="CopyAnswers_Click" />
+                    <Button x:Name="ExportAnswersBannerBtn" Content="Xuất đáp án (.docx)" Background="{StaticResource IcAccent}" Foreground="{StaticResource IcChalk}"
                             CornerRadius="8" Padding="12,5" FontSize="12" Click="ExportAnswers_Click" />
                     <Button Content="Đóng" Style="{StaticResource IcToolButton}" Padding="10,5" FontSize="12" Click="CloseAnswerBanner_Click" />
                 </StackPanel>
@@ -360,7 +374,7 @@
                     <TextBlock x:Name="TaskProgressText" FontSize="11" Foreground="{StaticResource IcWood}"
                                VerticalAlignment="Center" />
                 </StackPanel>
-                <TextBlock Grid.Column="2" Text="v2.0.5 · DirectInk + WebView2 + Python AI"
+                <TextBlock Grid.Column="2" Text="v2.0.6 · DirectInk + WebView2 + Python AI"
                            FontSize="12" Foreground="{StaticResource IcWood}" VerticalAlignment="Center" />
             </Grid>
         </Border>

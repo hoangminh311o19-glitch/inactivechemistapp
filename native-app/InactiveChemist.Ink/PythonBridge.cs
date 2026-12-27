@@ -20,6 +20,22 @@ public sealed class SplitPdfResult
     public List<PdfStripItem> Strips { get; set; } = new();
     public string? AnswersJson { get; set; }
     public int AnswerCount { get; set; }
+    public int McqCount { get; set; }
+    public int TrueFalseCount { get; set; }
+    public int ShortAnswerCount { get; set; }
+}
+
+public sealed class ExtractAnswersResult
+{
+    public bool Ok { get; set; }
+    public string? Error { get; set; }
+    public string? Warning { get; set; }
+    public string? AnswersJson { get; set; }
+    public int McqCount { get; set; }
+    public int TrueFalseCount { get; set; }
+    public int ShortAnswerCount { get; set; }
+    public int TotalCount => McqCount + TrueFalseCount + ShortAnswerCount;
+    public bool SolvedByAi { get; set; }
 }
 
 /// <summary>
@@ -222,19 +238,75 @@ internal static class PythonBridge
 
             if (root.TryGetProperty("answerKey", out var ak) && ak.ValueKind == JsonValueKind.Object)
             {
-                int count = 0;
-                if (ak.TryGetProperty("mcq", out var m) && m.ValueKind == JsonValueKind.Array) count += m.GetArrayLength();
-                if (ak.TryGetProperty("true_false", out var tf) && tf.ValueKind == JsonValueKind.Array) count += tf.GetArrayLength();
-                if (ak.TryGetProperty("short_answer", out var sa) && sa.ValueKind == JsonValueKind.Array) count += sa.GetArrayLength();
+                var (mcq, tf, sa) = CountAnswers(ak);
+                int count = mcq + tf + sa;
                 if (count > 0)
                 {
                     result.AnswersJson = ak.GetRawText();
                     result.AnswerCount = count;
+                    result.McqCount = mcq;
+                    result.TrueFalseCount = tf;
+                    result.ShortAnswerCount = sa;
                 }
             }
 
             return result;
         });
+    }
+
+    private static (int Mcq, int TrueFalse, int ShortAnswer) CountAnswers(JsonElement ak)
+    {
+        int mcq = ak.TryGetProperty("mcq", out var m) && m.ValueKind == JsonValueKind.Array ? m.GetArrayLength() : 0;
+        int tf = ak.TryGetProperty("true_false", out var t) && t.ValueKind == JsonValueKind.Array ? t.GetArrayLength() : 0;
+        int sa = ak.TryGetProperty("short_answer", out var s) && s.ValueKind == JsonValueKind.Array ? s.GetArrayLength() : 0;
+        return (mcq, tf, sa);
+    }
+
+    public static async Task<ExtractAnswersResult> ExtractAnswersAsync(
+        string inputPath,
+        bool useGemini,
+        bool solveWithAi,
+        string? apiKey,
+        string? model,
+        Action<string, double?>? onProgress = null)
+    {
+        var args = new List<string> { "extract-answers", "--input", inputPath };
+        if (useGemini) args.Add("--use-gemini");
+        if (solveWithAi) args.Add("--solve-with-ai");
+
+        onProgress?.Invoke(
+            solveWithAi ? "Gemini AI đang đọc và giải đề thi…" : "Đang bóc tách bảng đáp án…",
+            null);
+
+        using var doc = await RunCliAsync(args, apiKey, model, onProgress);
+        var root = doc.RootElement;
+        if (root.TryGetProperty("ok", out var okEl) && !okEl.GetBoolean())
+        {
+            return new ExtractAnswersResult
+            {
+                Ok = false,
+                Error = root.TryGetProperty("error", out var e) ? e.GetString() : "Lỗi bóc tách / giải đáp án",
+            };
+        }
+
+        var res = new ExtractAnswersResult
+        {
+            Ok = true,
+            Warning = root.TryGetProperty("warning", out var w) && w.ValueKind == JsonValueKind.String ? w.GetString() : null,
+            SolvedByAi = root.TryGetProperty("solvedByAi", out var sEl) && sEl.ValueKind == JsonValueKind.True,
+        };
+
+        if (root.TryGetProperty("answers", out var ans) && ans.ValueKind == JsonValueKind.Object)
+        {
+            var (mcq, tf, sa) = CountAnswers(ans);
+            res.McqCount = mcq;
+            res.TrueFalseCount = tf;
+            res.ShortAnswerCount = sa;
+            if (mcq + tf + sa > 0)
+                res.AnswersJson = ans.GetRawText();
+        }
+
+        return res;
     }
 
     public static async Task<(bool Ok, string Message)> ExportAnswersDocxAsync(string answersJson, string outputDocx, string title)
