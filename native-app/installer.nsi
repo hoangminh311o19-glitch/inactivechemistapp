@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "Inactive Chemist"
-!define APP_VERSION "2.0.4"
+!define APP_VERSION "2.0.5"
 !define APP_EXE "InactiveChemistInk.exe"
 !define REG_KEY "Software\InactiveChemistNative"
 
@@ -33,8 +33,9 @@ SetCompressor /SOLID lzma
 Section "Cài đặt chính" SecMain
     SetOutPath "$INSTDIR"
 
-    ; Đóng bản cũ nếu đang chạy (cho phép nâng cấp mượt không cần gỡ cài lại)
-    nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+    ; Đóng toàn bộ cây tiến trình bản cũ (gồm cả WebView2) và đợi Windows nhả khóa DLL hoàn toàn
+    nsExec::ExecToLog 'taskkill /F /T /IM "${APP_EXE}"'
+    Sleep 1800
 
     File /r "publish\*.*"
 
@@ -55,7 +56,8 @@ Section "Cài đặt chính" SecMain
 SectionEnd
 
 Section "Uninstall"
-    nsExec::ExecToLog 'taskkill /F /IM "${APP_EXE}"'
+    nsExec::ExecToLog 'taskkill /F /T /IM "${APP_EXE}"'
+    Sleep 1500
     Delete "$DESKTOP\${APP_NAME}.lnk"
     RMDir /r "$SMPROGRAMS\${APP_NAME}"
     RMDir /r "$INSTDIR"
