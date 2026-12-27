@@ -31,7 +31,14 @@ import {
   X,
 } from 'lucide-react'
 import { activateBoardTool, getViewport, inkColor, insertImageAt, insertText, type BoardToolType, type BoardViewport } from '../canvas/boardApi'
-import { findCompoundsByFormula, searchCompounds, type CompoundEntry } from '../../data/commonCompounds'
+import {
+  COMPOUND_CATEGORIES,
+  COMPOUND_COUNT,
+  findCompoundsByFormula,
+  searchCompounds,
+  type CompoundCategory,
+  type CompoundEntry,
+} from '../../data/commonCompounds'
 import { useAppStore, type SavedOrganicItem } from '../../store/useAppStore'
 import { toUnicodeFormula } from './chemText'
 import { graphToSmiles, parseSmilesToGraph } from './smilesParser'
@@ -761,7 +768,8 @@ export default function OrganicCanvasOverlay() {
 
   const formulaInfo = useMemo(() => analyzeFormula(graph), [graph])
   const valenceErrors = useMemo(() => findValenceErrors(graph), [graph])
-  const searchResults = useMemo(() => searchCompounds(searchQuery), [searchQuery])
+  const [searchCategory, setSearchCategory] = useState<CompoundCategory>('all')
+  const searchResults = useMemo(() => searchCompounds(searchQuery, searchCategory), [searchQuery, searchCategory])
   const parsedSmiles = useMemo(() => {
     const q = searchQuery.trim()
     if (q.length < 2 || /\s/.test(q)) return null
@@ -2578,60 +2586,81 @@ export default function OrganicCanvasOverlay() {
                 }
               }
             }}
-            placeholder="Tìm 76 chất / SMILES..."
+            placeholder={`Tìm ${COMPOUND_COUNT} chất / SMILES...`}
             className={`w-full rounded border py-1 pl-6 pr-2 text-[11px] outline-none focus:border-indigo-500 ${
               isDark ? 'border-slate-700 bg-slate-800 text-slate-100 placeholder:text-slate-400' : 'border-slate-300 bg-white text-slate-800'
             }`}
           />
           {searchOpen && (
-            <ul className="absolute left-0 top-full z-50 mt-1 max-h-60 w-72 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-slate-800 shadow-2xl">
-              {parsedSmiles && (
-                <li className="border-b border-slate-100">
+            <div className="absolute left-0 top-full z-50 mt-1 w-96 overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-800 shadow-2xl">
+              <div className="flex flex-wrap gap-1 border-b border-slate-100 bg-slate-50/90 p-1.5">
+                {COMPOUND_CATEGORIES.map((cat) => (
                   <button
+                    key={cat.id}
                     type="button"
                     onMouseDown={(e) => {
                       e.preventDefault()
-                      commit(parsedSmiles.graph, null)
-                      setSearchQuery('')
-                      setSearchOpen(false)
+                      setSearchCategory(cat.id)
                     }}
-                    className="flex w-full items-center justify-between gap-2 bg-emerald-50/70 px-2.5 py-1.5 text-left hover:bg-emerald-100"
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+                      searchCategory === cat.id
+                        ? 'bg-[#B83227] text-white'
+                        : 'bg-white text-slate-600 hover:bg-slate-200'
+                    }`}
                   >
-                    <div className="min-w-0">
-                      <div className="truncate text-xs font-semibold text-emerald-800">SMILES: {parsedSmiles.raw}</div>
-                      <div className="text-[10px] text-emerald-700">M = {parsedSmiles.info.mw.toFixed(2)} g/mol</div>
-                    </div>
-                    <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">
-                      <FormulaText text={parsedSmiles.info.formulaUnicode} />
-                    </span>
+                    {cat.label}
                   </button>
-                </li>
-              )}
-              {searchResults.length === 0 && !parsedSmiles ? (
-                <li className="px-3 py-2 text-xs text-slate-400">Không tìm thấy hợp chất / SMILES</li>
-              ) : (
-                searchResults.slice(0, 18).map((c) => (
-                  <li key={c.id}>
+                ))}
+              </div>
+              <ul className="max-h-72 overflow-y-auto py-1">
+                {parsedSmiles && (
+                  <li className="border-b border-slate-100">
                     <button
                       type="button"
                       onMouseDown={(e) => {
                         e.preventDefault()
-                        loadCompound(c)
+                        commit(parsedSmiles.graph, null)
+                        setSearchQuery('')
+                        setSearchOpen(false)
                       }}
-                      className="flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left hover:bg-indigo-50"
+                      className="flex w-full items-center justify-between gap-2 bg-emerald-50/70 px-2.5 py-1.5 text-left hover:bg-emerald-100"
                     >
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-medium text-slate-800">{c.commonName}</div>
-                        <div className="truncate text-[10px] text-slate-500">{c.iupac}</div>
+                        <div className="truncate text-xs font-semibold text-emerald-800">SMILES: {parsedSmiles.raw}</div>
+                        <div className="text-[10px] text-emerald-700">M = {parsedSmiles.info.mw.toFixed(2)} g/mol</div>
                       </div>
-                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
-                        <FormulaText text={c.formula} />
+                      <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                        <FormulaText text={parsedSmiles.info.formulaUnicode} />
                       </span>
                     </button>
                   </li>
-                ))
-              )}
-            </ul>
+                )}
+                {searchResults.length === 0 && !parsedSmiles ? (
+                  <li className="px-3 py-2 text-xs text-slate-400">Không tìm thấy hợp chất / SMILES</li>
+                ) : (
+                  searchResults.slice(0, 40).map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          loadCompound(c)
+                        }}
+                        className="flex w-full items-center justify-between gap-2 px-2.5 py-1 text-left hover:bg-indigo-50"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-xs font-medium text-slate-800">{c.commonName}</div>
+                          <div className="truncate text-[10px] text-slate-500">{c.iupac}</div>
+                        </div>
+                        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">
+                          <FormulaText text={c.formula} />
+                        </span>
+                      </button>
+                    </li>
+                  ))
+                )}
+              </ul>
+            </div>
           )}
         </div>
 

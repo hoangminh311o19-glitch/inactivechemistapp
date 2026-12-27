@@ -1,4 +1,12 @@
 import { BOND_LEN, dist, type BondType, type OrgAtom, type OrgBond, type OrgGraph } from '../components/widgets/organicGraph'
+import { parseSmilesToGraph } from '../components/widgets/smilesParser'
+import {
+  COMPOUND_CATEGORIES,
+  EXTENDED_SMILES_COMPOUNDS,
+  type CompoundCategory,
+} from './extendedCompounds'
+
+export { COMPOUND_CATEGORIES, type CompoundCategory }
 
 export interface CompoundEntry {
   id: string
@@ -12,6 +20,8 @@ export interface CompoundEntry {
   formula: string
   /** Phân tử khối (g/mol) */
   mw: number
+  /** Nhóm chức chính để lọc nhanh */
+  category?: Exclude<CompoundCategory, 'all'>
   /** Sinh đồ thị 2D căn giữa tại (cx, cy) */
   buildGraph: (cx: number, cy: number) => OrgGraph
 }
@@ -1112,6 +1122,44 @@ export const COMMON_COMPOUNDS: CompoundEntry[] = [
   },
 ]
 
+/** Gộp 78 chất vẽ tay chuẩn hình học + 420+ chất chuẩn IUPAC dựng từ SMILES (tổng ~500 chất, 100% offline). */
+function inferCategory(c: CompoundEntry): Exclude<CompoundCategory, 'all'> {
+  const s = `${c.id} ${c.commonName} ${c.iupac}`.toLowerCase()
+  if (/glycine|alanine|valine|lysine|glutamic/.test(s)) return 'amino'
+  if (/glucose|fructose|sucrose|saccharose|cellulose|starch/.test(s)) return 'carb'
+  if (/aspirin|paracetamol|caffeine|morphine|cholesterol/.test(s)) return 'bio'
+  if (/pyridine|furan|pyrrole|thiophene|indole/.test(s)) return 'hetero'
+  if (/acetate|formate|methacrylate|olein|stearin|palmitin|ester/.test(s)) return 'ester'
+  if (/acid|oic|oxalic|adipic|terephthalic|salicylic|citric|lactic/.test(s)) return 'acid'
+  if (/al\b|aldehyde|ketone|acetone|vanillin|benzaldehyde/.test(s)) return 'carbonyl'
+  if (/amine|aniline|nitro|tnt|nitrile/.test(s)) return 'amine'
+  if (/ol\b|phenol|glycerol|glycol/.test(s)) return 'alcohol'
+  if (/chloro|bromo|iodo|fluoro/.test(s)) return 'halogen'
+  if (/ether/.test(s)) return 'ether'
+  return 'hydrocarbon'
+}
+
+const existingIds = new Set(COMMON_COMPOUNDS.map((c) => c.id))
+const existingNames = new Set(COMMON_COMPOUNDS.map((c) => c.commonName.toLowerCase()))
+
+export const ALL_COMPOUNDS: CompoundEntry[] = [
+  ...COMMON_COMPOUNDS.map((c) => ({ ...c, category: c.category ?? inferCategory(c) })),
+  ...EXTENDED_SMILES_COMPOUNDS.filter(
+    ([id, commonName]) => !existingIds.has(id) && !existingNames.has(commonName.toLowerCase()),
+  ).map(([id, commonName, iupac, formula, mw, smiles, category, aliases]) => ({
+    id,
+    commonName,
+    iupac,
+    formula,
+    mw,
+    category,
+    aliases: aliases ? [...aliases] : undefined,
+    buildGraph: (cx: number, cy: number) => parseSmilesToGraph(smiles, cx, cy) ?? { atoms: [], bonds: [] },
+  })),
+]
+
+export const COMPOUND_COUNT = ALL_COMPOUNDS.length
+
 /** Chuẩn hóa chuỗi tiếng Việt không dấu + chữ thường để tìm kiếm dễ dàng. */
 export function normalizeQuery(s: string): string {
   return s
@@ -1122,10 +1170,11 @@ export function normalizeQuery(s: string): string {
     .trim()
 }
 
-export function searchCompounds(query: string): CompoundEntry[] {
+export function searchCompounds(query: string, category: CompoundCategory = 'all'): CompoundEntry[] {
+  const pool = category === 'all' ? ALL_COMPOUNDS : ALL_COMPOUNDS.filter((c) => c.category === category)
   const q = normalizeQuery(query)
-  if (!q) return COMMON_COMPOUNDS.slice(0, 12)
-  return COMMON_COMPOUNDS.filter((c) => {
+  if (!q) return pool.slice(0, 40)
+  return pool.filter((c) => {
     if (normalizeQuery(c.commonName).includes(q)) return true
     if (normalizeQuery(c.iupac).includes(q)) return true
     if (c.formula.toLowerCase() === q) return true
@@ -1135,5 +1184,5 @@ export function searchCompounds(query: string): CompoundEntry[] {
 }
 
 export function findCompoundsByFormula(formula: string): CompoundEntry[] {
-  return COMMON_COMPOUNDS.filter((c) => c.formula === formula)
+  return ALL_COMPOUNDS.filter((c) => c.formula === formula)
 }
