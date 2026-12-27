@@ -12,7 +12,7 @@ public sealed record UpdateCheckResult(bool HasUpdate, string LatestTag, string?
 /// </summary>
 internal static class UpdateChecker
 {
-    public const string CurrentVersion = "2.0.0";
+    public const string CurrentVersion = "2.0.1";
     private const string RepoApiUrl = "https://api.github.com/repos/hoangminh311o19-glitch/inactivechemistapp/releases/latest";
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };

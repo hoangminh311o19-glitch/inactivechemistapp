@@ -651,9 +651,43 @@ public sealed partial class MainWindow
             ShowStatus("Đã lưu cài đặt Gemini AI.");
         };
 
-        // ── Backup / Restore Notebooks (.zip) ──
-        var backupBtn = new Button { Content = "Sao lưu sổ tay (.zip)", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(6), FontSize = 12 };
-        var restoreBtn = new Button { Content = "Nhập sổ tay (.zip)", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        // ── Backup / Restore Notebooks (.zip) & Migrate from Electron ──
+        var backupBtn = new Button { Content = "Sao lưu (.zip)", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        var restoreBtn = new Button { Content = "Nhập (.zip)", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        var migrateElectronBtn = new Button
+        {
+            Content = "Nhập sổ tay từ bản Electron cũ (1-click)",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            BorderBrush = (Brush)Application.Current.Resources["IcWood"],
+        };
+        migrateElectronBtn.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            await SaveCurrentPageAsync(force: true);
+            SetBusyProgress(true, "Đang quét dữ liệu bản Electron cũ…", 2);
+            try
+            {
+                var summary = await ElectronMigrator.ImportFromElectronAsync(
+                    _db, null,
+                    (msg, pct) => SetBusyProgress(true, msg, pct));
+                var allNbs = _db.ListNotebooks();
+                if (allNbs.Count > 0)
+                {
+                    _currentNotebook = allNbs[^1];
+                    var pgs = _db.ListPages(_currentNotebook.Id);
+                    if (pgs.Count > 0) _currentPage = pgs[0];
+                    RefreshNotebooksUi();
+                    RefreshPagesUi();
+                    await LoadPageIntoBoardAsync(_currentPage, restoreScroll: false);
+                    PersistUiSettings();
+                }
+                ShowStatus($"Đã nhập {summary.NotebooksImported} sổ tay, {summary.PagesImported} trang, {summary.StrokesConverted} nét bút, {summary.ObjectsImported} đối tượng từ Electron!");
+            }
+            catch (Exception ex) { ShowStatus($"Lỗi nhập từ Electron: {ex.Message}"); }
+            finally { SetBusyProgress(false); }
+        };
         backupBtn.Click += async (_, _) =>
         {
             flyout.Hide();
@@ -756,6 +790,7 @@ public sealed partial class MainWindow
                 new Border { Height = 1, Background = (Brush)Application.Current.Resources["IcBorder"], Margin = new Thickness(0, 2, 0, 2) },
                 new TextBlock { Text = "Sao lưu & Chuyển dữ liệu Sổ tay", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 },
                 backupRow,
+                migrateElectronBtn,
                 new Border { Height = 1, Background = (Brush)Application.Current.Resources["IcBorder"], Margin = new Thickness(0, 2, 0, 2) },
                 verText,
                 updateStatus,
