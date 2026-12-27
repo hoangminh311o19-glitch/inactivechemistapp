@@ -1016,9 +1016,8 @@ public sealed partial class MainWindow : Window
         else if (ctrl && e.Key == VirtualKey.C && _lasso.HasSelection) { _lasso.CopySelected(); ShowStatus("Đã sao chép nét chọn."); e.Handled = true; }
         else if (ctrl && e.Key == VirtualKey.V)
         {
-            double z = Math.Max(0.01, Scroller.ZoomFactor);
-            var pt = new Point((Scroller.HorizontalOffset + Scroller.ViewportWidth * 0.35) / z, (Scroller.VerticalOffset + Scroller.ViewportHeight * 0.35) / z);
-            if (_lasso.PasteAt(pt)) { SetTool(ToolMode.Lasso); e.Handled = true; }
+            _ = HandlePasteAsync();
+            e.Handled = true;
         }
         else if (ctrl && e.Key == VirtualKey.P) { OpenChemWidget("periodic"); e.Handled = true; }
         else if (alt && e.Key == VirtualKey.F) { OpenChemWidget("formula"); e.Handled = true; }

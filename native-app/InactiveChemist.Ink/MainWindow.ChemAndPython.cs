@@ -9,7 +9,10 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.Web.WebView2.Core;
 using System.Text.Json;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using Windows.UI;
@@ -209,6 +212,139 @@ public sealed partial class MainWindow
     private void OpenLabware_Click(object sender, RoutedEventArgs e) => OpenChemWidget("labware");
     private void OpenPeriodic_Click(object sender, RoutedEventArgs e) => OpenChemWidget("periodic");
     private void CloseChemWidget_Click(object sender, RoutedEventArgs e) => CloseChemWidget();
+
+    // ═════════════════════════ External Clipboard Paste (Ctrl+V) & Insert Image ═════════════════════════
+
+    private async Task HandlePasteAsync()
+    {
+        if (_currentPage == null) return;
+        try
+        {
+            var data = Clipboard.GetContent();
+            if (data != null)
+            {
+                // 1. Screenshot / copied image (Win+Shift+S, Chrome, Word, PowerPoint...)
+                if (data.Contains(StandardDataFormats.Bitmap))
+                {
+                    var bmpRef = await data.GetBitmapAsync();
+                    using var stream = await bmpRef.OpenReadAsync();
+                    if (await InsertImageStreamAtCenterAsync(stream))
+                    {
+                        ShowStatus("Đã dán ảnh từ Clipboard — kéo để di chuyển, kéo chấm đỏ góc dưới để chỉnh cỡ.");
+                        return;
+                    }
+                }
+
+                // 2. Copied image file(s) from File Explorer
+                if (data.Contains(StandardDataFormats.StorageItems))
+                {
+                    var items = await data.GetStorageItemsAsync();
+                    int inserted = 0;
+                    foreach (var item in items)
+                    {
+                        if (item is not StorageFile file) continue;
+                        var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+                        if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp" or ".gif")) continue;
+                        using var stream = await file.OpenReadAsync();
+                        if (await InsertImageStreamAtCenterAsync(stream, inserted * 24)) inserted++;
+                    }
+                    if (inserted > 0)
+                    {
+                        ShowStatus($"Đã dán {inserted} ảnh lên bảng.");
+                        return;
+                    }
+                }
+            }
+
+            // 3. Internal DirectInk strokes copied via Lasso (Ctrl+C)
+            double z = Math.Max(0.01, Scroller.ZoomFactor);
+            var pt = new Point((Scroller.HorizontalOffset + Scroller.ViewportWidth * 0.35) / z, (Scroller.VerticalOffset + Scroller.ViewportHeight * 0.35) / z);
+            if (_lasso.PasteAt(pt))
+            {
+                SetTool(ToolMode.Lasso);
+                ShowStatus("Đã dán nét viết.");
+                return;
+            }
+
+            // 4. Plain text from Clipboard
+            if (data != null && data.Contains(StandardDataFormats.Text))
+            {
+                var text = (await data.GetTextAsync())?.Trim();
+                if (!string.IsNullOrEmpty(text))
+                {
+                    var center = ViewportCenterOnBoard();
+                    await _objects.InsertTextAsync(_currentPage.Id, text, center.X - 100, center.Y - 22, _dark);
+                    SetTool(ToolMode.Lasso);
+                    ShowStatus("Đã dán văn bản lên bảng.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowStatus($"Không dán được từ Clipboard: {ex.Message}");
+        }
+    }
+
+    private async void InsertImageFile_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentPage == null) return;
+        var open = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary };
+        foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".webp", ".bmp" }) open.FileTypeFilter.Add(ext);
+        WinRT.Interop.InitializeWithWindow.Initialize(open, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var files = await open.PickMultipleFilesAsync();
+        if (files == null || files.Count == 0) return;
+
+        int count = 0;
+        foreach (var f in files)
+        {
+            try
+            {
+                using var stream = await f.OpenReadAsync();
+                if (await InsertImageStreamAtCenterAsync(stream, count * 24)) count++;
+            }
+            catch { }
+        }
+        if (count > 0) ShowStatus($"Đã chèn {count} ảnh lên bảng.");
+    }
+
+    private async Task<bool> InsertImageStreamAtCenterAsync(IRandomAccessStream stream, double offset = 0)
+    {
+        if (_currentPage == null) return false;
+        var decoder = await BitmapDecoder.CreateAsync(stream);
+        uint pxW = decoder.PixelWidth;
+        uint pxH = decoder.PixelHeight;
+        if (pxW == 0 || pxH == 0) return false;
+
+        using var softBmp = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied);
+        using var pngStream = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, pngStream);
+        encoder.SetSoftwareBitmap(softBmp);
+        await encoder.FlushAsync();
+
+        var bytes = new byte[pngStream.Size];
+        pngStream.Seek(0);
+        using (var reader = new DataReader(pngStream.GetInputStreamAt(0)))
+        {
+            await reader.LoadAsync((uint)bytes.Length);
+            reader.ReadBytes(bytes);
+        }
+
+        // Fit comfortably inside the board width while preserving exact aspect ratio
+        double scale = pxW > 760 ? 760.0 / pxW : 1.0;
+        double dispW = Math.Max(40, Math.Round(pxW * scale));
+        double dispH = Math.Max(30, Math.Round(pxH * scale));
+        var center = ViewportCenterOnBoard();
+        await _objects.InsertImageAsync(
+            _currentPage.Id,
+            Convert.ToBase64String(bytes),
+            center.X - dispW / 2 + offset,
+            center.Y - dispH / 2 + offset,
+            dispW,
+            dispH,
+            "image");
+        SetTool(ToolMode.Lasso);
+        return true;
+    }
 
     // ═════════════════════════ Smart Import PDF (Native or PyMuPDF Splits) ═════════════════════════
 
