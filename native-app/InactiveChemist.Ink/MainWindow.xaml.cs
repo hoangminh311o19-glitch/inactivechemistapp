@@ -49,6 +49,13 @@ public sealed partial class MainWindow : Window
         public bool Rendered, Rendering;
     }
 
+    private sealed class StripSlot
+    {
+        public required PdfStripItem Item;
+        public Image? Image;
+        public bool Loaded;
+    }
+
     private readonly NotebookDatabase _db = new();
     private readonly InkHistory _history = new();
     private readonly DispatcherQueueTimer _saveTimer;
@@ -65,6 +72,7 @@ public sealed partial class MainWindow : Window
     private LaserOverlay _laser = null!;
     private BoardObjectManager _objects = null!;
     private List<PdfStripItem> _strips = new();
+    private readonly List<StripSlot> _stripSlots = new();
 
     private PdfDocument? _pdf;
     private int _pdfGeneration;
@@ -632,15 +640,20 @@ public sealed partial class MainWindow : Window
 
     private async void NotebookCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_suppressUiEvents || NotebookCombo.SelectedItem is not NotebookRecord nb || nb.Id == _currentNotebook?.Id) return;
-        await SaveCurrentPageAsync(force: true);
-        _currentNotebook = nb;
-        var pages = _db.ListPages(nb.Id);
-        if (pages.Count == 0) pages.Add(_db.CreatePage(nb.Id, "Trang 1"));
-        _currentPage = pages[0];
-        RefreshPagesUi();
-        await LoadPageIntoBoardAsync(_currentPage, restoreScroll: true);
-        PersistUiSettings();
+        if (_suppressUiEvents || _switchingPage || NotebookCombo.SelectedItem is not NotebookRecord nb || nb.Id == _currentNotebook?.Id) return;
+        _switchingPage = true;
+        try
+        {
+            await SaveCurrentPageAsync(force: true);
+            _currentNotebook = nb;
+            var pages = _db.ListPages(nb.Id);
+            if (pages.Count == 0) pages.Add(_db.CreatePage(nb.Id, "Trang 1"));
+            _currentPage = pages[0];
+            RefreshPagesUi();
+            await LoadPageIntoBoardAsync(_currentPage, restoreScroll: true);
+            PersistUiSettings();
+        }
+        finally { _switchingPage = false; }
     }
 
     private async void PagesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -689,14 +702,20 @@ public sealed partial class MainWindow : Window
         if (_notebooks.Count <= 1) { ShowStatus("Cần giữ lại ít nhất 1 sổ tay."); return; }
         ShowConfirmFlyout((FrameworkElement)sender, $"Xóa sổ tay \"{_currentNotebook.Name}\" và toàn bộ các trang?", "Xóa sổ tay", async () =>
         {
-            _db.DeleteNotebook(_currentNotebook.Id);
-            var (nb, pg) = _db.EnsureInitialData();
-            _currentNotebook = nb;
-            _currentPage = pg;
-            RefreshNotebooksUi();
-            RefreshPagesUi();
-            await LoadPageIntoBoardAsync(_currentPage, restoreScroll: true);
-            PersistUiSettings();
+            if (_switchingPage) return;
+            _switchingPage = true;
+            try
+            {
+                _db.DeleteNotebook(_currentNotebook.Id);
+                var (nb, pg) = _db.EnsureInitialData();
+                _currentNotebook = nb;
+                _currentPage = pg;
+                RefreshNotebooksUi();
+                RefreshPagesUi();
+                await LoadPageIntoBoardAsync(_currentPage, restoreScroll: true);
+                PersistUiSettings();
+            }
+            finally { _switchingPage = false; }
         });
     }
 
@@ -765,6 +784,7 @@ public sealed partial class MainWindow : Window
         _pdf = null;
         _pages.Clear();
         _strips.Clear();
+        _stripSlots.Clear();
         PageLayer.Children.Clear();
         UpdateWindowTitle();
 
@@ -803,6 +823,7 @@ public sealed partial class MainWindow : Window
         {
             Scroller.ChangeView(sx, sy, z, true);
             UpdateVisiblePages();
+            UpdateVisibleStrips();
             Scroller.Focus(FocusState.Programmatic);
         });
     }
@@ -875,6 +896,7 @@ public sealed partial class MainWindow : Window
     private void Scroller_ViewChanged(object? sender, ScrollViewerViewChangedEventArgs e)
     {
         UpdateVisiblePages();
+        UpdateVisibleStrips();
         UpdateStatus();
         if (!e.IsIntermediate && _currentPage != null)
         {
@@ -1081,8 +1103,10 @@ public sealed partial class MainWindow : Window
         if (!File.Exists(path)) return;
         try
         {
-            using var fs = File.OpenRead(path);
-            await container.LoadAsync(fs.AsInputStream());
+            // Read .isf bytes off the UI thread so disk I/O never stalls page switching
+            var bytes = await Task.Run(() => File.ReadAllBytes(path));
+            using var ms = new MemoryStream(bytes);
+            await container.LoadAsync(ms.AsInputStream());
         }
         catch (Exception ex) { ShowStatus($"Không đọc được nét viết đã lưu: {ex.Message}"); }
         UpdateStatus();
