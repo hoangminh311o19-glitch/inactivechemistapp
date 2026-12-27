@@ -9,6 +9,42 @@ import { renderLabwareSvg, type LabwareState } from '../widgets/labwareEngine'
  */
 let api: ExcalidrawImperativeAPI | null = null
 
+/** Cầu nối WebView2 cho bản Native WinUI 3 (InactiveChemist.Ink) — chỉ kích hoạt khi không có Excalidraw api. */
+function getNativeWebView(): { postMessage: (msg: unknown) => void } | null {
+  const w = window as unknown as { chrome?: { webview?: { postMessage: (msg: unknown) => void } } }
+  return w.chrome?.webview ?? null
+}
+
+function sendImageToNative(dataURL: string, mimeType: string, width: number, height: number, kind = 'image', meta?: unknown): boolean {
+  const host = getNativeWebView()
+  if (!host) return false
+  const emitPng = (pngDataUrl: string) => {
+    const comma = pngDataUrl.indexOf(',')
+    const pngBase64 = comma >= 0 ? pngDataUrl.slice(comma + 1) : pngDataUrl
+    host.postMessage({ type: 'insert-image', pngBase64, width, height, kind, meta })
+  }
+  if (mimeType === 'image/png' && dataURL.startsWith('data:image/png')) {
+    emitPng(dataURL)
+    return true
+  }
+  // Rasterize SVG/other dataURL at 2x DPI so WinUI BitmapImage renders razor-sharp
+  const img = new Image()
+  img.onload = () => {
+    const scale = 2
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(width * scale))
+    canvas.height = Math.max(1, Math.round(height * scale))
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      ctx.scale(scale, scale)
+      ctx.drawImage(img, 0, 0, width, height)
+      emitPng(canvas.toDataURL('image/png'))
+    }
+  }
+  img.src = dataURL
+  return true
+}
+
 /* ==================== UNIFIED CROSS-MODE UNDO / REDO STACK ==================== */
 interface BoardHistoryEntry {
   sig: number
@@ -138,7 +174,14 @@ function append(skeleton: unknown[]) {
 }
 
 export function insertText(text: string): boolean {
-  if (!api) return false
+  if (!api) {
+    const host = getNativeWebView()
+    if (host) {
+      host.postMessage({ type: 'insert-text', text })
+      return true
+    }
+    return false
+  }
   const { x, y } = viewCenter()
   append([
     {
@@ -155,7 +198,7 @@ export function insertText(text: string): boolean {
 }
 
 export function insertImage(dataURL: string, mimeType: string, width: number, height: number): boolean {
-  if (!api) return false
+  if (!api) return sendImageToNative(dataURL, mimeType, width, height, 'image')
   const { x, y } = viewCenter()
   return insertImageAt(dataURL, mimeType, x - width / 2, y - height / 2, width, height) !== null
 }
@@ -169,7 +212,9 @@ export function insertImageAt(
   width: number,
   height: number,
 ): string | null {
-  if (!api) return null
+  if (!api) {
+    return sendImageToNative(dataURL, mimeType, width, height, 'image') ? 'native-webview' : null
+  }
   const fileId = crypto.randomUUID()
   api.addFiles([{ id: fileId, dataURL, mimeType, created: Date.now() }] as never)
   append([
@@ -189,7 +234,11 @@ export function insertImageAt(
 
 /** Chèn 1 dụng cụ thí nghiệm parametric kiểu ReShiki vào giữa viewport kèm `customData.labware` để chỉnh mực nước động. */
 export function insertLabwareImage(state: LabwareState): string | null {
-  if (!api) return null
+  if (!api) {
+    const dark = useAppStore.getState().background === 'chalkboard'
+    const { dataURL, width, height } = renderLabwareSvg(state, dark)
+    return sendImageToNative(dataURL, 'image/svg+xml', width, height, 'labware', state) ? 'native-webview' : null
+  }
   const dark = useAppStore.getState().background === 'chalkboard'
   const { dataURL, width, height } = renderLabwareSvg(state, dark)
   const { x, y } = viewCenter()

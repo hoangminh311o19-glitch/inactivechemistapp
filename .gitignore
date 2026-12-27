@@ -15,3 +15,10 @@ __pycache__/
 python-embed/
 .DS_Store
 Thumbs.db
+
+# Native DirectInk app build output
+native-app/**/bin/
+native-app/**/obj/
+
+native-app/publish/
+

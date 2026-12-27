@@ -139,7 +139,7 @@ def _run_split_pdf(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, An
 def _run_export_answers_docx(args: argparse.Namespace) -> dict[str, Any]:
     from docx_builder import build_answers_docx
 
-    raw = Path(args.input_json).read_text(encoding="utf-8")
+    raw = Path(args.input_json).read_text(encoding="utf-8-sig")
     answers = json.loads(raw)
     return build_answers_docx(answers, args.output, title=args.title)
 
@@ -147,7 +147,7 @@ def _run_export_answers_docx(args: argparse.Namespace) -> dict[str, Any]:
 def _run_export_pdf(args: argparse.Namespace) -> dict[str, Any]:
     from pdf_splitter import export_pngs_to_pdf
 
-    raw = Path(args.manifest).read_text(encoding="utf-8")
+    raw = Path(args.manifest).read_text(encoding="utf-8-sig")
     data = json.loads(raw)
     images = data.get("images") or []
     return export_pngs_to_pdf(images, args.output, page_mode=args.page_mode)
@@ -156,7 +156,7 @@ def _run_export_pdf(args: argparse.Namespace) -> dict[str, Any]:
 def _run_overwrite_pdf(args: argparse.Namespace) -> dict[str, Any]:
     from pdf_splitter import overwrite_pdf_with_overlays
 
-    raw = Path(args.manifest).read_text(encoding="utf-8")
+    raw = Path(args.manifest).read_text(encoding="utf-8-sig")
     data = json.loads(raw)
     overlays = data.get("overlays") or []
     return overwrite_pdf_with_overlays(args.source, overlays)
@@ -165,7 +165,7 @@ def _run_overwrite_pdf(args: argparse.Namespace) -> dict[str, Any]:
 def _run_export_pdf_fullres(args: argparse.Namespace) -> dict[str, Any]:
     from pdf_splitter import export_pdf_full_resolution
 
-    raw = Path(args.manifest).read_text(encoding="utf-8")
+    raw = Path(args.manifest).read_text(encoding="utf-8-sig")
     data = json.loads(raw)
     overlays = data.get("overlays") or []
     return export_pdf_full_resolution(args.source, overlays, args.output)
@@ -303,7 +303,7 @@ def _run_ocr_docx(args: argparse.Namespace, cfg: BackendConfig) -> dict[str, Any
 
     input_paths: list[Path] = []
     if args.inputs_json:
-        raw = Path(args.inputs_json).read_text(encoding="utf-8")
+        raw = Path(args.inputs_json).read_text(encoding="utf-8-sig")
         data = json.loads(raw)
         input_paths = [Path(p) for p in (data.get("inputs") or []) if p]
     elif args.inputs:

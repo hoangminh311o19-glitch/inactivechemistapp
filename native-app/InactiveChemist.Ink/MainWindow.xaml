@@ -1,0 +1,383 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="InactiveChemist.Ink.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:win2d="using:Microsoft.Graphics.Canvas.UI.Xaml"
+    Title="Inactive Chemist · Bảng viết Native (DirectInk)">
+
+    <Grid x:Name="Root" Background="{StaticResource IcBoard}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ───── Top Toolbar ───── -->
+        <Border x:Name="TopBar" Grid.Row="0" Background="{StaticResource IcPanel}" BorderBrush="{StaticResource IcBorder}"
+                BorderThickness="0,0,0,1" Padding="8,6">
+            <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
+                          VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                    <!-- Sidebar toggle -->
+                    <Button x:Name="SidebarToggleBtn" Style="{StaticResource IcToolButton}" Click="ToggleSidebar_Click"
+                            ToolTipService.ToolTip="Ẩn/hiện thanh Sổ tay (Ctrl+B)" Padding="8,5">
+                        <FontIcon x:Name="SidebarToggleIcon" Glyph="&#xE76B;" FontSize="13" />
+                    </Button>
+
+                    <!-- Prep / Teach mode segmented toggle -->
+                    <Border Background="{StaticResource IcBoard}" BorderBrush="{StaticResource IcBorder}"
+                            BorderThickness="1" CornerRadius="8" Padding="2">
+                        <StackPanel Orientation="Horizontal" Spacing="2">
+                            <ToggleButton x:Name="PrepModeBtn" Content="Soạn bài" Padding="8,4" FontSize="12"
+                                          CornerRadius="6" BorderThickness="0" Click="PrepMode_Click" />
+                            <ToggleButton x:Name="TeachModeBtn" Content="Giảng dạy" Padding="8,4" FontSize="12"
+                                          CornerRadius="6" BorderThickness="0" Click="TeachMode_Click" />
+                        </StackPanel>
+                    </Border>
+
+                    <Rectangle Width="1" Height="22" Fill="{StaticResource IcBorder}" Margin="2,0" />
+
+                    <!-- OneNote-style Pen Gallery -->
+                    <StackPanel x:Name="PenPanel" Orientation="Horizontal" Spacing="4" />
+                    <Button x:Name="AddPenBtn" Style="{StaticResource IcToolButton}" Click="AddPen_Click"
+                            ToolTipService.ToolTip="Thêm bút mới" Padding="8,5">
+                        <FontIcon Glyph="&#xE710;" FontSize="13" />
+                    </Button>
+
+                    <Rectangle Width="1" Height="22" Fill="{StaticResource IcBorder}" Margin="2,0" />
+
+                    <!-- Eraser, Lasso, Laser -->
+                    <ToggleButton x:Name="EraserToggle" Style="{StaticResource IcToggle}" Click="Eraser_Click"
+                                  ToolTipService.ToolTip="Tẩy nét (E) — đầu tẩy XP-Pen hoạt động tự động">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon Glyph="&#xE75C;" FontSize="13" />
+                            <TextBlock Text="Tẩy" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <ToggleButton x:Name="LassoToggle" Style="{StaticResource IcToggle}" Click="Lasso_Click"
+                                  ToolTipService.ToolTip="Khoanh chọn nét &amp; di chuyển công thức/dụng cụ (L)">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon Glyph="&#xEF20;" FontSize="13" />
+                            <TextBlock Text="Chọn" />
+                        </StackPanel>
+                    </ToggleButton>
+                    <ToggleButton x:Name="LaserToggle" Style="{StaticResource IcToggle}" Click="Laser_Click"
+                                  ToolTipService.ToolTip="Bút chỉ Laser (K)">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <FontIcon Glyph="&#xE81E;" FontSize="13" Foreground="#FF5A52" />
+                            <TextBlock Text="Laser" />
+                        </StackPanel>
+                    </ToggleButton>
+
+                    <!-- Quick Width Slider -->
+                    <Slider x:Name="WidthSlider" Width="84" Minimum="0.25" Maximum="16" StepFrequency="0.25"
+                            Value="1" VerticalAlignment="Center" Margin="2,0,0,0" ValueChanged="WidthSlider_ValueChanged"
+                            ToolTipService.ToolTip="Độ dày nét bút đang chọn" />
+                    <TextBlock x:Name="WidthLabel" Text="1" Width="28" Foreground="{StaticResource IcChalk}"
+                               VerticalAlignment="Center" FontSize="12" />
+
+                    <Rectangle Width="1" Height="22" Fill="{StaticResource IcBorder}" Margin="2,0" />
+
+                    <!-- Chemistry Widgets (WebView2 bridge) -->
+                    <Button Style="{StaticResource IcToolButton}" Click="OpenFormula_Click"
+                            ToolTipService.ToolTip="Công thức &amp; PTHH KaTeX (Alt+F)" Padding="8,5">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <FontIcon Glyph="&#xE8EF;" FontSize="12" Foreground="{StaticResource IcWood}" />
+                            <TextBlock Text="PTHH" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource IcToolButton}" Click="OpenOrganic_Click"
+                            ToolTipService.ToolTip="Vẽ công thức hữu cơ &amp; ChemDraw (Alt+O)" Padding="8,5">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <FontIcon Glyph="&#xF158;" FontSize="12" Foreground="{StaticResource IcWood}" />
+                            <TextBlock Text="Hữu cơ" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource IcToolButton}" Click="OpenLabware_Click"
+                            ToolTipService.ToolTip="Thư viện Dụng cụ ReShiki &amp; ChemDraw (Alt+L)" Padding="8,5">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <FontIcon Glyph="&#xE9D9;" FontSize="12" Foreground="{StaticResource IcWood}" />
+                            <TextBlock Text="Dụng cụ" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource IcToolButton}" Click="OpenPeriodic_Click"
+                            ToolTipService.ToolTip="Bảng tuần hoàn hóa học (Ctrl+P)" Padding="8,5">
+                        <FontIcon Glyph="&#xE80A;" FontSize="13" Foreground="{StaticResource IcWood}" />
+                    </Button>
+
+                    <Rectangle Width="1" Height="22" Fill="{StaticResource IcBorder}" Margin="2,0" />
+
+                    <!-- Background & Grid -->
+                    <ComboBox x:Name="BgCombo" Width="102" SelectionChanged="BgCombo_SelectionChanged" ToolTipService.ToolTip="Màu nền bảng">
+                        <ComboBoxItem Content="Nền trắng" Tag="white" />
+                        <ComboBoxItem Content="Bảng đen" Tag="board" />
+                    </ComboBox>
+                    <ComboBox x:Name="GridCombo" Width="108" SelectionChanged="GridCombo_SelectionChanged" ToolTipService.ToolTip="Dòng kẻ">
+                        <ComboBoxItem Content="Không kẻ" Tag="none" />
+                        <ComboBoxItem Content="Kẻ ngang" Tag="ruled" />
+                        <ComboBoxItem Content="Ô li" Tag="squares" />
+                        <ComboBoxItem Content="Lục giác" Tag="hex" />
+                    </ComboBox>
+
+                    <Rectangle Width="1" Height="22" Fill="{StaticResource IcBorder}" Margin="2,0" />
+
+                    <!-- Undo / Redo / Mouse / Add Space / Clear / Hide UI -->
+                    <Button Style="{StaticResource IcToolButton}" Click="Undo_Click" ToolTipService.ToolTip="Hoàn tác (Ctrl+Z)" Padding="7,5">
+                        <FontIcon Glyph="&#xE7A7;" FontSize="13" />
+                    </Button>
+                    <Button Style="{StaticResource IcToolButton}" Click="Redo_Click" ToolTipService.ToolTip="Làm lại (Ctrl+Y)" Padding="7,5">
+                        <FontIcon Glyph="&#xE7A6;" FontSize="13" />
+                    </Button>
+                    <ToggleButton x:Name="MouseToggle" Style="{StaticResource IcToggle}" IsChecked="True" Click="MouseToggle_Click"
+                                  ToolTipService.ToolTip="Cho phép vẽ bằng chuột (tắt để chuột chỉ cuộn)" Padding="7,5">
+                        <FontIcon Glyph="&#xE962;" FontSize="13" />
+                    </ToggleButton>
+                    <Button Style="{StaticResource IcToolButton}" Click="AddSpace_Click" ToolTipService.ToolTip="Thêm khoảng viết cuối trang" Padding="7,5">
+                        <FontIcon Glyph="&#xE74B;" FontSize="13" />
+                    </Button>
+                    <Button Style="{StaticResource IcToolButton}" Click="Clear_Click" ToolTipService.ToolTip="Xóa sạch nét viết" Padding="7,5">
+                        <FontIcon Glyph="&#xE74D;" FontSize="13" />
+                    </Button>
+                    <Button Style="{StaticResource IcToolButton}" Click="HideChrome_Click" ToolTipService.ToolTip="Ẩn thanh công cụ (F2 / Alt+H)" Padding="7,5">
+                        <FontIcon Glyph="&#xED1A;" FontSize="13" />
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <!-- ───── Main Area: Collapsible Sidebar + Board ───── -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarCol" Width="264" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Sidebar: Brand + Notebooks + Pages + Python AI Tools -->
+            <Border x:Name="SidebarPanel" Grid.Column="0" Background="{StaticResource IcPanel}"
+                    BorderBrush="{StaticResource IcBorder}" BorderThickness="0,0,1,0">
+                <Grid Padding="12,10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Brand + AI Settings -->
+                    <Grid Grid.Row="0" Margin="0,0,0,10">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Border Width="34" Height="34" CornerRadius="17" BorderBrush="{StaticResource IcWood}" BorderThickness="2">
+                                <Border.Background>
+                                    <ImageBrush x:Name="LogoBrush" Stretch="UniformToFill" />
+                                </Border.Background>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Inactive Chemist" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource IcChalk}" />
+                                <TextBlock Text="v2.0.0 · Native DirectInk" FontSize="11" Foreground="{StaticResource IcWood}" />
+                            </StackPanel>
+                        </StackPanel>
+                        <Button Style="{StaticResource IcToolButton}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Click="AiSettings_Click" Padding="7,5" ToolTipService.ToolTip="Cài đặt Gemini API &amp; Model">
+                            <FontIcon Glyph="&#xE713;" FontSize="13" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Notebook selector -->
+                    <StackPanel Grid.Row="1" Spacing="6" Margin="0,0,0,10">
+                        <Grid>
+                            <TextBlock Text="SỔ TAY" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource IcMuted}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="2">
+                                <Button Style="{StaticResource IcToolButton}" Click="NewNotebook_Click" Padding="6,3" ToolTipService.ToolTip="Tạo sổ tay mới">
+                                    <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                </Button>
+                                <Button Style="{StaticResource IcToolButton}" Click="RenameNotebook_Click" Padding="6,3" ToolTipService.ToolTip="Đổi tên sổ tay">
+                                    <FontIcon Glyph="&#xE70F;" FontSize="11" />
+                                </Button>
+                                <Button Style="{StaticResource IcToolButton}" Click="DeleteNotebook_Click" Padding="6,3" ToolTipService.ToolTip="Xóa sổ tay">
+                                    <FontIcon Glyph="&#xE74D;" FontSize="11" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+                        <ComboBox x:Name="NotebookCombo" HorizontalAlignment="Stretch"
+                                  DisplayMemberPath="Name" SelectionChanged="NotebookCombo_SelectionChanged" />
+                    </StackPanel>
+
+                    <!-- Quick Page actions -->
+                    <Grid Grid.Row="2" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" HorizontalAlignment="Stretch" Click="SmartImportPdf_Click"
+                                Background="{StaticResource IcAccent}" Foreground="{StaticResource IcChalk}"
+                                BorderBrush="{StaticResource IcAccent}" CornerRadius="8" Padding="6,6" FontSize="12"
+                                ToolTipService.ToolTip="Nhập PDF đề thi (tách câu / khoảng trắng P.I–III / nguyên bản)">
+                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE8E5;" FontSize="12" />
+                                <TextBlock Text="Nhập PDF" />
+                            </StackPanel>
+                        </Button>
+                        <Button Grid.Column="2" HorizontalAlignment="Stretch" Click="NewBlankPage_Click"
+                                Style="{StaticResource IcToolButton}" Padding="6,6" FontSize="12"
+                                ToolTipService.ToolTip="Thêm trang trắng mới (Ctrl+N)">
+                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center">
+                                <FontIcon Glyph="&#xE7C3;" FontSize="12" />
+                                <TextBlock Text="+ Trang" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- Pages list -->
+                    <ListView x:Name="PagesList" Grid.Row="3" SelectionMode="Single"
+                              SelectionChanged="PagesList_SelectionChanged">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="6,4" />
+                                <Setter Property="MinHeight" Value="34" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:PageListItem" xmlns:local="using:InactiveChemist.Ink">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Grid.Column="0" Glyph="{x:Bind IconGlyph}" FontSize="12"
+                                              Foreground="{StaticResource IcWood}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="{x:Bind Title}" TextTrimming="CharacterEllipsis"
+                                               FontSize="13" Foreground="{StaticResource IcChalk}" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- Selected Page Rename/Delete -->
+                    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="6" Margin="0,6,0,8" HorizontalAlignment="Right">
+                        <Button Style="{StaticResource IcToolButton}" Click="RenamePage_Click" Padding="8,4" FontSize="12">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE70F;" FontSize="11" />
+                                <TextBlock Text="Đổi tên" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource IcToolButton}" Click="DeletePage_Click" Padding="8,4" FontSize="12">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE74D;" FontSize="11" />
+                                <TextBlock Text="Xóa trang" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Python Backend Tools: OCR Word & Export PDF -->
+                    <Border Grid.Row="5" BorderBrush="{StaticResource IcBorder}" BorderThickness="0,1,0,0" Padding="0,8,0,0">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="CÔNG CỤ AI &amp; XUẤT FILE" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource IcMuted}" />
+                            <Button HorizontalAlignment="Stretch" Style="{StaticResource IcToolButton}" Click="OcrToWord_Click"
+                                    ToolTipService.ToolTip="Chọn nhiều ảnh hoặc PDF để OCR sang file Word (.docx)">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE8A5;" FontSize="13" Foreground="{StaticResource IcWood}" />
+                                    <TextBlock Text="OCR sang Word (.docx)" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                            <Button HorizontalAlignment="Stretch" Style="{StaticResource IcToolButton}" Click="ExportPdf_Click"
+                                    ToolTipService.ToolTip="Xuất trang hiện tại (kèm nét viết &amp; công thức) ra file PDF">
+                                <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xEA90;" FontSize="13" Foreground="{StaticResource IcWood}" />
+                                    <TextBlock Text="Xuất trang ra PDF" FontSize="12" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Board: Win2D background + PDF/Strips + Chemistry Objects + DirectInk + Lasso/Laser Overlay -->
+            <ScrollViewer x:Name="Scroller" Grid.Column="1"
+                          ZoomMode="Enabled" MinZoomFactor="0.25" MaxZoomFactor="6"
+                          HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollMode="Auto" VerticalScrollBarVisibility="Auto"
+                          IsTabStop="True" ViewChanged="Scroller_ViewChanged">
+                <Grid x:Name="Board" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <win2d:CanvasVirtualControl x:Name="BgCanvas" RegionsInvalidated="BgCanvas_RegionsInvalidated" />
+                    <Canvas x:Name="PageLayer" />
+                    <Canvas x:Name="ObjectLayer" IsHitTestVisible="False" />
+                    <InkCanvas x:Name="Ink" />
+                    <Canvas x:Name="OverlayLayer" IsHitTestVisible="False" />
+                </Grid>
+            </ScrollViewer>
+
+            <!-- Answer Key Banner (appears when Smart Import PDF finds answers) -->
+            <Border x:Name="AnswerBanner" Grid.Column="1" Visibility="Collapsed"
+                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,12,0,0"
+                    Background="#F02D3732" BorderBrush="{StaticResource IcWood}" BorderThickness="1.5"
+                    CornerRadius="12" Padding="14,8">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock x:Name="AnswerBannerText" FontSize="13" Foreground="{StaticResource IcChalk}" VerticalAlignment="Center" />
+                    <Button Content="Xuất đáp án (.docx)" Background="{StaticResource IcAccent}" Foreground="{StaticResource IcChalk}"
+                            CornerRadius="8" Padding="12,5" FontSize="12" Click="ExportAnswers_Click" />
+                    <Button Content="Đóng" Style="{StaticResource IcToolButton}" Padding="10,5" FontSize="12" Click="CloseAnswerBanner_Click" />
+                </StackPanel>
+            </Border>
+
+            <!-- Floating restore button when chrome is hidden (F2 / Alt+H) -->
+            <Button x:Name="RestoreChromeBtn" Grid.Column="1" Visibility="Collapsed"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,12,14,0"
+                    Background="#CC2D3732" Foreground="{StaticResource IcChalk}"
+                    BorderBrush="{StaticResource IcWood}" BorderThickness="1" CornerRadius="16"
+                    Padding="12,6" FontSize="12" Click="ShowChrome_Click"
+                    ToolTipService.ToolTip="Hiện lại thanh công cụ (F2 / Alt+H)">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE7B3;" FontSize="13" Foreground="{StaticResource IcWood}" />
+                    <TextBlock Text="Hiện thanh công cụ (F2)" />
+                </StackPanel>
+            </Button>
+        </Grid>
+
+        <!-- ───── Status bar with slim progress indicator ───── -->
+        <Border x:Name="StatusBar" Grid.Row="2" Background="{StaticResource IcPanel}" BorderBrush="{StaticResource IcBorder}"
+                BorderThickness="0,1,0,0" Padding="12,4">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="StatusText" Grid.Column="0" FontSize="12" Foreground="{StaticResource IcMuted}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <StackPanel x:Name="TaskProgressPanel" Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                            VerticalAlignment="Center" Visibility="Collapsed">
+                    <ProgressBar x:Name="TaskProgressBar" Width="150" Height="4" Minimum="0" Maximum="100"
+                                 Foreground="{StaticResource IcAccent}" />
+                    <TextBlock x:Name="TaskProgressText" FontSize="11" Foreground="{StaticResource IcWood}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Grid.Column="2" Text="v2.0.0 · DirectInk + WebView2 + Python AI"
+                           FontSize="12" Foreground="{StaticResource IcWood}" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <!-- ───── Preloaded WebView2 Chemistry Widgets Overlay ───── -->
+        <Grid x:Name="ChemWidgetOverlay" Grid.RowSpan="3" Visibility="Collapsed" Background="#B0151B18">
+            <Border Margin="28" CornerRadius="14" BorderBrush="{StaticResource IcWood}" BorderThickness="1.5"
+                    Background="#1B221F">
+                <Grid>
+                    <WebView2 x:Name="ChemWebView" />
+                    <Button HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0"
+                            Background="#CC2D3732" Foreground="{StaticResource IcChalk}"
+                            BorderBrush="{StaticResource IcBorder}" CornerRadius="8" Padding="10,4"
+                            Click="CloseChemWidget_Click" ToolTipService.ToolTip="Đóng công cụ Hóa học (Esc)">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <FontIcon Glyph="&#xE711;" FontSize="11" />
+                            <TextBlock Text="Đóng (Esc)" FontSize="12" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

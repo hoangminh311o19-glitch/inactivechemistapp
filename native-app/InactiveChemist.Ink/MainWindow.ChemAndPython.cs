@@ -1,0 +1,768 @@
+using Microsoft.Graphics.Canvas;
+using Microsoft.Graphics.Canvas.Geometry;
+using Microsoft.UI;
+using System.Numerics;
+using WInk = Windows.UI.Input.Inking;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.Web.WebView2.Core;
+using System.Text.Json;
+using Windows.Foundation;
+using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
+using Windows.UI;
+
+namespace InactiveChemist.Ink;
+
+/// <summary>
+/// Phase 3 integration:
+/// - Preloaded WebView2 bridge for the 4 React chemistry widgets (Formula, Organic, Labware, Periodic Table)
+/// - Python backend bridge (Smart Split PDF with P.I–III gaps + answer key, OCR to Word, Export PDF)
+/// - AI Settings (Gemini API key & model chain)
+/// </summary>
+public sealed partial class MainWindow
+{
+    private bool _webViewReady;
+    private string? _pendingWidget;
+    private string? _pendingAnswersJson;
+    private string _pendingAnswersTitle = "Đáp án";
+
+    private void SetBusyProgress(bool active, string? message = null, double? percent = null)
+    {
+        void Apply()
+        {
+            if (!active)
+            {
+                TaskProgressPanel.Visibility = Visibility.Collapsed;
+                TaskProgressBar.IsIndeterminate = false;
+                TaskProgressBar.Value = 0;
+                TaskProgressText.Text = "";
+                return;
+            }
+            TaskProgressPanel.Visibility = Visibility.Visible;
+            if (percent.HasValue)
+            {
+                TaskProgressBar.IsIndeterminate = false;
+                TaskProgressBar.Value = Math.Clamp(percent.Value, 0, 100);
+                TaskProgressText.Text = $"{Math.Round(percent.Value)}%";
+            }
+            else
+            {
+                TaskProgressBar.IsIndeterminate = true;
+                TaskProgressText.Text = "";
+            }
+            if (!string.IsNullOrEmpty(message)) ShowStatus(message);
+        }
+
+        if (DispatcherQueue.HasThreadAccess) Apply();
+        else DispatcherQueue.TryEnqueue(Apply);
+    }
+
+    private static readonly string[] GeminiModels =
+    [
+        "gemini-4-carbon",
+        "gemini-helium",
+        "gemini-hydrogen",
+        "gemini-3.5-flash-lite",
+    ];
+
+    // ═════════════════════════ WebView2 Chemistry Widgets ═════════════════════════
+
+    private async Task InitWebViewAsync()
+    {
+        try
+        {
+            var distDir = PythonBridge.FindDistDir();
+            if (distDir == null) return;
+
+            await ChemWebView.EnsureCoreWebView2Async();
+            var core = ChemWebView.CoreWebView2;
+            core.SetVirtualHostNameToFolderMapping(
+                "widgets.inactivechemist.local",
+                distDir,
+                CoreWebView2HostResourceAccessKind.Allow);
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.WebMessageReceived += ChemWebView_MessageReceived;
+            ChemWebView.Source = new Uri("https://widgets.inactivechemist.local/widgets.html");
+        }
+        catch (Exception ex)
+        {
+            ShowStatus($"WebView2 chưa sẵn sàng: {ex.Message}");
+        }
+    }
+
+    private async void ChemWebView_MessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(args.WebMessageAsJson);
+            var root = doc.RootElement;
+            var type = root.TryGetProperty("type", out var t) ? t.GetString() : null;
+
+            if (type == "ready")
+            {
+                _webViewReady = true;
+                if (_pendingWidget != null)
+                {
+                    var w = _pendingWidget;
+                    _pendingWidget = null;
+                    OpenChemWidget(w);
+                }
+            }
+            else if (type == "closed")
+            {
+                CloseChemWidget();
+            }
+            else if (type == "insert-image" && _currentPage != null)
+            {
+                string png = root.TryGetProperty("pngBase64", out var p) ? p.GetString() ?? "" : "";
+                double w = root.TryGetProperty("width", out var wEl) ? wEl.GetDouble() : 240;
+                double h = root.TryGetProperty("height", out var hEl) ? hEl.GetDouble() : 120;
+                string kind = root.TryGetProperty("kind", out var kEl) ? kEl.GetString() ?? "image" : "image";
+                string? meta = root.TryGetProperty("meta", out var mEl) ? mEl.GetRawText() : null;
+
+                var center = ViewportCenterOnBoard();
+                await _objects.InsertImageAsync(_currentPage.Id, png, center.X - w / 2, center.Y - h / 2, w, h, kind, meta);
+                CloseChemWidget();
+                SetTool(ToolMode.Lasso);
+                ShowStatus("Đã chèn lên bảng — kéo để di chuyển, kéo chấm đỏ góc dưới để phóng to/thu nhỏ.");
+            }
+            else if (type == "insert-text" && _currentPage != null)
+            {
+                string text = root.TryGetProperty("text", out var tx) ? tx.GetString() ?? "" : "";
+                if (!string.IsNullOrEmpty(text))
+                {
+                    var center = ViewportCenterOnBoard();
+                    await _objects.InsertTextAsync(_currentPage.Id, text, center.X - 80, center.Y - 22, _dark);
+                    CloseChemWidget();
+                    SetTool(ToolMode.Lasso);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            ShowStatus($"Lỗi cầu nối widget: {ex.Message}");
+        }
+    }
+
+    private Point ViewportCenterOnBoard()
+    {
+        double z = Math.Max(0.01, Scroller.ZoomFactor);
+        double cx = (Scroller.HorizontalOffset + Scroller.ViewportWidth * 0.5) / z;
+        double cy = (Scroller.VerticalOffset + Scroller.ViewportHeight * 0.45) / z;
+        return new Point(Math.Clamp(cx, 120, BoardWidth - 120), Math.Max(80, cy));
+    }
+
+    private void OpenChemWidget(string widget)
+    {
+        if (!_webViewReady || ChemWebView.CoreWebView2 == null)
+        {
+            _pendingWidget = widget;
+            _ = InitWebViewAsync();
+            ShowStatus("Đang nạp công cụ Hóa học…");
+            return;
+        }
+
+        // Suspend DirectInk & mouse ink while WebView2 overlay is open to prevent HWND/InputSite deadlocks & pointer conflicts
+        Ink.InkPresenter.IsInputEnabled = false;
+        Ink.InkPresenter.InputDeviceTypes = Windows.UI.Core.CoreInputDeviceTypes.None;
+        Ink.Visibility = Visibility.Collapsed;
+        OverlayLayer.IsHitTestVisible = false;
+        OverlayLayer.Background = null;
+        _laser.Clear();
+
+        ChemWidgetOverlay.Visibility = Visibility.Visible;
+        ChemWebView.CoreWebView2.PostWebMessageAsJson(
+            JsonSerializer.Serialize(new { type = "open", widget, dark = _dark }));
+
+        // Defer focus by 1 frame so WebView2 HWND is mapped before taking focus (prevents Not Responding freeze)
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (ChemWidgetOverlay.Visibility == Visibility.Visible)
+                ChemWebView.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private void CloseChemWidget()
+    {
+        if (ChemWidgetOverlay.Visibility != Visibility.Visible) return;
+        ChemWidgetOverlay.Visibility = Visibility.Collapsed;
+        try
+        {
+            ChemWebView.CoreWebView2?.PostWebMessageAsJson("{\"type\":\"close\"}");
+        }
+        catch { }
+
+        // Restore DirectInk (pen + mouse ink) according to current tool & toggle
+        ApplyActiveTool();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            Scroller.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private void OpenFormula_Click(object sender, RoutedEventArgs e) => OpenChemWidget("formula");
+    private void OpenOrganic_Click(object sender, RoutedEventArgs e) => OpenChemWidget("organic");
+    private void OpenLabware_Click(object sender, RoutedEventArgs e) => OpenChemWidget("labware");
+    private void OpenPeriodic_Click(object sender, RoutedEventArgs e) => OpenChemWidget("periodic");
+    private void CloseChemWidget_Click(object sender, RoutedEventArgs e) => CloseChemWidget();
+
+    // ═════════════════════════ Smart Import PDF (Native or PyMuPDF Splits) ═════════════════════════
+
+    private void SmartImportPdf_Click(object sender, RoutedEventArgs e)
+    {
+        var flyout = new Flyout();
+        var splitCheck = new CheckBox { Content = "Tự động tách câu & thêm khoảng trắng (P.I / P.II / P.III)", IsChecked = true, FontSize = 12 };
+        var gapP1 = new TextBox { Header = "P.I (px)", Text = "140", Width = 78 };
+        var gapP2 = new TextBox { Header = "P.II (px)", Text = "180", Width = 78 };
+        var gapP3 = new TextBox { Header = "P.III (px)", Text = "180", Width = 78 };
+        var gapRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { gapP1, gapP2, gapP3 } };
+        var ansCheck = new CheckBox { Content = "Tự động bóc tách đáp án (.docx)", IsChecked = false, FontSize = 12 };
+
+        splitCheck.Checked += (_, _) => gapRow.Opacity = 1;
+        splitCheck.Unchecked += (_, _) => gapRow.Opacity = 0.45;
+
+        var startBtn = new Button
+        {
+            Content = "Chọn file PDF…",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = (Brush)Application.Current.Resources["IcAccent"],
+            Foreground = (Brush)Application.Current.Resources["IcChalk"],
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 7, 12, 7),
+        };
+
+        startBtn.Click += async (_, _) =>
+        {
+            bool useSplit = splitCheck.IsChecked == true;
+            bool extractAns = ansCheck.IsChecked == true;
+            int p1 = int.TryParse(gapP1.Text, out var v1) ? Math.Max(0, v1) : 140;
+            int p2 = int.TryParse(gapP2.Text, out var v2) ? Math.Max(0, v2) : 180;
+            int p3 = int.TryParse(gapP3.Text, out var v3) ? Math.Max(0, v3) : 180;
+            flyout.Hide();
+
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add(".pdf");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file == null) return;
+
+            await SaveCurrentPageAsync(force: true);
+            var title = Path.GetFileNameWithoutExtension(file.Path);
+
+            if (!useSplit && !extractAns)
+            {
+                // Instant native Windows.Data.Pdf mode (0ms Python overhead)
+                _currentPage = _db.CreatePage(_currentNotebook.Id, title, file.Path, "white", "none");
+                RefreshPagesUi();
+                await LoadPageIntoBoardAsync(_currentPage, restoreScroll: false);
+                PersistUiSettings();
+                return;
+            }
+
+            // PyMuPDF question-split + optional answer extraction
+            var page = _db.CreatePage(_currentNotebook.Id, title, file.Path, "white", "none");
+            SetBusyProgress(true, extractAns ? "Đang tách câu hỏi PDF & bóc đáp án…" : "Đang tách câu hỏi PDF…");
+            try
+            {
+                var (apiKey, model) = GetAiConfig();
+                var res = await PythonBridge.SplitPdfAsync(
+                    file.Path, page.Id, p1, p2, p3,
+                    fullRes: !useSplit, extractAnswers: extractAns,
+                    apiKey, model,
+                    (msg, pct) => SetBusyProgress(true, msg, pct));
+
+                if (!res.Ok)
+                {
+                    _db.DeletePage(page.Id);
+                    ShowStatus($"Lỗi Import PDF: {res.Error}");
+                    return;
+                }
+
+                if (res.Strips.Count > 0)
+                {
+                    page.PdfStripsJson = JsonSerializer.Serialize(res.Strips);
+                    _db.UpdatePage(page);
+                }
+
+                _currentPage = page;
+                RefreshPagesUi();
+                await LoadPageIntoBoardAsync(_currentPage, restoreScroll: false);
+                PersistUiSettings();
+
+                if (!string.IsNullOrEmpty(res.AnswersJson) && res.AnswerCount > 0)
+                {
+                    _pendingAnswersJson = res.AnswersJson;
+                    _pendingAnswersTitle = title;
+                    AnswerBannerText.Text = $"Đã tìm thấy bảng đáp án ({res.AnswerCount} mục) cho \"{title}\".";
+                    AnswerBanner.Visibility = Visibility.Visible;
+                }
+                else if (!string.IsNullOrEmpty(res.Warning))
+                {
+                    ShowStatus(res.Warning);
+                }
+                else
+                {
+                    ShowStatus($"Đã nhập {res.Strips.Count} khối câu hỏi có khoảng trắng.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _db.DeletePage(page.Id);
+                ShowStatus($"Lỗi backend Python: {ex.Message}");
+            }
+            finally
+            {
+                SetBusyProgress(false);
+            }
+        };
+
+        flyout.Content = new StackPanel
+        {
+            Spacing = 10, Width = 270,
+            Children =
+            {
+                new TextBlock { Text = "Nhập PDF đề thi / tài liệu", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 13 },
+                splitCheck,
+                gapRow,
+                ansCheck,
+                startBtn,
+            },
+        };
+        ShowFlyoutGuarded(flyout, (FrameworkElement)sender);
+    }
+
+    private void LayoutStripsFromJson(string json)
+    {
+        try
+        {
+            var strips = JsonSerializer.Deserialize<List<PdfStripItem>>(json);
+            if (strips == null || strips.Count == 0) return;
+            _strips = strips;
+            double left = (BoardWidth - PageWidth) / 2;
+            foreach (var s in _strips)
+            {
+                if (!File.Exists(s.FilePath)) continue;
+                var bmp = new BitmapImage(new Uri(s.FilePath))
+                {
+                    DecodePixelWidth = 1440,
+                    DecodePixelType = DecodePixelType.Logical,
+                };
+                var img = new Image
+                {
+                    Width = s.Width,
+                    Height = s.Height,
+                    Stretch = Stretch.Fill,
+                    Source = bmp,
+                };
+                Canvas.SetLeft(img, left);
+                Canvas.SetTop(img, s.Top);
+                PageLayer.Children.Add(img);
+            }
+        }
+        catch { }
+    }
+
+    private async void ExportAnswers_Click(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_pendingAnswersJson)) return;
+        var save = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = $"Dap_an_{_pendingAnswersTitle}",
+        };
+        save.FileTypeChoices.Add("Word Document", [".docx"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(save, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var file = await save.PickSaveFileAsync();
+        if (file == null) return;
+
+        SetBusyProgress(true, "Đang tạo file Word đáp án (.docx)…");
+        try
+        {
+            var (_, msg) = await PythonBridge.ExportAnswersDocxAsync(_pendingAnswersJson, file.Path, _pendingAnswersTitle);
+            AnswerBanner.Visibility = Visibility.Collapsed;
+            ShowStatus(msg);
+        }
+        finally { SetBusyProgress(false); }
+    }
+
+    private void CloseAnswerBanner_Click(object sender, RoutedEventArgs e) =>
+        AnswerBanner.Visibility = Visibility.Collapsed;
+
+    // ═════════════════════════ OCR to Word (.docx) ═════════════════════════
+
+    private async void OcrToWord_Click(object sender, RoutedEventArgs e)
+    {
+        var open = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        foreach (var ext in new[] { ".png", ".jpg", ".jpeg", ".webp", ".pdf" }) open.FileTypeFilter.Add(ext);
+        WinRT.Interop.InitializeWithWindow.Initialize(open, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var files = await open.PickMultipleFilesAsync();
+        if (files == null || files.Count == 0) return;
+
+        var save = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = Path.GetFileNameWithoutExtension(files[0].Path) + "_OCR",
+        };
+        save.FileTypeChoices.Add("Word Document", [".docx"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(save, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var outFile = await save.PickSaveFileAsync();
+        if (outFile == null) return;
+
+        var (apiKey, model) = GetAiConfig();
+        SetBusyProgress(true, $"Đang OCR {files.Count} file bằng {model}…", 0);
+        try
+        {
+            var paths = files.Select(f => f.Path).ToList();
+            var (_, msg) = await PythonBridge.OcrToDocxAsync(
+                paths, outFile.Path, apiKey, model,
+                (p, pct) => SetBusyProgress(true, p, pct));
+            ShowStatus(msg);
+        }
+        catch (Exception ex) { ShowStatus($"Lỗi OCR: {ex.Message}"); }
+        finally { SetBusyProgress(false); }
+    }
+
+    // ═════════════════════════ Export Current Page to PDF (Win2D + PyMuPDF) ═════════════════════════
+
+    private async void ExportPdf_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentPage == null) return;
+        var save = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName = $"{_currentNotebook.Name} - {_currentPage.Title}",
+        };
+        save.FileTypeChoices.Add("PDF Document", [".pdf"]);
+        WinRT.Interop.InitializeWithWindow.Initialize(save, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var outFile = await save.PickSaveFileAsync();
+        if (outFile == null) return;
+
+        SetBusyProgress(true, "Đang kết xuất trang & nét viết ra PDF…", 5);
+        var tempPngs = new List<string>();
+        try
+        {
+            var device = CanvasDevice.GetSharedDevice();
+            double totalH = Board.Height;
+            var strokes = Ink.InkPresenter.StrokeContainer.GetStrokes();
+            double maxContentY = 1200;
+            if (_strips.Count > 0) maxContentY = Math.Max(maxContentY, _strips[^1].Top + _strips[^1].Height + 80);
+            if (_pages.Count > 0) maxContentY = Math.Max(maxContentY, _pages[^1].Top + _pages[^1].Height + 80);
+            if (strokes.Count > 0)
+            {
+                var br = Ink.InkPresenter.StrokeContainer.BoundingRect;
+                maxContentY = Math.Max(maxContentY, br.Bottom + 100);
+            }
+            foreach (var obj in _objects.Objects)
+                maxContentY = Math.Max(maxContentY, obj.Y + obj.Height + 80);
+
+            double exportH = Math.Min(totalH, maxContentY);
+            const float dpi = 144f; // 1.5x crisp export
+            const double sliceH = 3600; // slice very long boards to stay within GPU max texture size
+            int totalSlices = Math.Max(1, (int)Math.Ceiling(exportH / sliceH));
+            int sliceIdx = 0;
+
+            for (double y0 = 0; y0 < exportH; y0 += sliceH)
+            {
+                sliceIdx++;
+                SetBusyProgress(true, $"Đang kết xuất phần {sliceIdx}/{totalSlices}…", sliceIdx * 80.0 / totalSlices);
+                double h = Math.Min(sliceH, exportH - y0);
+                using var target = new CanvasRenderTarget(device, (float)BoardWidth, (float)h, dpi);
+                using (var ds = target.CreateDrawingSession())
+                {
+                    ds.Transform = System.Numerics.Matrix3x2.CreateTranslation(0, (float)-y0);
+                    BoardBackground.Draw(ds, new Rect(0, y0, BoardWidth, h), _dark, _grid);
+
+                    double left = (BoardWidth - PageWidth) / 2;
+                    // Draw PyMuPDF strips
+                    foreach (var s in _strips)
+                    {
+                        if (s.Top + s.Height < y0 || s.Top > y0 + h || !File.Exists(s.FilePath)) continue;
+                        using var bmp = await CanvasBitmap.LoadAsync(device, s.FilePath);
+                        ds.DrawImage(bmp, new Rect(left, s.Top, s.Width, s.Height));
+                    }
+                    // Draw native PDF pages
+                    if (_pdf != null)
+                    {
+                        foreach (var slot in _pages)
+                        {
+                            if (slot.Top + slot.Height < y0 || slot.Top > y0 + h) continue;
+                            using var pdfPage = _pdf.GetPage(slot.Index);
+                            using var ms = new InMemoryRandomAccessStream();
+                            await pdfPage.RenderToStreamAsync(ms, new Windows.Data.Pdf.PdfPageRenderOptions
+                            {
+                                DestinationWidth = (uint)(PageWidth * 1.5),
+                                BackgroundColor = Colors.White,
+                            });
+                            ms.Seek(0);
+                            using var bmp = await CanvasBitmap.LoadAsync(device, ms);
+                            ds.DrawImage(bmp, new Rect(left, slot.Top, PageWidth, slot.Height));
+                        }
+                    }
+                    // Draw inserted chemistry objects
+                    foreach (var obj in _objects.Objects)
+                    {
+                        if (obj.Y + obj.Height < y0 || obj.Y > y0 + h) continue;
+                        if (obj.Kind == "text")
+                        {
+                            ds.DrawText(obj.Payload, (float)obj.X + 6, (float)obj.Y + 4,
+                                _dark ? Color.FromArgb(255, 0xF5, 0xF3, 0xEE) : Colors.Black);
+                        }
+                        else
+                        {
+                            try
+                            {
+                                var bytes = Convert.FromBase64String(obj.Payload);
+                                using var ms = new InMemoryRandomAccessStream();
+                                using (var w = new DataWriter(ms.GetOutputStreamAt(0)))
+                                {
+                                    w.WriteBytes(bytes);
+                                    await w.StoreAsync();
+                                    await w.FlushAsync();
+                                    w.DetachStream();
+                                }
+                                ms.Seek(0);
+                                using var bmp = await CanvasBitmap.LoadAsync(device, ms);
+                                ds.DrawImage(bmp, new Rect(obj.X, obj.Y, obj.Width, obj.Height));
+                            }
+                            catch { }
+                        }
+                    }
+                    // Draw vector DirectInk strokes natively via Win2D cubic Bézier paths
+                    if (strokes.Count > 0) DrawInkStrokes(ds, strokes);
+                }
+
+                var pngPath = Path.Combine(Path.GetTempPath(), $"ic-exp-{Guid.NewGuid():N}.png");
+                await target.SaveAsync(pngPath, CanvasBitmapFileFormat.Png);
+                tempPngs.Add(pngPath);
+            }
+
+            SetBusyProgress(true, "Đang ghép file PDF bằng PyMuPDF…", 90);
+            var (_, msg) = await PythonBridge.ExportPdfAsync(tempPngs, outFile.Path, "fit");
+            ShowStatus(msg);
+        }
+        catch (Exception ex) { ShowStatus($"Lỗi xuất PDF: {ex.Message}"); }
+        finally
+        {
+            SetBusyProgress(false);
+            foreach (var p in tempPngs) try { File.Delete(p); } catch { }
+        }
+    }
+
+    private static void DrawInkStrokes(CanvasDrawingSession ds, IReadOnlyList<WInk.InkStroke> strokes)
+    {
+        using var style = new CanvasStrokeStyle
+        {
+            StartCap = CanvasCapStyle.Round,
+            EndCap = CanvasCapStyle.Round,
+            LineJoin = CanvasLineJoin.Round,
+        };
+        foreach (var stroke in strokes)
+        {
+            var da = stroke.DrawingAttributes;
+            var col = da.Color;
+            if (da.DrawAsHighlighter) col = Color.FromArgb(115, col.R, col.G, col.B);
+            float width = da.DrawAsHighlighter
+                ? (float)Math.Max(da.Size.Width, da.Size.Height)
+                : (float)Math.Max(0.5, (da.Size.Width + da.Size.Height) * 0.5);
+
+            var pts = stroke.GetInkPoints();
+            if (pts.Count == 0) continue;
+            if (pts.Count == 1)
+            {
+                var p = pts[0].Position;
+                ds.FillCircle((float)p.X, (float)p.Y, width * 0.5f, col);
+                continue;
+            }
+
+            var segs = stroke.GetRenderingSegments();
+            using var pb = new CanvasPathBuilder(ds);
+            var p0 = pts[0].Position;
+            pb.BeginFigure((float)p0.X, (float)p0.Y);
+            if (segs.Count > 0)
+            {
+                foreach (var seg in segs)
+                {
+                    pb.AddCubicBezier(
+                        new Vector2((float)seg.BezierControlPoint1.X, (float)seg.BezierControlPoint1.Y),
+                        new Vector2((float)seg.BezierControlPoint2.X, (float)seg.BezierControlPoint2.Y),
+                        new Vector2((float)seg.Position.X, (float)seg.Position.Y));
+                }
+            }
+            else
+            {
+                for (int i = 1; i < pts.Count; i++)
+                    pb.AddLine((float)pts[i].Position.X, (float)pts[i].Position.Y);
+            }
+            pb.EndFigure(CanvasFigureLoop.Open);
+            using var geom = CanvasGeometry.CreatePath(pb);
+            ds.DrawGeometry(geom, col, width, style);
+        }
+    }
+
+    // ═════════════════════════ AI Settings (Gemini Key & Model) ═════════════════════════
+
+    private (string? ApiKey, string Model) GetAiConfig()
+    {
+        var key = _db.GetSetting("gemini_api_key");
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            var root = PythonBridge.FindRepoRoot();
+            var envFile = root != null ? Path.Combine(root, ".env") : null;
+            if (envFile != null && File.Exists(envFile))
+            {
+                foreach (var line in File.ReadAllLines(envFile))
+                {
+                    if (line.StartsWith("GEMINI_API_KEY=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        key = line["GEMINI_API_KEY=".Length..].Trim().Trim('"');
+                        break;
+                    }
+                }
+            }
+        }
+        var model = _db.GetSetting("gemini_model");
+        if (string.IsNullOrWhiteSpace(model)) model = GeminiModels[0];
+        return (key, model);
+    }
+
+    private void AiSettings_Click(object sender, RoutedEventArgs e)
+    {
+        var (curKey, curModel) = GetAiConfig();
+        var flyout = new Flyout();
+        var keyBox = new PasswordBox { Header = "Gemini API Key", Password = curKey ?? "", Width = 280 };
+        var modelCombo = new ComboBox { Header = "Model ưu tiên", Width = 280, ItemsSource = GeminiModels, SelectedItem = curModel };
+        var saveBtn = new Button
+        {
+            Content = "Lưu cài đặt AI",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = (Brush)Application.Current.Resources["IcAccent"],
+            Foreground = (Brush)Application.Current.Resources["IcChalk"],
+            CornerRadius = new CornerRadius(8),
+        };
+        saveBtn.Click += (_, _) =>
+        {
+            _db.SetSetting("gemini_api_key", keyBox.Password.Trim());
+            if (modelCombo.SelectedItem is string m) _db.SetSetting("gemini_model", m);
+            flyout.Hide();
+            ShowStatus("Đã lưu cài đặt Gemini AI.");
+        };
+
+        // ── Backup / Restore Notebooks (.zip) ──
+        var backupBtn = new Button { Content = "Sao lưu sổ tay (.zip)", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        var restoreBtn = new Button { Content = "Nhập sổ tay (.zip)", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        backupBtn.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            await SaveCurrentPageAsync(force: true);
+            var save = new FileSavePicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary, SuggestedFileName = $"InactiveChemist_Backup_{DateTime.Now:yyyyMMdd}" };
+            save.FileTypeChoices.Add("Gói sao lưu sổ tay", [".zip"]);
+            WinRT.Interop.InitializeWithWindow.Initialize(save, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var f = await save.PickSaveFileAsync();
+            if (f == null) return;
+            SetBusyProgress(true, "Đang sao lưu toàn bộ sổ tay…");
+            try
+            {
+                await UpdateChecker.ExportBackupZipAsync(f.Path);
+                ShowStatus($"Đã sao lưu sổ tay: {Path.GetFileName(f.Path)}");
+            }
+            catch (Exception ex) { ShowStatus($"Lỗi sao lưu: {ex.Message}"); }
+            finally { SetBusyProgress(false); }
+        };
+        restoreBtn.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            var open = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            open.FileTypeFilter.Add(".zip");
+            WinRT.Interop.InitializeWithWindow.Initialize(open, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var f = await open.PickSingleFileAsync();
+            if (f == null) return;
+            SetBusyProgress(true, "Đang nhập dữ liệu sổ tay…");
+            try
+            {
+                await UpdateChecker.ImportBackupZipAsync(f.Path);
+                await InitializeDataAsync();
+                ShowStatus("Đã nhập sổ tay thành công!");
+            }
+            catch (Exception ex) { ShowStatus($"Lỗi nhập sổ tay: {ex.Message}"); }
+            finally { SetBusyProgress(false); }
+        };
+
+        // ── Version & GitHub Auto-Update ──
+        var verText = new TextBlock { Text = $"Phiên bản hiện tại: v{UpdateChecker.CurrentVersion} (Native DirectInk)", FontSize = 12, Foreground = (Brush)Application.Current.Resources["IcWood"] };
+        var updateStatus = new TextBlock { Text = "Nhấn kiểm tra để tìm bản cập nhật trên GitHub.", FontSize = 11, Foreground = (Brush)Application.Current.Resources["IcMuted"], TextWrapping = TextWrapping.Wrap, MaxWidth = 280 };
+        var checkBtn = new Button { Content = "Kiểm tra cập nhật", HorizontalAlignment = HorizontalAlignment.Stretch, CornerRadius = new CornerRadius(6), FontSize = 12 };
+        var installUpdateBtn = new Button
+        {
+            Content = "Tải & Cài bản mới",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Background = (Brush)Application.Current.Resources["IcAccent"],
+            Foreground = (Brush)Application.Current.Resources["IcChalk"],
+            CornerRadius = new CornerRadius(6),
+            FontSize = 12,
+            Visibility = Visibility.Collapsed,
+        };
+        UpdateCheckResult? foundUpdate = null;
+
+        checkBtn.Click += async (_, _) =>
+        {
+            checkBtn.IsEnabled = false;
+            updateStatus.Text = "Đang kiểm tra GitHub Releases…";
+            var res = await UpdateChecker.CheckLatestAsync();
+            foundUpdate = res;
+            updateStatus.Text = res.Message;
+            installUpdateBtn.Visibility = res.HasUpdate ? Visibility.Visible : Visibility.Collapsed;
+            checkBtn.IsEnabled = true;
+        };
+        installUpdateBtn.Click += async (_, _) =>
+        {
+            if (foundUpdate?.DownloadUrl == null || foundUpdate.AssetName == null) return;
+            flyout.Hide();
+            SetBusyProgress(true, $"Đang tải bản cập nhật v{foundUpdate.LatestTag}…", 0);
+            try
+            {
+                var exe = await UpdateChecker.DownloadInstallerAsync(
+                    foundUpdate.DownloadUrl, foundUpdate.AssetName,
+                    pct => SetBusyProgress(true, $"Đang tải v{foundUpdate.LatestTag}…", pct));
+                SetBusyProgress(false);
+                UpdateChecker.LaunchInstaller(exe);
+                Close();
+            }
+            catch (Exception ex)
+            {
+                SetBusyProgress(false);
+                ShowStatus($"Lỗi tải cập nhật: {ex.Message}");
+            }
+        };
+
+        var backupRow = new Grid { ColumnSpacing = 6 };
+        backupRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        backupRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(backupBtn, 0); Grid.SetColumn(restoreBtn, 1);
+        backupRow.Children.Add(backupBtn); backupRow.Children.Add(restoreBtn);
+
+        flyout.Content = new StackPanel
+        {
+            Spacing = 9, Width = 284,
+            Children =
+            {
+                new TextBlock { Text = "Cài đặt AI (OCR & Giải đề)", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 13 },
+                keyBox,
+                modelCombo,
+                saveBtn,
+                new Border { Height = 1, Background = (Brush)Application.Current.Resources["IcBorder"], Margin = new Thickness(0, 2, 0, 2) },
+                new TextBlock { Text = "Sao lưu & Chuyển dữ liệu Sổ tay", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, FontSize = 12 },
+                backupRow,
+                new Border { Height = 1, Background = (Brush)Application.Current.Resources["IcBorder"], Margin = new Thickness(0, 2, 0, 2) },
+                verText,
+                updateStatus,
+                checkBtn,
+                installUpdateBtn,
+            },
+        };
+        ShowFlyoutGuarded(flyout, (FrameworkElement)sender);
+    }
+}
