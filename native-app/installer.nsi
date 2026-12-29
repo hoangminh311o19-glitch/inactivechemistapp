@@ -2,7 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 
 !define APP_NAME "Inactive Chemist"
-!define APP_VERSION "2.0.8"
+!define APP_VERSION "2.0.9"
 !define APP_EXE "InactiveChemistInk.exe"
 !define REG_KEY "Software\InactiveChemistNative"
 

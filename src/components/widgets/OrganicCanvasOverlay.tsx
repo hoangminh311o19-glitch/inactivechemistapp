@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
-  Circle,
   Copy,
-  Diamond,
   Eraser,
   Expand,
   FileCode2,
@@ -16,7 +13,6 @@ import {
   Hash,
   HelpCircle,
   History,
-  Minus,
   Move,
   PenLine,
   Redo2,
@@ -24,13 +20,12 @@ import {
   Scissors,
   Search,
   Sparkles,
-  Square,
   Trash2,
   Type,
   Undo2,
   X,
 } from 'lucide-react'
-import { activateBoardTool, getViewport, inkColor, insertImageAt, insertText, type BoardToolType, type BoardViewport } from '../canvas/boardApi'
+import { getViewport, inkColor, insertImageAt, insertText, type BoardViewport } from '../canvas/boardApi'
 import {
   COMPOUND_CATEGORIES,
   COMPOUND_COUNT,
@@ -3039,7 +3034,7 @@ export default function OrganicCanvasOverlay() {
 
         <div className={sepH} />
 
-        {/* Nhóm 6: Hình vẽ ChemDraw (32 hình tròn/elip/khung/đường/cung) & Khung Excalidraw */}
+        {/* Nhóm 6: Hình vẽ ChemDraw (32 hình tròn/elip/khung/đường/cung) & Thư viện dụng cụ */}
         <div className="text-center text-[9px] font-semibold uppercase tracking-wide opacity-60">Hình vẽ</div>
         <button
           type="button"
@@ -3061,41 +3056,16 @@ export default function OrganicCanvasOverlay() {
           <span className="text-[10px] leading-none">▸</span>
         </button>
 
-        <div className="grid grid-cols-2 gap-1">
-          {(
-            [
-              { type: 'rectangle', label: 'Hình chữ nhật / Khung Excalidraw (2)', icon: <Square size={12} />, key: '2' },
-              { type: 'diamond', label: 'Hình thoi Excalidraw (3)', icon: <Diamond size={12} />, key: '3' },
-              { type: 'ellipse', label: 'Hình tròn / Elip Excalidraw (4)', icon: <Circle size={12} />, key: '4' },
-              { type: 'arrow', label: 'Mũi tên sơ đồ Excalidraw (5)', icon: <ArrowRight size={12} />, key: '5' },
-              { type: 'line', label: 'Đường thẳng Excalidraw (6)', icon: <Minus size={12} />, key: '6' },
-            ] as { type: BoardToolType; label: string; icon: React.ReactNode; key: string }[]
-          ).map((sh) => (
-            <button
-              key={sh.type}
-              title={`${sh.label} — Vẽ trực tiếp trên bảng Excalidraw`}
-              onClick={() => {
-                if (hasContent) handleCommitToBoard()
-                else closeWidget()
-                activateBoardTool(sh.type)
-              }}
-              className={toolBtn(false)}
-            >
-              {sh.icon}
-              <span className="ml-0.5 text-[8px] opacity-60">{sh.key}</span>
-            </button>
-          ))}
-          <button
-            title="Mở Thư viện Dụng cụ ReShiki & Template ChemDraw"
-            onClick={() => {
-              if (hasContent) handleCommitToBoard()
-              useAppStore.getState().toggleWidget('labware')
-            }}
-            className={toolBtn(false)}
-          >
-            <FlaskConical size={12} />
-          </button>
-        </div>
+        <button
+          title="Mở Thư viện Dụng cụ ReShiki & Template ChemDraw"
+          onClick={() => {
+            if (hasContent) handleCommitToBoard()
+            useAppStore.getState().toggleWidget('labware')
+          }}
+          className={`w-full ${toolBtn(false)}`}
+        >
+          <FlaskConical size={12} />
+        </button>
       </div>
 
       {/* Bảng nổi 4×8 phần tử hình vẽ kiểu ChemDraw (Drawing Elements) */}
