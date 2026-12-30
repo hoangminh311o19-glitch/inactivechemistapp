@@ -5,12 +5,14 @@ import LabwareInspector from './LabwareInspector'
 const loadPeriodic = () => import('./PeriodicTableModal')
 const loadFormula = () => import('./ChemFormulaModal')
 const loadLabware = () => import('./LabwareLibrary')
+const loadCalculator = () => import('./calculator/CasioCalculatorModal')
 
 const PeriodicTableModal = lazy(loadPeriodic)
 const ChemFormulaModal = lazy(loadFormula)
 const LabwareLibrary = lazy(loadLabware)
+const CasioCalculatorModal = lazy(loadCalculator)
 
-/** Render các widget đang mở + phím tắt toàn cục (Ctrl+P, Alt+O, Esc). Gắn một lần ở App. */
+/** Render các widget đang mở + phím tắt toàn cục (Ctrl+P, Alt+O, Alt+M, Esc). Gắn một lần ở App. */
 export default function WidgetHost() {
   const widget = useAppStore((s) => s.widget)
   const toggleWidget = useAppStore((s) => s.toggleWidget)
@@ -22,6 +24,7 @@ export default function WidgetHost() {
       void loadFormula()
       void loadLabware()
       void loadPeriodic()
+      void loadCalculator()
     }, 1500)
     return () => window.clearTimeout(id)
   }, [])
@@ -34,7 +37,10 @@ export default function WidgetHost() {
       } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'o') {
         e.preventDefault()
         toggleWidget('organic')
-      } else if (e.key === 'Escape' && useAppStore.getState().widget) {
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault()
+        toggleWidget('calculator')
+      } else if (e.key === 'Escape' && !e.defaultPrevented && useAppStore.getState().widget) {
         closeWidget()
       }
     }
@@ -48,6 +54,7 @@ export default function WidgetHost() {
         {widget === 'periodic' && <PeriodicTableModal />}
         {widget === 'formula' && <ChemFormulaModal />}
         {widget === 'labware' && <LabwareLibrary />}
+        {widget === 'calculator' && <CasioCalculatorModal />}
       </Suspense>
       <LabwareInspector />
     </>

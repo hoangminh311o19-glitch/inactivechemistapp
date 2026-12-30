@@ -3,12 +3,13 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import { useAppStore } from './store/useAppStore'
 
-type ActiveWidget = 'periodic' | 'formula' | 'labware' | 'organic' | null
+type ActiveWidget = 'periodic' | 'formula' | 'labware' | 'organic' | 'calculator' | null
 
 const PeriodicTableModal = lazy(() => import('./components/widgets/PeriodicTableModal'))
 const ChemFormulaModal = lazy(() => import('./components/widgets/ChemFormulaModal'))
 const LabwareLibrary = lazy(() => import('./components/widgets/LabwareLibrary'))
 const OrganicCanvasOverlay = lazy(() => import('./components/widgets/OrganicCanvasOverlay'))
+const CasioCalculatorModal = lazy(() => import('./components/widgets/calculator/CasioCalculatorModal'))
 
 interface WebViewHost {
   postMessage: (msg: unknown) => void
@@ -33,6 +34,7 @@ function WidgetsBridgeApp() {
       void import('./components/widgets/LabwareLibrary')
       void import('./components/widgets/PeriodicTableModal')
       void import('./components/widgets/OrganicCanvasOverlay')
+      void import('./components/widgets/calculator/CasioCalculatorModal')
     }, 300)
     return () => window.clearTimeout(id)
   }, [])
@@ -95,6 +97,7 @@ function WidgetsBridgeApp() {
         {widget === 'formula' && <ChemFormulaModal />}
         {widget === 'labware' && <LabwareLibrary />}
         {widget === 'organic' && <OrganicCanvasOverlay />}
+        {widget === 'calculator' && <CasioCalculatorModal />}
       </Suspense>
 
       {widget === 'organic' && (

@@ -186,7 +186,7 @@
                             </Border>
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="Inactive Chemist" FontWeight="SemiBold" FontSize="14" Foreground="{StaticResource IcChalk}" />
-                                <TextBlock Text="v2.0.9 · Native DirectInk" FontSize="11" Foreground="{StaticResource IcWood}" />
+                                <TextBlock Text="v2.1.0 · Native DirectInk" FontSize="11" Foreground="{StaticResource IcWood}" />
                             </StackPanel>
                         </StackPanel>
                         <Button Style="{StaticResource IcToolButton}" HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -380,7 +380,7 @@
                     <TextBlock x:Name="TaskProgressText" FontSize="11" Foreground="{StaticResource IcWood}"
                                VerticalAlignment="Center" />
                 </StackPanel>
-                <TextBlock Grid.Column="2" Text="v2.0.9 · DirectInk + WebView2 + Python AI"
+                <TextBlock Grid.Column="2" Text="v2.1.0 · DirectInk + WebView2 + Python AI"
                            FontSize="12" Foreground="{StaticResource IcWood}" VerticalAlignment="Center" />
             </Grid>
         </Border>

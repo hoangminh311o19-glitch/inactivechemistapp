@@ -14,6 +14,7 @@ const SHORTCUT_GROUPS = [
       { label: 'Chuyển chế độ Soạn bài ↔ Giảng dạy', keys: ['Ctrl', 'Tab'] },
       { label: 'Mở / đóng Bảng tuần hoàn 118 nguyên tố', keys: ['Ctrl', 'P'] },
       { label: 'Bật / tắt vẽ Công thức hữu cơ trực tiếp', keys: ['Alt', 'O'] },
+      { label: 'Mở / đóng Máy tính bỏ túi CASIO', keys: ['Alt', 'M'] },
       { label: 'Chọn toàn bộ nét vẽ / chữ trên mặt bảng', keys: ['Ctrl', 'A'] },
       { label: 'Cuộn trang lên / xuống (hoặc đẩy hình đang chọn)', keys: ['↑', '↓', 'PgUp', 'PgDn'] },
       { label: 'Hoàn tác / Làm lại', keys: ['Ctrl', 'Z', 'Ctrl', 'Y'] },

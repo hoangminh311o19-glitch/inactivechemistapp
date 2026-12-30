@@ -2,7 +2,7 @@
   "name": "inactive-chemist",
   "productName": "Inactive Chemist",
   "private": true,
-  "version": "1.4.1",
+  "version": "2.1.0",
   "description": "Inactive Chemist — Ứng dụng Desktop dạy Hóa học (offline)",
   "author": "Inactive Chemist",
   "main": "dist-electron/main.js",
@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "vite build && electron .",
     "typecheck": "tsc --noEmit",
+    "test": "node --test tests/calculator/*.test.mjs",
     "dist": "npm run build && electron-builder --win nsis",
     "package": "npm run dist"
   },

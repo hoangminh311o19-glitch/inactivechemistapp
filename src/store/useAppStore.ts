@@ -8,7 +8,7 @@ export type Mode = 'prep' | 'teach'
 export type Background = 'white' | 'chalkboard'
 export type PagePattern = 'none' | 'ruled' | 'grid' | 'hex'
 /** Widget đang mở (chỉ UI, không lưu). */
-export type WidgetId = 'periodic' | 'formula' | 'organic' | 'labware'
+export type WidgetId = 'periodic' | 'formula' | 'organic' | 'labware' | 'calculator'
 export type AppAction = 'import-pdf' | 'ocr-word' | 'overwrite-pdf' | 'export-pdf' | 'settings'
 
 export interface PenPreset {
