@@ -21,7 +21,7 @@ namespace InactiveChemist.Ink;
 
 /// <summary>
 /// Phase 3 integration:
-/// - Preloaded WebView2 bridge for the 4 React chemistry widgets (Formula, Organic, Labware, Periodic Table)
+/// - Preloaded WebView2 bridge for the 5 React chemistry widgets (Formula, Organic, Labware, Periodic Table, CASIO Calculator)
 /// - Python backend bridge (Smart Split PDF with P.I–III gaps + answer key, OCR to Word, Export PDF)
 /// - AI Settings (Gemini API key & model chain)
 /// </summary>
@@ -215,6 +215,7 @@ public sealed partial class MainWindow
     private void OpenOrganic_Click(object sender, RoutedEventArgs e) => OpenChemWidget("organic");
     private void OpenLabware_Click(object sender, RoutedEventArgs e) => OpenChemWidget("labware");
     private void OpenPeriodic_Click(object sender, RoutedEventArgs e) => OpenChemWidget("periodic");
+    private void OpenCalculator_Click(object sender, RoutedEventArgs e) => OpenChemWidget("calculator");
     private void CloseChemWidget_Click(object sender, RoutedEventArgs e) => CloseChemWidget();
 
     // ═════════════════════════ External Clipboard Paste (Ctrl+V) & Insert Image ═════════════════════════
