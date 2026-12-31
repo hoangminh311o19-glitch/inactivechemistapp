@@ -1425,12 +1425,14 @@ public sealed partial class MainWindow
         {
             await SaveCurrentPageAsync(force: true);
             PersistUiSettings();
+            _closingSaved = true;
             var exe = await UpdateChecker.DownloadInstallerAsync(
                 update.DownloadUrl, update.AssetName,
                 pct => SetBusyProgress(true, $"Đang tải v{update.LatestTag}…", pct));
             SetBusyProgress(false);
             UpdateChecker.LaunchInstaller(exe);
-            Close();
+            Application.Current.Exit();
+            Environment.Exit(0);
         }
         catch (Exception ex)
         {
