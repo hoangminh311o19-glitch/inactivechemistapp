@@ -191,3 +191,30 @@ test('R5: calculator sources and built dist/ bundle contain zero external CDN or
   }
   assert.equal(foundCalcChunk, true, 'Expected built calculator JS chunk containing "Máy tính CASIO" in dist/assets/')
 })
+
+test('R6: standalone WebView2 bridge never emits spurious closed message on initial mount', async () => {
+  const bridgeMod = await loadUiModule('widgets-entry.tsx')
+  const { parseInitialWidgetSearch, shouldNotifyHostClosed } = bridgeMod
+
+  assert.deepEqual(parseInitialWidgetSearch('?widget=calculator&standalone=1'), {
+    initialWidget: 'calculator',
+    isStandalone: true,
+  })
+  assert.deepEqual(parseInitialWidgetSearch(''), {
+    initialWidget: null,
+    isStandalone: false,
+  })
+  assert.deepEqual(parseInitialWidgetSearch('?widget=unknown'), {
+    initialWidget: null,
+    isStandalone: false,
+  })
+
+  // Initial mount states must NEVER notify host as closed
+  assert.equal(shouldNotifyHostClosed(null, null), false)
+  assert.equal(shouldNotifyHostClosed('calculator', 'calculator'), false)
+  assert.equal(shouldNotifyHostClosed(null, 'calculator'), false)
+
+  // Only a real active -> null transition notifies host to hide CalculatorWindow
+  assert.equal(shouldNotifyHostClosed('calculator', null), true)
+  assert.equal(shouldNotifyHostClosed('periodic', null), true)
+})

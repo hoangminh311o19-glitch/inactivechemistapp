@@ -138,6 +138,7 @@ function getUiJiti() {
     virtualModules: {
       'katex/dist/katex.min.css': {},
       'katex/dist/katex.min.css?inline': '',
+      './index.css': {},
       '../canvas/boardApi': boardApiStub,
       '../../canvas/boardApi': boardApiStub,
       '../../../components/canvas/boardApi': boardApiStub,

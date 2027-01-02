@@ -77,6 +77,8 @@ public sealed class CalculatorWindow : Window
     public void ShowAndFocus(bool dark)
     {
         _pendingDark = dark;
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } p)
+            p.Restore();
         AppWindow.Show();
         Activate();
         if (_webViewReady && _webView.CoreWebView2 != null)
@@ -85,7 +87,8 @@ public sealed class CalculatorWindow : Window
                 JsonSerializer.Serialize(new { type = "open", widget = "calculator", dark }));
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                _webView.Focus(FocusState.Programmatic);
+                if (AppWindow.IsVisible)
+                    _webView.Focus(FocusState.Programmatic);
             });
         }
     }
@@ -141,14 +144,19 @@ public sealed class CalculatorWindow : Window
                 _webViewReady = true;
                 sender.PostWebMessageAsJson(
                     JsonSerializer.Serialize(new { type = "open", widget = "calculator", dark = _pendingDark }));
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                if (AppWindow.IsVisible)
                 {
-                    _webView.Focus(FocusState.Programmatic);
-                });
+                    DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                    {
+                        if (AppWindow.IsVisible)
+                            _webView.Focus(FocusState.Programmatic);
+                    });
+                }
             }
             else if (type == "closed")
             {
-                AppWindow.Hide();
+                if (_webViewReady)
+                    AppWindow.Hide();
             }
             else if (type == "insert-image" || type == "insert-text")
             {

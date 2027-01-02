@@ -1,9 +1,9 @@
-import { StrictMode, useEffect, Suspense, lazy } from 'react'
+import { StrictMode, useEffect, useRef, Suspense, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import { useAppStore } from './store/useAppStore'
 
-type ActiveWidget = 'periodic' | 'formula' | 'labware' | 'organic' | 'calculator' | null
+export type ActiveWidget = 'periodic' | 'formula' | 'labware' | 'organic' | 'calculator' | null
 
 const PeriodicTableModal = lazy(() => import('./components/widgets/PeriodicTableModal'))
 const ChemFormulaModal = lazy(() => import('./components/widgets/ChemFormulaModal'))
@@ -18,17 +18,53 @@ interface WebViewHost {
 }
 
 function getHost(): WebViewHost | null {
+  if (typeof window === 'undefined') return null
   const w = window as unknown as { chrome?: { webview?: WebViewHost } }
   return w.chrome?.webview ?? null
 }
 
-function WidgetsBridgeApp() {
+const VALID_WIDGETS = new Set<NonNullable<ActiveWidget>>([
+  'periodic',
+  'formula',
+  'labware',
+  'organic',
+  'calculator',
+])
+
+export function parseInitialWidgetSearch(search: string): {
+  initialWidget: ActiveWidget
+  isStandalone: boolean
+} {
+  const params = new URLSearchParams(search)
+  const raw = params.get('widget') as NonNullable<ActiveWidget> | null
+  return {
+    initialWidget: raw && VALID_WIDGETS.has(raw) ? raw : null,
+    isStandalone: params.get('standalone') === '1',
+  }
+}
+
+export function shouldNotifyHostClosed(
+  prevWidget: ActiveWidget,
+  nextWidget: ActiveWidget,
+): boolean {
+  return prevWidget !== null && nextWidget === null
+}
+
+const { initialWidget: INITIAL_WIDGET, isStandalone: IS_STANDALONE } = parseInitialWidgetSearch(
+  typeof window !== 'undefined' ? (window.location?.search ?? '') : '',
+)
+
+if (INITIAL_WIDGET !== null) {
+  useAppStore.setState({ widget: INITIAL_WIDGET })
+}
+
+export function WidgetsBridgeApp() {
   const widget = useAppStore((s) => s.widget)
   const background = useAppStore((s) => s.background)
   const isDark = background === 'chalkboard'
-  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === '1'
+  const prevWidgetRef = useRef<ActiveWidget>(widget)
 
-  // Preload all 4 widgets in idle time so switching is 0ms inside WinUI 3 WebView2
+  // Preload all widgets in idle time so switching is 0ms inside WinUI 3 WebView2
   useEffect(() => {
     const id = window.setTimeout(() => {
       void import('./components/widgets/ChemFormulaModal')
@@ -58,17 +94,14 @@ function WidgetsBridgeApp() {
       }
     }
     host?.addEventListener('message', onMsg)
-
-    const params = new URLSearchParams(window.location.search)
-    const initial = params.get('widget') as ActiveWidget
-    if (initial) useAppStore.setState({ widget: initial })
-
     host?.postMessage({ type: 'ready' })
     return () => host?.removeEventListener('message', onMsg)
   }, [])
 
   useEffect(() => {
-    if (widget === null) {
+    const prev = prevWidgetRef.current
+    prevWidgetRef.current = widget
+    if (shouldNotifyHostClosed(prev, widget)) {
       getHost()?.postMessage({ type: 'closed' })
     }
   }, [widget])
@@ -98,7 +131,7 @@ function WidgetsBridgeApp() {
         {widget === 'formula' && <ChemFormulaModal />}
         {widget === 'labware' && <LabwareLibrary />}
         {widget === 'organic' && <OrganicCanvasOverlay />}
-        {widget === 'calculator' && <CasioCalculatorModal standalone={isStandalone} />}
+        {widget === 'calculator' && <CasioCalculatorModal standalone={IS_STANDALONE} />}
       </Suspense>
 
       {widget === 'organic' && (
@@ -125,8 +158,15 @@ function WidgetsBridgeApp() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <WidgetsBridgeApp />
-  </StrictMode>,
-)
+const rootEl =
+  typeof document !== 'undefined' && typeof document.getElementById === 'function'
+    ? document.getElementById('root')
+    : null
+
+if (rootEl) {
+  createRoot(rootEl).render(
+    <StrictMode>
+      <WidgetsBridgeApp />
+    </StrictMode>,
+  )
+}
