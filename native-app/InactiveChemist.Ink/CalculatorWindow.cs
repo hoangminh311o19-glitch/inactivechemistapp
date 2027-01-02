@@ -1,5 +1,7 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
 using System.Text.Json;
 using Windows.Graphics;
@@ -9,12 +11,14 @@ namespace InactiveChemist.Ink;
 
 /// <summary>
 /// Floating always-on-top tool window hosting the React CASIO calculator via WebView2.
-/// Kept separate from MainWindow so DirectInk remains active and the user can write on
-/// the board while keeping the calculator open and dragging it freely.
+/// Built in pure C# (no XAML/XBF resource lookup) so unpackaged WinUI 3 publish never fails
+/// to locate ms-appx:///CalculatorWindow.xaml.
 /// </summary>
-public sealed partial class CalculatorWindow : Window
+public sealed class CalculatorWindow : Window
 {
     private readonly MainWindow _owner;
+    private readonly Grid _root;
+    private readonly WebView2 _webView;
     private bool _webViewInitialized;
     private bool _webViewReady;
     private bool _allowClose;
@@ -24,9 +28,18 @@ public sealed partial class CalculatorWindow : Window
     {
         _owner = owner;
         _pendingDark = dark;
-        InitializeComponent();
+        Title = "Máy tính CASIO (Alt+M)";
+
+        _webView = new WebView2();
+        _root = new Grid
+        {
+            Background = new SolidColorBrush(Color.FromArgb(255, 0x2D, 0x37, 0x32)),
+        };
+        _root.Children.Add(_webView);
+        _root.Loaded += (_, _) => _ = InitWebViewAsync();
+        Content = _root;
+
         SetupChrome();
-        CalcRoot.Loaded += (_, _) => _ = InitWebViewAsync();
     }
 
     private void SetupChrome()
@@ -66,13 +79,13 @@ public sealed partial class CalculatorWindow : Window
         _pendingDark = dark;
         AppWindow.Show();
         Activate();
-        if (_webViewReady && CalcWebView.CoreWebView2 != null)
+        if (_webViewReady && _webView.CoreWebView2 != null)
         {
-            CalcWebView.CoreWebView2.PostWebMessageAsJson(
+            _webView.CoreWebView2.PostWebMessageAsJson(
                 JsonSerializer.Serialize(new { type = "open", widget = "calculator", dark }));
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                CalcWebView.Focus(FocusState.Programmatic);
+                _webView.Focus(FocusState.Programmatic);
             });
         }
     }
@@ -96,8 +109,8 @@ public sealed partial class CalculatorWindow : Window
                 return;
             }
 
-            await CalcWebView.EnsureCoreWebView2Async();
-            var core = CalcWebView.CoreWebView2;
+            await _webView.EnsureCoreWebView2Async();
+            var core = _webView.CoreWebView2;
             core.SetVirtualHostNameToFolderMapping(
                 "widgets.inactivechemist.local",
                 distDir,
@@ -105,10 +118,11 @@ public sealed partial class CalculatorWindow : Window
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             core.WebMessageReceived += CalcWebView_MessageReceived;
-            CalcWebView.Source = new Uri("https://widgets.inactivechemist.local/widgets.html?widget=calculator&standalone=1");
+            _webView.Source = new Uri("https://widgets.inactivechemist.local/widgets.html?widget=calculator&standalone=1");
         }
         catch (Exception ex)
         {
+            _webViewInitialized = false;
             _owner.DispatcherQueue.TryEnqueue(() =>
                 _owner.ReportWidgetError($"WebView2 máy tính chưa sẵn sàng: {ex.Message}"));
         }
@@ -129,7 +143,7 @@ public sealed partial class CalculatorWindow : Window
                     JsonSerializer.Serialize(new { type = "open", widget = "calculator", dark = _pendingDark }));
                 DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
-                    CalcWebView.Focus(FocusState.Programmatic);
+                    _webView.Focus(FocusState.Programmatic);
                 });
             }
             else if (type == "closed")

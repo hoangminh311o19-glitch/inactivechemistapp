@@ -3,7 +3,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APP_NAME "Inactive Chemist"
-!define APP_VERSION "2.1.2"
+!define APP_VERSION "2.1.3"
 !define APP_EXE "InactiveChemistInk.exe"
 !define REG_KEY "Software\InactiveChemistNative"
 
