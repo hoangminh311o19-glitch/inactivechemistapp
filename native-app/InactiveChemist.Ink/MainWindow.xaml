@@ -387,7 +387,7 @@
                     <TextBlock x:Name="TaskProgressText" FontSize="11" Foreground="{StaticResource IcWood}"
                                VerticalAlignment="Center" />
                 </StackPanel>
-                <TextBlock Grid.Column="2" Text="v2.1.0 · DirectInk + WebView2 + Python AI"
+                <TextBlock Grid.Column="2" Text="v2.1.1 · DirectInk + WebView2 + Python AI"
                            FontSize="12" Foreground="{StaticResource IcWood}" VerticalAlignment="Center" />
             </Grid>
         </Border>
