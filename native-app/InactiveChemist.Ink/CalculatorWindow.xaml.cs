@@ -26,7 +26,7 @@ public sealed partial class CalculatorWindow : Window
         _pendingDark = dark;
         InitializeComponent();
         SetupChrome();
-        _ = InitWebViewAsync();
+        CalcRoot.Loaded += (_, _) => _ = InitWebViewAsync();
     }
 
     private void SetupChrome()
@@ -90,7 +90,11 @@ public sealed partial class CalculatorWindow : Window
         try
         {
             var distDir = PythonBridge.FindDistDir();
-            if (distDir == null) return;
+            if (distDir == null)
+            {
+                _webViewInitialized = false;
+                return;
+            }
 
             await CalcWebView.EnsureCoreWebView2Async();
             var core = CalcWebView.CoreWebView2;
