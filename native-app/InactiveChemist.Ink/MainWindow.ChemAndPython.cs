@@ -29,6 +29,7 @@ public sealed partial class MainWindow
 {
     private bool _webViewReady;
     private bool _autoUpdateChecked;
+    private CalculatorWindow? _calculatorWindow;
     private string? _pendingWidget;
     private string? _pendingAnswersJson;
     private string _pendingAnswersTitle = "Đáp án";
@@ -123,30 +124,9 @@ public sealed partial class MainWindow
             {
                 CloseChemWidget();
             }
-            else if (type == "insert-image" && _currentPage != null)
+            else if (type == "insert-image" || type == "insert-text")
             {
-                string png = root.TryGetProperty("pngBase64", out var p) ? p.GetString() ?? "" : "";
-                double w = root.TryGetProperty("width", out var wEl) ? wEl.GetDouble() : 240;
-                double h = root.TryGetProperty("height", out var hEl) ? hEl.GetDouble() : 120;
-                string kind = root.TryGetProperty("kind", out var kEl) ? kEl.GetString() ?? "image" : "image";
-                string? meta = root.TryGetProperty("meta", out var mEl) ? mEl.GetRawText() : null;
-
-                var center = ViewportCenterOnBoard();
-                await _objects.InsertImageAsync(_currentPage.Id, png, center.X - w / 2, center.Y - h / 2, w, h, kind, meta);
-                CloseChemWidget();
-                SetTool(ToolMode.Lasso);
-                ShowStatus("Đã chèn lên bảng — kéo để di chuyển, kéo chấm đỏ góc dưới để phóng to/thu nhỏ.");
-            }
-            else if (type == "insert-text" && _currentPage != null)
-            {
-                string text = root.TryGetProperty("text", out var tx) ? tx.GetString() ?? "" : "";
-                if (!string.IsNullOrEmpty(text))
-                {
-                    var center = ViewportCenterOnBoard();
-                    await _objects.InsertTextAsync(_currentPage.Id, text, center.X - 80, center.Y - 22, _dark);
-                    CloseChemWidget();
-                    SetTool(ToolMode.Lasso);
-                }
+                await HandleExternalWidgetMessageAsync(type, root, closeOverlay: true);
             }
         }
         catch (Exception ex)
@@ -154,6 +134,39 @@ public sealed partial class MainWindow
             ShowStatus($"Lỗi cầu nối widget: {ex.Message}");
         }
     }
+
+    public async Task HandleExternalWidgetMessageAsync(string type, JsonElement root, bool closeOverlay)
+    {
+        if (_currentPage == null) return;
+        if (type == "insert-image")
+        {
+            string png = root.TryGetProperty("pngBase64", out var p) ? p.GetString() ?? "" : "";
+            double w = root.TryGetProperty("width", out var wEl) ? wEl.GetDouble() : 240;
+            double h = root.TryGetProperty("height", out var hEl) ? hEl.GetDouble() : 120;
+            string kind = root.TryGetProperty("kind", out var kEl) ? kEl.GetString() ?? "image" : "image";
+            string? meta = root.TryGetProperty("meta", out var mEl) ? mEl.GetRawText() : null;
+
+            var center = ViewportCenterOnBoard();
+            await _objects.InsertImageAsync(_currentPage.Id, png, center.X - w / 2, center.Y - h / 2, w, h, kind, meta);
+            if (closeOverlay) CloseChemWidget();
+            SetTool(ToolMode.Lasso);
+            ShowStatus("Đã chèn lên bảng — kéo để di chuyển, kéo chấm đỏ góc dưới để phóng to/thu nhỏ.");
+        }
+        else if (type == "insert-text")
+        {
+            string text = root.TryGetProperty("text", out var tx) ? tx.GetString() ?? "" : "";
+            if (!string.IsNullOrEmpty(text))
+            {
+                var center = ViewportCenterOnBoard();
+                await _objects.InsertTextAsync(_currentPage.Id, text, center.X - 80, center.Y - 22, _dark);
+                if (closeOverlay) CloseChemWidget();
+                SetTool(ToolMode.Lasso);
+                ShowStatus("Đã chèn kết quả lên bảng — kéo để di chuyển.");
+            }
+        }
+    }
+
+    public void ReportWidgetError(string message) => ShowStatus(message);
 
     private Point ViewportCenterOnBoard()
     {
@@ -211,11 +224,18 @@ public sealed partial class MainWindow
         });
     }
 
+    private void OpenCalculatorWindow()
+    {
+        if (_calculatorWindow == null)
+            _calculatorWindow = new CalculatorWindow(this, _dark);
+        _calculatorWindow.ShowAndFocus(_dark);
+    }
+
     private void OpenFormula_Click(object sender, RoutedEventArgs e) => OpenChemWidget("formula");
     private void OpenOrganic_Click(object sender, RoutedEventArgs e) => OpenChemWidget("organic");
     private void OpenLabware_Click(object sender, RoutedEventArgs e) => OpenChemWidget("labware");
     private void OpenPeriodic_Click(object sender, RoutedEventArgs e) => OpenChemWidget("periodic");
-    private void OpenCalculator_Click(object sender, RoutedEventArgs e) => OpenChemWidget("calculator");
+    private void OpenCalculator_Click(object sender, RoutedEventArgs e) => OpenCalculatorWindow();
     private void CloseChemWidget_Click(object sender, RoutedEventArgs e) => CloseChemWidget();
 
     // ═════════════════════════ External Clipboard Paste (Ctrl+V) & Insert Image ═════════════════════════

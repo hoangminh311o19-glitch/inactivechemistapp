@@ -57,7 +57,7 @@ function clampModalOffset(x: number, y: number): { x: number; y: number } {
   }
 }
 
-export default function CasioCalculatorModal() {
+export default function CasioCalculatorModal({ standalone = false }: { standalone?: boolean }) {
   const closeWidget = useAppStore((s) => s.closeWidget)
   const st = useCalculatorState()
 
@@ -308,75 +308,82 @@ export default function CasioCalculatorModal() {
 
   const widthClass = st.mode === 'comp' ? 'w-[410px]' : 'w-[470px]'
 
-  return (
-    <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center p-3">
-      <div
-        ref={shellRef}
-        tabIndex={-1}
-        onPointerDown={handleShellPointerDown}
-        onKeyDown={handleShellKeyDown}
-        onFocus={() => setShellFocused(true)}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            setShellFocused(false)
-          }
-        }}
-        style={{
-          transform: `translate(${Math.round(st.modalOffset.x)}px, ${Math.round(st.modalOffset.y)}px)`,
-        }}
-        className={`pointer-events-auto flex max-h-[88vh] ${widthClass} max-w-[calc(100vw-24px)] flex-col rounded-2xl border border-[#3E4A44] bg-[#2D3732] text-[#F5F3EE] shadow-2xl outline-none`}
-      >
-        {/* Draggable Header */}
-        <div
-          onPointerDown={handleHeaderPointerDown}
-          onPointerMove={handleHeaderPointerMove}
-          onPointerUp={handleHeaderPointerUp}
-          onPointerCancel={handleHeaderPointerUp}
-          onDoubleClick={() => setModalOffset({ x: 0, y: 0 })}
-          title="Giữ và kéo để di chuyển · Nhấp đúp để đưa về giữa"
-          className={`flex select-none items-center justify-between gap-1.5 rounded-t-2xl border-b border-[#3E4A44] bg-[#232B27] px-3 py-2 ${
-            dragging ? 'cursor-grabbing' : 'cursor-grab'
-          }`}
-        >
-          <div className="flex min-w-0 items-center gap-1.5">
-            <GripHorizontal size={15} className="shrink-0 text-[#B9C0BC]/70" />
-            <Calculator size={15} className="shrink-0 text-[#C8925A]" />
-            <span className="truncate text-xs font-bold tracking-wide text-[#F5F3EE]">
-              Máy tính CASIO
-            </span>
-          </div>
+  const shellClass = standalone
+    ? 'flex h-screen w-screen flex-col bg-[#2D3732] text-[#F5F3EE] outline-none'
+    : `pointer-events-auto flex max-h-[88vh] ${widthClass} max-w-[calc(100vw-24px)] flex-col rounded-2xl border border-[#3E4A44] bg-[#2D3732] text-[#F5F3EE] shadow-2xl outline-none`
 
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={toggleAngleUnit}
-              title="Đổi đơn vị góc Độ (Deg) / Radian (Rad)"
-              className="rounded border border-[#3E4A44] bg-[#2D3732] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C8925A] hover:bg-[#3E4A44]"
-            >
-              {st.angleUnit === 'deg' ? 'Deg' : 'Rad'}
-            </button>
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={handleInsertToBoard}
-              disabled={insertBusy}
-              title="Chèn biểu thức / kết quả hiện tại lên bảng vẽ"
-              className="flex items-center gap-1 rounded bg-[#4E9A6F] px-2 py-0.5 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#3F815B] disabled:opacity-50"
-            >
-              <PenLine size={11} />
-              <span className="hidden sm:inline">Chèn lên bảng</span>
-            </button>
-            <button
-              type="button"
-              onClick={closeWidget}
-              title="Đóng máy tính (Esc hoặc Alt + M)"
-              className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
-            >
-              <X size={16} />
-            </button>
-          </div>
+  const shellContent = (
+    <div
+      ref={shellRef}
+      tabIndex={-1}
+      onPointerDown={handleShellPointerDown}
+      onKeyDown={handleShellKeyDown}
+      onFocus={() => setShellFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setShellFocused(false)
+        }
+      }}
+      style={
+        standalone
+          ? undefined
+          : {
+              transform: `translate(${Math.round(st.modalOffset.x)}px, ${Math.round(st.modalOffset.y)}px)`,
+            }
+      }
+      className={shellClass}
+    >
+      {/* Header (draggable in overlay mode, static bar in standalone native window) */}
+      <div
+        onPointerDown={standalone ? undefined : handleHeaderPointerDown}
+        onPointerMove={standalone ? undefined : handleHeaderPointerMove}
+        onPointerUp={standalone ? undefined : handleHeaderPointerUp}
+        onPointerCancel={standalone ? undefined : handleHeaderPointerUp}
+        onDoubleClick={standalone ? undefined : () => setModalOffset({ x: 0, y: 0 })}
+        title={standalone ? undefined : 'Giữ và kéo để di chuyển · Nhấp đúp để đưa về giữa'}
+        className={`flex select-none items-center justify-between gap-1.5 border-b border-[#3E4A44] bg-[#232B27] px-3 py-2 ${
+          standalone ? '' : `rounded-t-2xl ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-1.5">
+          {!standalone && <GripHorizontal size={15} className="shrink-0 text-[#B9C0BC]/70" />}
+          <Calculator size={15} className="shrink-0 text-[#C8925A]" />
+          <span className="truncate text-xs font-bold tracking-wide text-[#F5F3EE]">
+            Máy tính CASIO
+          </span>
         </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleAngleUnit}
+            title="Đổi đơn vị góc Độ (Deg) / Radian (Rad)"
+            className="rounded border border-[#3E4A44] bg-[#2D3732] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#C8925A] hover:bg-[#3E4A44]"
+          >
+            {st.angleUnit === 'deg' ? 'Deg' : 'Rad'}
+          </button>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleInsertToBoard}
+            disabled={insertBusy}
+            title="Chèn biểu thức / kết quả hiện tại lên bảng vẽ"
+            className="flex items-center gap-1 rounded bg-[#4E9A6F] px-2 py-0.5 text-[11px] font-medium text-[#F5F3EE] hover:bg-[#3F815B] disabled:opacity-50"
+          >
+            <PenLine size={11} />
+            <span className={standalone ? '' : 'hidden sm:inline'}>Chèn lên bảng</span>
+          </button>
+          <button
+            type="button"
+            onClick={closeWidget}
+            title="Đóng máy tính (Esc hoặc Alt + M)"
+            className="rounded p-1 text-[#B9C0BC] hover:bg-[#3E4A44] hover:text-[#F5F3EE]"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      </div>
 
         {/* Mode Switcher Bar */}
         <div className="flex items-center gap-1 border-b border-[#3E4A44] bg-[#28312C] px-3 py-1.5">
@@ -456,6 +463,13 @@ export default function CasioCalculatorModal() {
           )}
         </div>
       </div>
+  )
+
+  if (standalone) return shellContent
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-[60] flex items-center justify-center p-3">
+      {shellContent}
     </div>
   )
 }

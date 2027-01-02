@@ -164,6 +164,7 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             await SaveCurrentPageAsync(force: true);
             PersistUiSettings();
+            _calculatorWindow?.ForceClose();
             _closingSaved = true;
             Close();
         };
@@ -1132,7 +1133,7 @@ public sealed partial class MainWindow : Window
         else if (alt && e.Key == VirtualKey.F) { OpenChemWidget("formula"); e.Handled = true; }
         else if (alt && e.Key == VirtualKey.O) { OpenChemWidget("organic"); e.Handled = true; }
         else if (alt && e.Key == VirtualKey.L) { OpenChemWidget("labware"); e.Handled = true; }
-        else if (alt && e.Key == VirtualKey.M) { OpenChemWidget("calculator"); e.Handled = true; }
+        else if (alt && e.Key == VirtualKey.M) { OpenCalculatorWindow(); e.Handled = true; }
         else if ((e.Key == VirtualKey.Delete || e.Key == VirtualKey.Back) && (_objects.HasSelection || _lasso.HasSelection))
         {
             if (!_objects.DeleteSelected()) _lasso.DeleteSelected();

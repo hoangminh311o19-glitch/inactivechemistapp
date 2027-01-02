@@ -26,6 +26,7 @@ function WidgetsBridgeApp() {
   const widget = useAppStore((s) => s.widget)
   const background = useAppStore((s) => s.background)
   const isDark = background === 'chalkboard'
+  const isStandalone = new URLSearchParams(window.location.search).get('standalone') === '1'
 
   // Preload all 4 widgets in idle time so switching is 0ms inside WinUI 3 WebView2
   useEffect(() => {
@@ -97,7 +98,7 @@ function WidgetsBridgeApp() {
         {widget === 'formula' && <ChemFormulaModal />}
         {widget === 'labware' && <LabwareLibrary />}
         {widget === 'organic' && <OrganicCanvasOverlay />}
-        {widget === 'calculator' && <CasioCalculatorModal />}
+        {widget === 'calculator' && <CasioCalculatorModal standalone={isStandalone} />}
       </Suspense>
 
       {widget === 'organic' && (
